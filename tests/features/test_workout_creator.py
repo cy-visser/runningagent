@@ -76,7 +76,7 @@ def test_staging_resolves_create_update_and_ambiguity_with_one_lookup_and_no_wri
     assert targets and all(type(t[k]) is int for t in targets for k in ("minValue", "maxValue"))
     # Whole-% targets read back within ±1 s/km of the coach's 4:45-4:52.
     assert threshold["structure_summary"] == (
-        "15' WU · 4× (15\" @ 4:08–4:31/km / 45\" rec) · 4× (2 km @ 4:45–4:51/km / 2' rec) · 10' CD")
+        "15' WU · 4× (15\" @ 4:08–4:31/km / 45\" jog) · 4× (2 km @ 4:45–4:51/km / 2' jog) · 10' CD")
     assert {(n["field"], n["builder"]) for n in result["totals_from_builder"]} == {("distance_km", 13.09), ("duration_minutes", 72)}
     assert by_title["Recovery Run"]["action"] == "create" and by_title["Recovery Run"]["workout_id"] is None
     assert by_title["Recovery Run"]["structured_workout"]["structure"][0]["steps"][0]["length"] == {
@@ -613,4 +613,159 @@ def test_forgiving_dsl_bullets_weekdays_synonyms_and_fallback_builder_stage_in_o
     )
     active_target = active_10k["targets"][0]
     assert (active_target["minValue"], active_target["maxValue"]) == (103, 105)
+
+
+def test_trace_6f2a_stale_id_walk_recovery_and_not_found_cache_reuse(runner):
+    from running_coach.features.workout_creator.stage_workout_changes_tool import stage_workout_changes_tool
+
+    # 1. Docstring never encourages retry-probing and documents walk recovery + dict/step keys inline.
+    doc = stage_workout_changes_tool.description or ""
+    assert "schema returned on retry" not in doc.lower()
+    assert "w90" in doc and '"date_str"' in doc and '"structure"' in doc
+
+    # 2. Invalid/dateless dict probe (`{"help": True}`) triggers ZERO TrainingPeaks MCP calls.
+    ctx = runner.ctx()
+    runner.tp_calls.clear()
+    probe = _stage(_fresh(ctx), [{"help": True}])
+    assert probe["staged"] == 0 and runner.tp_calls == []
+
+    # 3. Stale/guessed workout_id on a single-Run day resolves cleanly to the real workout_id in 1 call,
+    #    and `w90"` / `w2'` build explicit "Walk" rest steps.
+    real_tue_id = next(w["id"] for w in runner.workouts if w["date"] == "2026-11-03" and w["sport"] == "Run")
+    runner.tp_calls.clear()
+    res = _stage_with(
+        _fresh(ctx),
+        [
+            {
+                "date_str": "2026-11-03",
+                "workout_id": "3924745996",  # stale/guessed ID not in TP
+                "title": "Intervals 6x400m (Walk Recovery)",
+                "code": 'I 6x400 @4:10-4:15 w90"',
+            },
+            {
+                "date_str": "2026-11-10",
+                "title": "Intervals 6x600m (Walk Recovery)",
+                "code": "I 6x600 @4:10-4:15 w2'",
+            },
+        ],
+        "Widened target band to 4:10-4:15/km with walk recovery.",
+    )
+    assert res["staged"] == 2 and "not_found" not in res and ctx.actions.skip_summarization is True
+    staged = {c["date"][:10]: c for c in ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]}
+    assert staged["2026-11-03"]["action"] == "update" and staged["2026-11-03"]["workout_id"] == real_tue_id
+    assert "1:30 walk" in staged["2026-11-03"]["structure_summary"]
+    assert "2' walk" in staged["2026-11-10"]["structure_summary"]
+    rep_steps = staged["2026-11-03"]["structured_workout"]["structure"][2]["steps"]
+    assert rep_steps[1]["name"] == "Walk" and rep_steps[1]["intensityClass"] == "rest"
+
+    # 4. If a genuine `not_found` happens on an empty date, intra-turn `_TP_CACHE_STATE_KEY` stays warm (`0` TP calls on retry).
+    ctx_retry = runner.ctx()
+    ctx_retry.invocation_id = "inv-not-found"
+    first = _stage(
+        ctx_retry,
+        [
+            {"date_str": "2026-11-03", "code": "E 8"},
+            {"date_str": "2026-11-09", "workout_id": "missing-id"},  # empty Sunday, no code -> strict not_found
+        ],
+    )
+    assert first["not_found"]
+    runner.tp_calls.clear()
+    ctx_retry.actions.skip_summarization, ctx_retry.ui_widgets = None, []
+    second = _stage(ctx_retry, [{"date_str": "2026-11-03", "code": "E 8"}])
+    assert second["staged"] == 1 and runner.tp_calls == []
+
+
+def test_universal_step_tree_unrolls_nested_sets_parses_string_lengths_and_handles_standing_and_zone_paces(runner):
+    ctx = runner.ctx()
+    # 2 sets of (4 x (400m @ 4:10-4:15 / 30 sec walk) + 3 min standing rest between sets), plus zone-named WU/CD.
+    nested_sets_and_ladder = [
+        {
+            "date_str": "2026-11-03",
+            "title": "2x(4x400m) Track Sets",
+            "structure": {
+                "steps": [
+                    {"name": "Warm up", "intensityClass": "warmUp", "duration": "20 min", "pace": "E"},
+                    {
+                        "type": "repetition",
+                        "reps": 2,
+                        "steps": [
+                            {
+                                "type": "repetition",
+                                "reps": 4,
+                                "steps": [
+                                    {"name": "400m rep", "intensityClass": "active", "distance": "400 meters", "pace": "4:10-4:15"},
+                                    {"name": "Walk recovery", "intensityClass": "rest", "duration": "30 sec"},
+                                ],
+                            },
+                            {"name": "Standing set rest", "intensityClass": "rest", "duration": "3 min"},
+                        ],
+                    },
+                    {"name": "Cool down", "intensityClass": "coolDown", "duration": "10 mins", "pace": "@R"},
+                ]
+            },
+        },
+        {
+            "date_str": "2026-11-10",
+            "title": "Pyramid Ladder",
+            "structure": {
+                "steps": [
+                    {"name": "Warm up", "intensityClass": "warmUp", "duration": "15'"},
+                    {"name": "400m", "intensityClass": "active", "distance": "400m", "pace": "@I"},
+                    {"name": "Float", "intensityClass": "rest", "distance": "200m"},
+                    {"name": "800m", "intensityClass": "active", "distance": "800m", "pace": "@T"},
+                    {"name": "Walk", "intensityClass": "rest", "duration": "1:30"},
+                    {"name": "400m", "intensityClass": "active", "distance": "400m", "pace": "@I"},
+                    {"name": "Cool down", "intensityClass": "coolDown", "duration": "10'"},
+                ]
+            },
+        },
+    ]
+    res = _stage(_fresh(ctx), nested_sets_and_ladder)
+    assert res["staged"] == 2 and "needs_structure" not in res and ctx.actions.skip_summarization is True
+    staged = {c["date"][:10]: c for c in ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]}
+
+    track_sets = staged["2026-11-03"]
+    # Standing rest contributes 0 m (not None) so distance_km and tss_planned compute cleanly, and nested sets unrolled!
+    assert track_sets["distance_km"] is not None and track_sets["tss_planned"] is not None
+    assert '30" walk' in track_sets["structure_summary"] and "3' stand" in track_sets["structure_summary"]
+    begins = [b["begin"] for b in track_sets["structured_workout"]["structure"]]
+    assert begins == sorted(begins) and len(set(begins)) >= 5  # distinct cumulative geometry per unrolled set
+
+    ladder = staged["2026-11-10"]
+    assert "200 m float" in ladder["structure_summary"] and "1:30 walk" in ladder["structure_summary"]
+
+
+def test_localized_step_names_in_any_language_preserve_exact_walk_float_and_stand_bands(runner):
+    ctx = runner.ctx()
+    multilingual_structure = {
+        "steps": [
+            {"name": "Inlopen", "intensityClass": "warmUp", "duration": "15'", "pace": "WU"},
+            {
+                "type": "repetition",
+                "reps": 4,
+                "steps": [
+                    {"name": "Intervalle", "intensityClass": "active", "distance": "600m", "pace": "4:10-4:15"},
+                    {"name": "Wandelpauze", "intensityClass": "rest", "duration": "60s", "pace": "WALK"},
+                    {"name": "ウォーク後の流し", "intensityClass": "rest", "distance": "100m", "pace": "FLOAT"},
+                ],
+            },
+            {"name": "Repos passif", "intensityClass": "rest", "duration": "90s", "pace": "STAND"},
+            {"name": "Uitlopen", "intensityClass": "coolDown", "duration": "10'", "pace": "R"},
+        ]
+    }
+    res = _stage(
+        _fresh(ctx),
+        [
+            {
+                "date_str": "2026-11-03",
+                "title": "Intervaltraining 4x600m",
+                "structure": multilingual_structure,
+            }
+        ],
+    )
+    assert res["staged"] == 1 and "needs_structure" not in res
+    (staged,) = ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]
+    summary = staged["structure_summary"]
+    assert "1' walk" in summary and "100 m float" in summary and "1:30 stand" in summary
+    assert staged["distance_km"] is not None and staged["tss_planned"] is not None
 

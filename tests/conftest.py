@@ -23,6 +23,7 @@ from running_coach.tests.fakes import CANOVA, FakeRunnerEnv
 def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> FakeRunnerEnv:
     monkeypatch.delenv("DEV_RUNNER_EMAIL", raising=False)
     firestore.clear_known_runners_cache()
+    tp_calls.clear_session_tp_cache()
 
     points = []
     for idx, pt in enumerate(CANOVA["series"]):

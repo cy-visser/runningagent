@@ -26,6 +26,10 @@ def compact_prescription(description: Any) -> Optional[str]:
             break
     if not chosen:
         chosen = next((ln for ln in lines if not _SKIP_DESC_RE.match(ln)), None)
+        if chosen and ". " in chosen and "·" not in chosen and "×" not in chosen:
+            first_sent = chosen.split(". ", 1)[0].rstrip(".") + "."
+            if len(first_sent) >= 20:
+                chosen = first_sent
     if not chosen:
         return None
     return chosen if len(chosen) <= PRESCRIPTION_MAX_CHARS else chosen[: PRESCRIPTION_MAX_CHARS - 1].rstrip() + "…"

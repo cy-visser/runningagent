@@ -29,7 +29,7 @@ async def fetch_plan_audit_data(
     weeks_forward: int = 4,
     weeks_back: int = 1,
 ) -> str:
-    """Per-ISO-week plan audit report (YYYY-MM-DD `start_date`/`end_date`, or `weeks_back=1`, `weeks_forward=4`)."""
+    """Multi-week plan audit report (YYYY-MM-DD `start_date`/`end_date`; default 1w back + 4w ahead)."""
     profile = tool_context.state.get("user_profile") or {}
     user_id = profile_user_id(profile)
     today_date = get_today_date()

@@ -19,7 +19,7 @@ _sleep = asyncio.sleep  # module-level hook so tests can skip real 429 backoff
 
 
 async def apply_staged_changes(tool_context: ToolContext, staged_id: Optional[str] = None) -> str:
-    """Applies already-staged workout/note changes when the runner approves in chat (omit `staged_id`; never call to stage new edits)."""
+    """Applies already-staged changes on chat approval (never call to stage new edits)."""
     staged = tool_context.state.get(STAGED_CHANGES_STATE_KEY)
     if not isinstance(staged, dict) or not staged.get("changes"):
         reply(tool_context, NOTHING_STAGED_TEXT)

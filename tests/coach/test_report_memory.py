@@ -368,15 +368,16 @@ def test_superseded_failed_workout_stagings_are_compacted_while_active_retry_sta
     assert parts_done[("call", "s3")] == {"changes": s3_changes}
 
 
-def test_blocked_guard_responses_and_narrow_detail_peeks_preserve_active_schedule():
+def test_blocked_guard_responses_and_workout_lookups_preserve_active_schedule():
     from google.adk.models.llm_request import LlmRequest
 
     week_sched = "### Schedule (2026-11-30 – 2026-12-06)\n\n* **2026-11-30 – Dec 06**: 48.2 km"
-    day_detail = "### Schedule (2026-12-04 – 2026-12-04)\n\n* **2026-11-30 – Dec 06**: 10.0 km [w_ext]"
+    fri_workout = "### Workout (2026-12-04, Friday)\n\n* Run: 'External Tempo' [w_ext] · Planned · 10 km"
+    tue_workout = "### Workout (2026-12-01, Tuesday)\n\n* Run: 'Intervals 6x400m' [w_tue] · Planned · 8.1 km"
 
     # 1. A blocked `... was not run:` guard response never supersedes the active report/schedule.
     blocked_req = LlmRequest(contents=[
-        types.Content(role="user", parts=[types.Part(text="Check next week")]),
+        types.Content(role="user", parts=[types.Part(text="Pull up next week")]),
         types.Content(role="model", parts=[_call("get_schedule", "g1", start_date="2026-11-30", end_date="2026-12-06")]),
         types.Content(role="user", parts=[_resp("get_schedule", "g1", {"result": week_sched})]),
         types.Content(role="user", parts=[types.Part(text="Check Tuesday")]),
@@ -390,22 +391,25 @@ def test_blocked_guard_responses_and_narrow_detail_peeks_preserve_active_schedul
              for c in blocked_req.contents for p in c.parts if p.function_response}
     assert by_id["g1"] == week_sched
 
-    # 2. A narrow `include_details=True` inspection inside the active week keeps BOTH the week and the detail output.
+    # 2. Single-workout `get_workout` inspections keep BOTH the active week schedule AND distinct workout dates!
     detail_req = LlmRequest(contents=[
-        types.Content(role="user", parts=[types.Part(text="Check next week")]),
+        types.Content(role="user", parts=[types.Part(text="Pull up next week")]),
         types.Content(role="model", parts=[_call("get_schedule", "g1", start_date="2026-11-30", end_date="2026-12-06")]),
         types.Content(role="user", parts=[_resp("get_schedule", "g1", {"result": week_sched})]),
-        types.Content(role="user", parts=[types.Part(text="Inspect Friday's external tempo builder")]),
-        types.Content(role="model", parts=[_call(
-            "get_schedule", "g_det", start_date="2026-12-04", end_date="2026-12-04", include_details=True
-        )]),
-        types.Content(role="user", parts=[_resp("get_schedule", "g_det", {"result": day_detail})]),
+        types.Content(role="user", parts=[types.Part(text="Check Tuesday's intervals")]),
+        types.Content(role="model", parts=[_call("get_workout", "gw_tue", date_str="2026-12-01")]),
+        types.Content(role="user", parts=[_resp("get_workout", "gw_tue", {"result": tue_workout})]),
+        types.Content(role="user", parts=[types.Part(text="And check Friday's external tempo")]),
+        types.Content(role="model", parts=[_call("get_workout", "gw_fri", date_str="2026-12-04")]),
+        types.Content(role="user", parts=[_resp("get_workout", "gw_fri", {"result": fri_workout})]),
+        types.Content(role="user", parts=[types.Part(text="Compare both")]),
     ])
     keep_latest_reports_and_skills(None, detail_req)
     by_id_det = {p.function_response.id: p.function_response.response["result"]
                  for c in detail_req.contents for p in c.parts if p.function_response}
     assert by_id_det["g1"] == week_sched
-    assert by_id_det["g_det"] == day_detail
+    assert by_id_det["gw_tue"] == tue_workout
+    assert by_id_det["gw_fri"] == fri_workout
 
 
 def test_idless_quick_action_applies_and_plan_applies_compact_cleanly():
@@ -667,6 +671,49 @@ def test_abandoned_failed_stagings_stale_guard_messages_and_summarizer_token_cap
 
     asyncio.run(ReportMemorySummarizer(llm=ConfigCapturingLlm()).maybe_summarize_events(events=_session_events()))
     assert len(seen_configs) == 1 and seen_configs[0].max_output_tokens == MAX_SUMMARY_OUTPUT_TOKENS
+
+
+def test_disjoint_schedule_windows_stay_verbatim_while_covering_window_stubs_earlier():
+    """Regression for trace 6f2a6b9eaf126399: checking Week 1 (Nov 30..Dec 06) and then Week 2 (Dec 07..Dec 13)
+    must keep BOTH disjoint weeks verbatim so Dec 01's [workout_id] is never wiped before Turn 4 staging."""
+    from google.adk.models.llm_request import LlmRequest
+
+    wk1 = "### Schedule (2026-11-30 – 2026-12-06)\n\n  Sessions: Tue: 'Intervals 6x400m' [3924745990]"
+    wk2 = "### Schedule (2026-12-07 – 2026-12-13)\n\n  Sessions: Tue: 'Intervals 6x600m' [3924745999]"
+    both = "### Schedule (2026-11-30 – 2026-12-13)\n\n  Sessions: both weeks"
+
+    disjoint_req = LlmRequest(contents=[
+        types.Content(role="user", parts=[types.Part(text="How should I run this Tuesday?")]),
+        types.Content(role="model", parts=[_call("get_schedule", "gs_w1", start_date="2026-11-30", end_date="2026-12-06")]),
+        types.Content(role="user", parts=[_resp("get_schedule", "gs_w1", {"result": wk1})]),
+        types.Content(role="model", parts=[types.Part(text="Walk 75s, jog 15s.")]),
+        types.Content(role="user", parts=[types.Part(text="Check next Tuesday too")]),
+        types.Content(role="model", parts=[_call("get_schedule", "gs_w2", start_date="2026-12-07", end_date="2026-12-13")]),
+        types.Content(role="user", parts=[_resp("get_schedule", "gs_w2", {"result": wk2})]),
+        types.Content(role="model", parts=[types.Part(text="Both are 4:12-4:14/km.")]),
+        types.Content(role="user", parts=[types.Part(text="Widen it a bit and make rest a walk")]),
+    ])
+    keep_latest_reports_and_skills(None, disjoint_req)
+    by_id = {p.function_response.id: p.function_response.response["result"]
+             for c in disjoint_req.contents for p in c.parts if p.function_response}
+    assert by_id["gs_w1"] == wk1 and "[3924745990]" in by_id["gs_w1"]
+    assert by_id["gs_w2"] == wk2
+
+    # Once a wider 2-week schedule covers both windows, the older ones are stubbed.
+    covering_req = LlmRequest(contents=[
+        *disjoint_req.contents[:-1],
+        types.Content(role="user", parts=[types.Part(text="Refresh both weeks")]),
+        types.Content(role="model", parts=[_call("get_schedule", "gs_both", start_date="2026-11-30", end_date="2026-12-13")]),
+        types.Content(role="user", parts=[_resp("get_schedule", "gs_both", {"result": both})]),
+        types.Content(role="model", parts=[types.Part(text="Updated.")]),
+        types.Content(role="user", parts=[types.Part(text="Thanks")]),
+    ])
+    keep_latest_reports_and_skills(None, covering_req)
+    cov_by_id = {p.function_response.id: p.function_response.response["result"]
+                 for c in covering_req.contents for p in c.parts if p.function_response}
+    assert cov_by_id["gs_w1"] == "[superseded: the latest Schedule output is further below]"
+    assert cov_by_id["gs_w2"] == "[superseded: the latest Schedule output is further below]"
+    assert cov_by_id["gs_both"] == both
 
 
 

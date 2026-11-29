@@ -18,12 +18,6 @@
         "query": "Give me my weekly check-in report. How are my CTL and ATL trending?",
         "expected_tool_use": [
           {
-            "tool_name": "load_skill",
-            "tool_input": {
-              "skill_name": "check-in-report"
-            }
-          },
-          {
             "tool_name": "fetch_checkin_data",
             "tool_input": {}
           }
@@ -50,12 +44,6 @@
       {
         "query": "Can you audit my training schedule for the next 4 weeks? I want to make sure I don't overtrain before my taper.",
         "expected_tool_use": [
-          {
-            "tool_name": "load_skill",
-            "tool_input": {
-              "skill_name": "plan-audit"
-            }
-          },
           {
             "tool_name": "fetch_plan_audit_data",
             "tool_input": {}

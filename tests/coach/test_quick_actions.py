@@ -99,7 +99,7 @@ def test_quick_action_dispatches_without_routing_and_chat_keeps_full_capabilitie
     declared = {d.name for t in report.config.tools for d in getattr(t, "function_declarations", None) or []}
     assert "fetch_trend_data" not in declared                                  # hidden from LLM tool declarations
     report_si = _system_text(report)
-    assert "SKILL ROUTING" in report_si and "<available_skills>" in report_si
+    assert "SKILL ROUTING" in report_si and "<available_skills>" not in report_si
     assert "trend-analysis" not in report_si and "fetch_trend_data" not in report_si
     assert "CRITICAL COACHING CONTRACT" in report_si
     roles = [(c.role, [bool(p.function_call) for p in c.parts]) for c in report.contents]
@@ -451,11 +451,9 @@ def test_typed_standalone_workout_and_report_prompts_pre_dispatch_and_auto_align
     bike_events, date_only_events = asyncio.run(scenario())
     assert _calls(bike_events) == [
         ("analyze_workout", {"date_str": "2026-10-22", "sport": "bike"}),
-        ("load_skill", {"skill_name": "bike-workout-analysis"}),
     ]
     assert _calls(date_only_events) == [
         ("analyze_workout", {"date_str": "2026-10-22"}),
-        ("load_skill", {"skill_name": "workout-analysis"}),
     ]
     assert len(llm.requests) == 2
     for req in llm.requests:
@@ -464,14 +462,14 @@ def test_typed_standalone_workout_and_report_prompts_pre_dispatch_and_auto_align
     assert _system_text(llm.requests[0]) == _system_text(llm.requests[1])
     assert llm.requests[0].config.tools == llm.requests[1].config.tools
     assert any("cadence drop" in (p.text or "") for c in llm.requests[1].contents for p in c.parts or [])
-    # Date-only synthesis request received the swapped bike-workout-analysis protocol:
-    swapped_resps = [
-        p.function_response.response
-        for p in llm.requests[1].contents[-1].parts or []
-        if p.function_response and p.function_response.name == "load_skill"
-    ]
-    assert len(swapped_resps) == 1 and swapped_resps[0]["skill_name"] == "bike-workout-analysis"
-    assert "# Bike Workout Analysis Skill" in swapped_resps[0]["instructions"]
+    # Both explicit and date-only cycling prompts auto-attach bike-workout-analysis transiently (and Turn 1 carries 0 Turn-0 rubric):
+    for req in llm.requests:
+        protocol_text = req.contents[-1].parts[0].text or ""
+        assert '<skill_protocol name="bike-workout-analysis">' in protocol_text
+        assert "# Bike Workout Analysis Skill" in protocol_text
+    assert sum(
+        1 for c in llm.requests[1].contents for p in c.parts or [] if "<skill_protocol" in (p.text or "")
+    ) == 1
 
 
 def test_typed_dated_audit_and_trend_questions_pre_dispatch_in_one_call_and_fallback_trims_step2(runner, monkeypatch):
@@ -543,45 +541,62 @@ def test_typed_dated_audit_and_trend_questions_pre_dispatch_in_one_call_and_fall
         "skill": "plan-audit",
         "args": {"start_date": "2026-12-15", "end_date": "2027-02-14"},
     }
-    # Trace c53bb132b620e6f9 & sister audit turns: `between <d1> and <d2>` and natural multi-week block leads.
+    # Trace c53bb132b620e6f9 & sister audit turns: explicit `audit` / `assess` pre-dispatches (`between..and` & `from..until`).
     assert infer_typed_quick_action("Audit my 10k block between Feb 7th and March 21st", today) == {
         "skill": "plan-audit",
         "args": {"start_date": "2027-02-07", "end_date": "2027-03-21"},
     }
-    assert infer_typed_quick_action("Lets look at my HM block from March 22nd until June 12th", today) == {
+    assert infer_typed_quick_action("Assess my HM block from March 22nd until June 12th", today) == {
         "skill": "plan-audit",
         "args": {"start_date": "2027-03-22", "end_date": "2027-06-12"},
     }
-    assert infer_typed_quick_action("Review my marathon plan between Nov 1st and Apr 23rd", today) == {
+    assert infer_typed_quick_action("Audit my marathon plan between Nov 1st and Apr 23rd", today) == {
         "skill": "plan-audit",
         "args": {"start_date": "2026-11-01", "end_date": "2027-04-23"},
     }
-    # Generalized window & lead phrasings (bare `<d1> to/- <d2>`, `until <d2>`, month windows, check-in/schedule/workout leads):
+    # Generalized window & unambiguous lead phrasings (bare `<d1> to/- <d2>`, `until <d2>`, month windows, check-in/schedule/workout leads):
     for prompt, expected in (
         ("Audit my 10k block Feb 7th to March 21st", {"skill": "plan-audit", "args": {"start_date": "2027-02-07", "end_date": "2027-03-21"}}),
         ("Audit my 5k block until Feb 7th", {"skill": "plan-audit", "args": {"start_date": "2026-11-16", "end_date": "2027-02-07"}}),
-        ("Check my schedule from Dec 14th to Dec 20th", {"skill": "schedule-lookup", "args": {"start_date": "2026-12-14", "end_date": "2026-12-20"}}),
+        ("Pull up my schedule from Dec 14th to Dec 20th", {"skill": "schedule-lookup", "args": {"start_date": "2026-12-14", "end_date": "2026-12-20"}}),
         ("Show my schedule Dec 14 - Dec 27", {"skill": "schedule-lookup", "args": {"start_date": "2026-12-14", "end_date": "2026-12-27"}}),
-        ("Let's look at my calendar for December", {"skill": "schedule-lookup", "args": {"start_date": "2026-12-01", "end_date": "2026-12-31"}}),
-        ("Check my schedule next month", {"skill": "schedule-lookup", "args": {"start_date": "2026-12-01", "end_date": "2026-12-31"}}),
+        ("Show my calendar for December", {"skill": "schedule-lookup", "args": {"start_date": "2026-12-01", "end_date": "2026-12-31"}}),
+        ("Pull up my schedule next month", {"skill": "schedule-lookup", "args": {"start_date": "2026-12-01", "end_date": "2026-12-31"}}),
         ("What runs do I have next week?", {"skill": "schedule-lookup", "args": {"start_date": "2026-11-23", "end_date": "2026-11-29"}}),
         ("How did my training week go?", {"skill": "check-in-report", "args": {}}),
         ("Can you do my weekly check-in?", {"skill": "check-in-report", "args": {}}),
         ("Weekly review. Did my HRV recover?", {"skill": "check-in-report", "args": {}}),
         ("How did today's tempo run go?", {"skill": "workout-analysis", "args": {"date_str": "today", "sport": "run"}}),
         ("How was yesterday's bike ride?", {"skill": "bike-workout-analysis", "args": {"date_str": "2026-11-15", "sport": "bike"}}),
-        ("Check my run on Oct 15th", {"skill": "workout-analysis", "args": {"date_str": "2026-10-15", "sport": "run"}}),
-        ("Let's look at today's workout", {"skill": "workout-analysis", "args": {"date_str": "today"}}),
+        ("Analyze my run on Oct 15th", {"skill": "workout-analysis", "args": {"date_str": "2026-10-15", "sport": "run"}}),
+        ("Analyze today's workout", {"skill": "workout-analysis", "args": {"date_str": "today"}}),
+        ("What workout do I have today?", {"skill": "workout-lookup", "args": {"date_str": "today"}}),
+        ("What's my run tomorrow?", {"skill": "workout-lookup", "args": {"date_str": "2026-11-17", "sport": "run"}}),
+        ("Pull up Friday's bike ride", {"skill": "workout-lookup", "args": {"date_str": "2026-11-20", "sport": "bike"}}),
+        ("Show me Dec 4th's workout", {"skill": "workout-lookup", "args": {"date_str": "2026-12-04"}}),
+        ("Check Tuesday's workout", {"skill": "workout-lookup", "args": {"date_str": "2026-11-17"}}),
+        ("Can you check tomorrow's interval session? Including walk/rest between reps.", {"skill": "workout-lookup", "args": {"date_str": "2026-11-17"}}),
+        ("How should I pace Thursday's tempo run?", {"skill": "workout-lookup", "args": {"date_str": "2026-11-19", "sport": "run"}}),
     ):
         assert infer_typed_quick_action(prompt, today) == expected, prompt
 
-    # Typed trend prompts (UI-button-only), mutation/staging/tweak/weather/event, tail date-window, second report,
+    # Typed trend prompts (UI-button-only), ambiguous multi-week 'check'/'look at'/'review' prompts (clarify view vs. audit),
+    # past-date/ambiguous 'check' prompts, mutation/staging/tweak/weather/event, tail date-window, second report,
     # pasted plan, or undated named/vague blocks stay on LLM routing:
     for non_match in (
         "Analyze my trends for the last 12 weeks. Are my easy paces improving?",
         "Trend analysis for the past 6 months",
         "Analyze my trends for the last 3 weeks",
         "Analyze my trends. Look at the last 16 weeks.",
+        "Can you check next week?",
+        "Check my schedule next month",
+        "Let's look at my calendar for December",
+        "Review my December schedule",
+        "Lets look at my HM block from March 22nd until June 12th",
+        "Review my marathon plan between Nov 1st and Apr 23rd",
+        "Check my run on Oct 15th",
+        "Let's look at today's workout",
+        "Pull up Tuesday's workout. Compare it with Oct 15th.",
         "Audit the next few months",
         "Audit my plan. Look at the next 3 months.",
         "Audit my plan. Specifically look at next month.",
@@ -636,12 +651,6 @@ def test_typed_dated_audit_and_trend_questions_pre_dispatch_in_one_call_and_fall
                         ),
                         thought_signature=real_sig,
                     ),
-                    types.Part(
-                        function_call=types.FunctionCall(
-                            id=f"ls-{idx}", name="load_skill", args={"skill_name": "plan-audit"},
-                        ),
-                        thought_signature=real_sig,
-                    ),
                 ]))
                 return
             if idx == 3:
@@ -673,61 +682,57 @@ def test_typed_dated_audit_and_trend_questions_pre_dispatch_in_one_call_and_fall
 
     e1, e2, e3, e4, e5 = asyncio.run(scenario())
 
-    # Turn 1 (fresh session): rich 57-word audit pre-dispatches -> 1 LLM call (idx 0), full prefix kept, tail preserved.
+    # Turn 1 (fresh session): rich 57-word audit pre-dispatches -> 1 LLM call (idx 0), full prefix kept, tail preserved,
+    # and transient plan-audit rubric attached at contents[-1] without persisting to session events.
     assert _calls(e1) == [
         ("fetch_plan_audit_data", {"start_date": "2026-11-30", "end_date": "2027-02-07"}),
-        ("load_skill", {"skill_name": "plan-audit"}),
     ]
     req1_report = llm.requests[0]
     assert req1_report.config.tools
     assert _tool_mode(req1_report) is None
-    assert "SKILL ROUTING" in _system_text(req1_report) and "<available_skills>" in _system_text(req1_report)
+    assert "SKILL ROUTING" in _system_text(req1_report) and "<available_skills>" not in _system_text(req1_report)
+    assert '<skill_protocol name="plan-audit">' in (req1_report.contents[-1].parts[0].text or "")
     assert any("Dec 19th and Dec 26th" in (p.text or "") for c in req1_report.contents for p in c.parts or [])
 
-    # Turn 2: fallback read-only report -> Call 1 keeps Turn 1's report data verbatim while stubbing Turn 1's
-    # completed load_skill rubric; Call 2 keeps byte-identical system_instruction + tools AND drops stray tool calls!
-    from running_coach.coach.report_memory import STALE_SKILL_STUB
-
+    # Turn 2: fallback read-only report -> Call 1 keeps Turn 1's report data byte-identical with 0 persisted skill rubric;
+    # Call 2 keeps byte-identical system_instruction + tools, attaches transient plan-audit rubric, AND drops stray tool calls!
     req2_route, req2_synth = llm.requests[1], llm.requests[2]
     assert _system_text(req1_report) == _system_text(req2_route) == _system_text(req2_synth)
     assert req1_report.config.tools == req2_route.config.tools == req2_synth.config.tools
-    assert req1_report.contents[:2] == req2_route.contents[:2]
-    assert req1_report.contents[2].parts[0] == req2_route.contents[2].parts[0]
-    assert req2_route.contents[2].parts[1].function_response.response["instructions"] == STALE_SKILL_STUB
+    assert req1_report.contents[:3] == req2_route.contents[:3]
+    assert not any("<skill_protocol" in (p.text or "") for c in req2_route.contents for p in c.parts or [])
+    assert '<skill_protocol name="plan-audit">' in (req2_synth.contents[-1].parts[0].text or "")
     assert _tool_mode(req2_synth) is None
     assert _calls(e2) == [
         ("fetch_plan_audit_data", {"start_date": "2026-11-30", "end_date": "2027-02-07"}),
-        ("load_skill", {"skill_name": "plan-audit"}),
     ]  # stray get_weather dropped by drop_disabled_tool_calls
 
     # Turn 3: fallback report + mutation intent -> inherits Turn 2's completed real thought_signature verbatim
-    # (thought text stripped, signatures untouched, completed load_skill stubbed), and Call 2 keeps stage_workout_changes!
+    # (thought text stripped, signatures untouched, 0 rubric tokens in history), and Call 2 keeps stage_workout_changes!
     req3_route, req3_step2 = llm.requests[3], llm.requests[4]
     turn2_model_fc = req3_route.contents[len(req2_route.contents)]
-    assert [p.thought_signature for p in turn2_model_fc.parts] == [real_sig, real_sig]
+    assert [p.thought_signature for p in turn2_model_fc.parts] == [real_sig]
     assert all(not p.thought for p in turn2_model_fc.parts)
     turn2_tool_resp = req3_route.contents[len(req2_route.contents) + 1]
-    assert turn2_tool_resp.parts[0] == req2_synth.contents[-1].parts[0]
-    assert turn2_tool_resp.parts[1].function_response.response["instructions"] == STALE_SKILL_STUB
+    assert turn2_tool_resp.parts[0] == req2_synth.contents[-2].parts[0]
     assert req3_route.config.tools
     declared_step2 = [d.name for t in (req3_step2.config.tools or []) for d in (t.function_declarations or [])]
     assert "stage_workout_changes" in declared_step2
     assert "SKILL ROUTING" in _system_text(req3_step2)
 
     # Turn 4 (warm session): pre-dispatches in 1 LLM call (idx 5) while keeping the warm full-prompt prefix intact,
-    # AND Turn 5 keeps Turn 4's report data verbatim while stubbing Turn 4's completed plan-audit rubric!
+    # AND Turn 5 keeps Turn 4's report data byte-identical with 0 skill rubric tokens carried forward!
     assert len(llm.requests) == 7
     assert _calls(e4) == [
         ("fetch_plan_audit_data", {}),
-        ("load_skill", {"skill_name": "plan-audit"}),
     ]
     req4_warm, req5_followup = llm.requests[5], llm.requests[6]
     assert _system_text(req4_warm) == _system_text(req3_step2) == _system_text(req5_followup)
     assert req4_warm.config.tools == req3_step2.config.tools == req5_followup.config.tools
-    assert [p.function_response.name for p in req4_warm.contents[-1].parts] == ["fetch_plan_audit_data", "load_skill"]
+    assert [p.function_response.name for p in req4_warm.contents[-2].parts] == ["fetch_plan_audit_data"]
+    assert '<skill_protocol name="plan-audit">' in (req4_warm.contents[-1].parts[0].text or "")
     assert req4_warm.contents[:-1] == req5_followup.contents[: len(req4_warm.contents) - 1]
-    assert req4_warm.contents[-1].parts[0] == req5_followup.contents[len(req4_warm.contents) - 1].parts[0]
-    assert req5_followup.contents[len(req4_warm.contents) - 1].parts[1].function_response.response["instructions"] == STALE_SKILL_STUB
+    assert not any("<skill_protocol" in (p.text or "") for c in req5_followup.contents for p in c.parts or [])
 
 
 def test_tool_only_synthesis_response_recovers_into_prose_instead_of_no_actionable_content_error(runner, monkeypatch):

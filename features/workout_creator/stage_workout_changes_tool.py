@@ -194,7 +194,7 @@ async def _athlete_settings(tool_context: ToolContext, wanted: bool, cache: dict
     if cache.get("has_settings"):
         return cache.get("settings")
     try:
-        settings = await tp_calls.run_tp_tool(tool_context, "tp_get_athlete_settings")
+        settings = await tp_calls.fetch_athlete_settings(tool_context)
         cache.update({"has_settings": True, "settings": settings})
         return settings
     except Exception as e:  # pace targets then cannot be converted; those changes go back to the coach
@@ -204,7 +204,7 @@ async def _athlete_settings(tool_context: ToolContext, wanted: bool, cache: dict
 
 async def _current_workout(tool_context: ToolContext, workout_id: str) -> tuple[str, Optional[dict]]:
     try:
-        data = coerce_mcp_payload(await tp_calls.run_tp_tool(tool_context, "tp_get_workout", workout_id=workout_id))
+        data = coerce_mcp_payload(await tp_calls.fetch_workout_detail(tool_context, workout_id))
     except Exception as e:  # never write over a builder we could not read
         logger.warning("Workout %s unavailable for staging: %s", workout_id, e)
         return workout_id, None
@@ -231,14 +231,10 @@ def _preview_staged_lines(staged: list[dict]) -> list[str]:
 async def stage_workout_changes(
     tool_context: ToolContext, changes: list[Union[str, dict[str, Any]]], message: str = ""
 ) -> str:
-    """Stages workout / note / race-event changes of any count (1 to 150+). `message`: coaching rationale (<= 35w if already discussed, else <= 80w + ⚠️/🔴 numeric risks; omit on plain move/rename). Map agreed recommendations directly to compact strings without re-auditing.
-    Prefer compact 1-line strings in `changes` (`;` combines same-day doubles, `delete`, or `event`):
-    - Workout: `"2027-01-05: P 4x1.2k @4:08-4:10 r2'"` | `"2026-12-30,2026-12-31: E 8 -strides"` (`+create` adds 2nd same-sport; `-strides` drops strides; `"2027-01-29: T 2x2k @4:25 r2'; delete strength"`).
-    - Full week: `"2026-11-30 | Tue: I 6x400 @4:18 r90\\"; S 45' heavy-lower | Wed/Thu: E 6 | Sun: L 14"`.
-    - Move / Delete / Note: `"2026-12-25 -> 2026-12-26: run"` | `"2027-01-29: delete strength"` (`delete id=<wid>`) | `"2026-12-19: note Holiday | Travel"`.
-    - Race Event (TP Calendar Event): `"2026-10-31: event A RunningRoad 21.1k Amsterdam HM | goal=1:35:00 place=10 pr=true"` (intermediate races must be B or C, never A).
-    - Codes: lengths 8|1.5k|10mi|400m|50'|90"|1h30, reps 6x1k, rec r2'|r90"|r200, slot am|mid|pm, run `@M:SS[-M:SS]` or `@5K|@10K|@HM|@M|@T|@E`. Run: E 8 (+strides), R 6, L 22 (+6@M|+4x4k@HM r1k [+2@E]), RACE/EVENT 15k @HM|@4:35 [Name] (no auto WU/CD); quality (15'WU+strides+10'CD): T 2x15' r2', I 6x1k r2', Rp 10x200 r200, M 12k, P 4x2k@HM r2', H 8x60" r90", REST. Other: B 60' Z2 (Z1-Z3) | B 4x8' @SS r4' (@SS|@T|@VO2), S 40' heavy-lower (full|core-hips|plyo|mobility), X 40' swim (walk|crosstrain).
-    - Dict items supported for `[workout_id]` renames, events, or custom `structure` ladders/WU/CD (schema returned on retry)."""
+    """Stages workout/note/event edits (`message` omitted on move/rename).
+`changes` (`;` same-day): '2026-12-01: I 6x400 @4:10-4:15 w90"; delete strength' (+create,-strides) | '2026-11-30 | Tue: E 8 | Sun: L 16' | '2026-12-25 -> 2026-12-26: run' | 'delete id=<wid>' | '2026-12-19: note Title | Text' | '2026-10-31: event B RunningRoad 15k Name | goal=1:08:45 place=10 pr=false' (A=block goal).
+Codes: E,R,L (+6@M|+4x4k@HM r1k),T,I,Rp,M,P,H,RACE/EVENT <d> @<p> [Name],REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|full|core-hips|plyo|mobility),X (swim|walk|crosstrain); r2'|w90"|f200m|st60"; am|mid|pm.
+Dict: {"date_str":"YYYY-MM-DD","code":"...","title":"...","description":"..."} or "structure":{"steps":[{"intensityClass":"warmUp"|"active"|"rest"|"coolDown","distance_m"|"duration_seconds":N,"pace":"M:SS-M:SS"|"WALK"|"JOG"|"FLOAT"|"STAND"}]}."""
     invocation = getattr(tool_context, "invocation_id", None)
     saved_cache = tool_context.state.get(_TP_CACHE_STATE_KEY)
     tp_cache: dict[str, Any] = (
@@ -259,6 +255,10 @@ async def stage_workout_changes(
     event_days = staged_dates(event_raw)
     wants_settings = any(
         not c.get("delete")
+        and (
+            parse_date(str(c.get("date_str") or c.get("date") or "")) is not None
+            or bool(str(c.get("workout_id") or "").strip())
+        )
         and normalize_code(c.get("code")).upper() != "REST"
         and (
             bool(c.get("structure"))
@@ -332,7 +332,7 @@ async def stage_workout_changes(
                 "message": message,
             }
     else:
-        tool_context.state[_TP_CACHE_STATE_KEY] = None
+        tool_context.state[_TP_CACHE_STATE_KEY] = tp_cache if problems else None
         tool_context.state[_READY_DRAFT_STATE_KEY] = None
         if staged:
             staged_id = str(uuid.uuid4())

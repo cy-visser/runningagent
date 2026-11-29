@@ -17,6 +17,7 @@ from ...features.plan_audit.fetch_plan_audit_data_tool import (
     fetch_plan_audit_data_tool,
 )
 from ...features.schedule_lookup.get_schedule_tool import get_schedule_tool
+from ...features.schedule_lookup.get_workout_tool import get_workout_tool
 from ...features.trend_analysis.fetch_trend_data_tool import fetch_trend_data_tool
 from ...features.weather_lookup.get_weather_tool import get_weather_tool
 from ...features.workout_analysis.analyze_workout_tool import analyze_workout_tool
@@ -29,9 +30,9 @@ from ..report_memory import keep_latest_reports_and_skills
 from .instruction import build_coach_instruction
 from .model_callbacks import (
     after_coach_model,
-    align_workout_skill,
     apply_thinking_policy,
     hide_internal_tools,
+    inject_active_skill_protocol,
     strip_stale_thoughts,
 )
 from .profile_context import ensure_profile_context
@@ -48,6 +49,7 @@ coaching_agent_tools = [
     fetch_trend_data_tool,
     fetch_plan_audit_data_tool,
     get_schedule_tool,
+    get_workout_tool,
     fetch_nutrition_context_tool,
     stage_workout_changes_tool,
     apply_staged_changes_tool,
@@ -65,19 +67,18 @@ coaching_agent = Agent(
     instruction=build_coach_instruction,
     tools=coaching_agent_tools,
     # Runner profile once per call; quick actions without a routing LLM call; per-call thinking; hide
-    # internal plan-builder tools from LLM declarations; drop signatures of completed turns; keep only
-    # the latest reports, skills and staged set.
+    # internal tools from LLM declarations; drop thought text; keep only the latest reports and staged
+    # sets; attach active-turn SKILL.md protocol transiently last so turn_start stays clean.
     before_model_callback=[
         ensure_profile_context,
         dispatch_quick_action,
-        align_workout_skill,
         apply_thinking_policy,
         hide_internal_tools,
         strip_stale_thoughts,
         keep_latest_reports_and_skills,
+        inject_active_skill_protocol,
     ],
-    # Single composed after-model callback: drops calls on tools-off report turns, auto-appends
-    # fetch_plan_context when plan-builder is loaded, and records turn calls for guard_report_tools.
+    # Single composed after-model callback: drops disabled calls on synthesis/intake turns and records turn calls.
     after_model_callback=[after_coach_model],
     before_tool_callback=[guard_report_tools],
     after_tool_callback=[mark_report_synthesis],

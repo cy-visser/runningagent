@@ -43,18 +43,12 @@ def resolve_plan_context_window(
 async def fetch_plan_context(
     tool_context: ToolContext, start_date: str = "", end_date: str = "", mode: str = "new"
 ) -> str:
-    """Plan context for building or overhauling a training plan: goal and constraints, the run pace /
-    bike FTP zone table every session code resolves to, recent training (weekly km, long runs, CTL,
-    strength and bike frequency) and the planned calendar of the window per ISO week.
+    """Loads zones, history, and calendar to build or overhaul a plan.
 
     Args:
-        start_date: YYYY-MM-DD, first day of the plan (default: the next unplanned goal's block start,
-            else next Monday).
-        end_date: YYYY-MM-DD, last day (default: the next unplanned goal's race, else the current goal
-            race, else 12 weeks).
-        mode: "new" (a new plan / block; existing sessions are updated per day and sport) or "overhaul"
-            (rewrite the window: planned Run / Strength / Bike sessions not in the plan are removed;
-            sessions are listed with their [workout_id]).
+        start_date: YYYY-MM-DD start (default: next unplanned goal start).
+        end_date: YYYY-MM-DD end (default: race date or 12w).
+        mode: 'new' or 'overhaul' (unlisted planned sessions removed).
     """
     profile = tool_context.state.get("user_profile") or {}
     user_id = profile_user_id(profile)

@@ -3,12 +3,13 @@
 - Per call: uniform thinking (`COACH_THINKING_LEVEL`, default `MEDIUM`) across all warm coaching turns
   so Vertex's token-0 `THINKING_SI` never flips mid-session and busts the implicit prefix cache; `LOW`
   is used only for the separate `plan-builder:intake` opener, with `include_thoughts=True` for live UI status.
-- Internal & skill-gated tools: `fetch_plan_context`, `apply_training_plan`, `refresh_race_projection`,
-  and `fetch_trend_data` stay runnable in `tools_dict` for code dispatches (`plan-builder:intake`,
-  `plan-builder:apply`, `load_skill("plan-builder")`, `check-in-report:project`, `trend-analysis`)
-  and are never declared as tools to the LLM. `stage_training_plan` is declared only once `plan-builder`
-  is loaded in the current turn or while an unapplied `staged_training_plan` sits in session state.
-  Declared tool schemas strip redundant Pydantic `title` / null `default` metadata on every call.
+- Internal & gated tools: `apply_training_plan`, `refresh_race_projection`, `refresh_year_review`,
+  and `fetch_trend_data` stay runnable in `tools_dict` for code dispatches (`plan-builder:apply`,
+  `check-in-report:project`, `year-review`, `trend-analysis`) and are never declared as tools to
+  the LLM. `stage_training_plan` is declared only once `PLAN CONTEXT` or an unapplied
+  `staged_training_plan` is active. Feature `SKILL.md` protocols are auto-attached transiently in
+  Python when their data tool runs (`0` `load_skill` tool/catalog tokens on every call, `0` rubric
+  tokens persisted to follow-up turns).
 - History: thought text and empty parts are dropped on all model turns (including active-turn Call 2),
   while `thought_signature` bytes stay verbatim on retained parts (0 billable input tokens; prevents
   completed-turn prefix-cache invalidation across follow-up turns).
@@ -22,41 +23,40 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 from opentelemetry import trace
 
-from ...features.plan_builder.fetch_plan_context_tool import resolve_plan_context_window
-from ...shared.dates import get_today_date, iso_date
-from ...shared.session_state import PLAN_CONTEXT_STATE_KEY, WORKOUT_REPORT_STATE_KEY
+from ...shared.session_state import WORKOUT_REPORT_STATE_KEY
 from ..model_config import COACH_THINKING_LEVEL
 from .quick_actions import (
     BIKE_WORKOUT_SKILL,
     RUN_WORKOUT_SKILL,
     drop_disabled_tool_calls,
     is_plan_intake,
-    is_synthesis_guard,
 )
 from .report_tool_guard import track_turn_calls
 from .skill_toolset import (
-    PLAN_BUILDER_CONTEXT_ARGS,
-    PLAN_BUILDER_SKILL,
     has_active_plan_context,
     skill_toolset,
     unapplied_staged_plan_id,
 )
 
 # ------------------------------------------------------------------------------
-# Internal tools & plan-builder expansion
+# Internal tools & transient skill-protocol injection
 # ------------------------------------------------------------------------------
 INTERNAL_TOOLS = frozenset({
-    "fetch_plan_context",
     "apply_training_plan",
     "refresh_race_projection",
     "refresh_year_review",
     "fetch_trend_data",
 })
-LOAD_SKILL = "load_skill"
-FETCH_PLAN_CONTEXT = "fetch_plan_context"
 STAGE_TRAINING_PLAN = "stage_training_plan"
 ANALYZE_WORKOUT = "analyze_workout"
-_WORKOUT_SKILLS = frozenset({RUN_WORKOUT_SKILL, BIKE_WORKOUT_SKILL})
+SKILL_PROTOCOL_START = "<skill_protocol"
+SKILL_PROTOCOL_END = "</skill_protocol>"
+_TOOL_TO_SKILL = {
+    "fetch_checkin_data": "check-in-report",
+    "fetch_plan_audit_data": "plan-audit",
+    "fetch_nutrition_context": "nutrition-planner",
+}
+_TERMINAL_STAGE_TOOLS = frozenset({"stage_workout_changes", "stage_training_plan"})
 
 
 def _has_unapplied_staged_plan(state: Any) -> bool:
@@ -64,71 +64,94 @@ def _has_unapplied_staged_plan(state: Any) -> bool:
 
 
 def _has_plan_builder_in_context(state: Any, contents: list[types.Content]) -> bool:
-    if _has_unapplied_staged_plan(state) or has_active_plan_context(contents):
-        return True
-    cut = max((i for i, c in enumerate(contents) if _is_runner_message(c)), default=0)
-    return any(
-        p.function_call
-        and p.function_call.name == LOAD_SKILL
-        and (p.function_call.args or {}).get("skill_name") == PLAN_BUILDER_SKILL
-        for c in contents[cut:]
-        for p in c.parts or []
-    )
+    return _has_unapplied_staged_plan(state) or has_active_plan_context(contents)
 
 
-def align_workout_skill(
+def _response_text(resp: types.FunctionResponse) -> str:
+    payload = resp.response
+    raw = payload.get("result", payload) if isinstance(payload, dict) else payload
+    return str(raw or "").lstrip()
+
+
+def inject_active_skill_protocol(
     callback_context: CallbackContext, llm_request: LlmRequest
 ) -> Optional[LlmResponse]:
-    """before_model_callback: swaps workout-analysis <-> bike-workout-analysis on the active tool step
-    when a date-only `analyze_workout` resolved to the other sport family (e.g. 'Analyze oct 15th')."""
-    state = callback_context.state if callback_context is not None else None
-    report = state.get(WORKOUT_REPORT_STATE_KEY) if state else None
+    """before_model_callback: auto-attaches the matching `SKILL.md` transiently on the active tool synthesis
+    step (selecting `bike-workout-analysis` vs `workout-analysis` from `workout_report_data.sport_family`).
+    Never persisted in session history, so follow-up turns carry 0 rubric/stub tokens."""
     contents = llm_request.contents or []
-    if not isinstance(report, dict) or not contents:
-        return None
-    last = contents[-1]
-    parts = list(last.parts or [])
-    if last.role != "user" or not any(
-        p.function_response
-        and p.function_response.name == ANALYZE_WORKOUT
-        and "### Workout Analysis" in str(p.function_response.response or "")
-        for p in parts
+    if not contents or any(
+        SKILL_PROTOCOL_START in (p.text or "") for c in contents for p in (c.parts or [])
     ):
         return None
-    expected = BIKE_WORKOUT_SKILL if report.get("sport_family") == "bike" else RUN_WORKOUT_SKILL
-    changed = False
-    for i, part in enumerate(parts):
-        resp = part.function_response
-        payload = resp.response if (resp and resp.name == LOAD_SKILL and isinstance(resp.response, dict)) else None
-        if not payload or payload.get("skill_name") not in _WORKOUT_SKILLS or payload.get("skill_name") == expected:
+    turn_start = max((i for i, c in enumerate(contents) if _is_runner_message(c)), default=-1)
+    active_contents = contents[turn_start + 1 :]
+    if not active_contents:
+        return None
+    active_resps = [
+        p.function_response
+        for c in active_contents
+        for p in (c.parts or [])
+        if p.function_response and p.function_response.name
+    ]
+    if not active_resps or any(r.name in _TERMINAL_STAGE_TOOLS for r in active_resps):
+        return None
+
+    state = callback_context.state if callback_context is not None else None
+    skill_name: Optional[str] = None
+    for resp in reversed(active_resps):
+        text = _response_text(resp)
+        if not text or text.startswith("Error") or text.startswith(f"{resp.name} was not run:"):
             continue
-        target_skill = next((s for s in skill_toolset._list_skills() if s.name == expected), None)
-        if not target_skill:
-            continue
-        parts[i] = part.model_copy(update={
-            "function_response": resp.model_copy(update={
-                "response": {"skill_name": expected, "instructions": target_skill.instructions}
-            })
-        })
-        changed = True
-    if changed:
-        llm_request.contents = [*contents[:-1], last.model_copy(update={"parts": parts})]
+        if resp.name == ANALYZE_WORKOUT:
+            if "### Workout Analysis" not in text:
+                continue
+            report = state.get(WORKOUT_REPORT_STATE_KEY) if state else None
+            skill_name = (
+                BIKE_WORKOUT_SKILL
+                if isinstance(report, dict) and report.get("sport_family") == "bike"
+                else RUN_WORKOUT_SKILL
+            )
+            break
+        if resp.name in _TOOL_TO_SKILL:
+            skill_name = _TOOL_TO_SKILL[resp.name]
+            break
+
+    if not skill_name:
+        return None
+    instructions = skill_toolset.get_skill_instructions(skill_name)
+    if not instructions:
+        return None
+    prompt = f'{SKILL_PROTOCOL_START} name="{skill_name}">\n{instructions}\n{SKILL_PROTOCOL_END}'
+    transient = types.Content(role="user", parts=[types.Part.from_text(text=prompt)])
+    insert = getattr(llm_request, "_insert_transient_user_content", None)
+    if callable(insert):
+        insert([transient])
+    else:
+        llm_request.contents = [*contents, transient]
     return None
 
 
 _SCHEMA_MAP_KEYS = frozenset({"properties", "$defs", "definitions"})
 _SCHEMA_LIST_KEYS = frozenset({"anyOf", "oneOf", "allOf", "prefixItems"})
+# Parameters used only by Python callers / quick actions / tests (kept on Python signatures, hidden from LLM schemas).
+INTERNAL_TOOL_PARAMS: dict[str, frozenset[str]] = {
+    "analyze_workout": frozenset({"include_weather", "include_recovery"}),
+    "fetch_checkin_data": frozenset({"refresh_analysis_cache"}),
+    "fetch_plan_audit_data": frozenset({"weeks_forward", "weeks_back"}),
+    "apply_staged_changes": frozenset({"staged_id"}),
+}
 
 
 def _clean_json_schema(node: Any) -> Any:
-    """Strips redundant Pydantic `title` metadata and null `default` entries while preserving property names."""
+    """Strips redundant Pydantic `title` metadata and null/empty `default` entries while preserving property names."""
     if isinstance(node, list):
         return [_clean_json_schema(item) for item in node]
     if not isinstance(node, dict):
         return node
     cleaned: dict[str, Any] = {}
     for k, v in node.items():
-        if k == "title" or (k == "default" and v is None):
+        if k == "title" or (k == "default" and v in (None, "")):
             continue
         if k in _SCHEMA_MAP_KEYS and isinstance(v, dict):
             cleaned[k] = {prop: _clean_json_schema(sub) for prop, sub in v.items()}
@@ -143,16 +166,44 @@ def _clean_json_schema(node: Any) -> Any:
     return cleaned
 
 
+def _prune_internal_params(schema: dict[str, Any], hidden_params: frozenset[str]) -> Optional[dict[str, Any]]:
+    out = dict(schema)
+    props = out.get("properties")
+    if hidden_params and isinstance(props, dict):
+        kept_props = {k: v for k, v in props.items() if k not in hidden_params}
+        if kept_props:
+            out["properties"] = kept_props
+        else:
+            out.pop("properties", None)
+    req = out.get("required")
+    if hidden_params and isinstance(req, list):
+        kept_req = [r for r in req if r not in hidden_params]
+        if kept_req:
+            out["required"] = kept_req
+        else:
+            out.pop("required", None)
+    if out.get("type") == "object" and not out.get("properties") and not out.get("additionalProperties"):
+        return None
+    return out
+
+
 def _clean_declaration(decl: types.FunctionDeclaration) -> types.FunctionDeclaration:
     updates: dict[str, Any] = {}
+    hidden_params = INTERNAL_TOOL_PARAMS.get(decl.name or "", frozenset())
+    if decl.response_json_schema is not None:
+        updates["response_json_schema"] = None
+    if decl.response is not None:
+        updates["response"] = None
     if isinstance(decl.parameters_json_schema, dict):
-        cleaned_json = _clean_json_schema(decl.parameters_json_schema)
+        cleaned_json = _prune_internal_params(_clean_json_schema(decl.parameters_json_schema), hidden_params)
         if cleaned_json != decl.parameters_json_schema:
             updates["parameters_json_schema"] = cleaned_json
     if decl.parameters is not None:
         raw_params = decl.parameters.model_dump(exclude_none=True)
-        cleaned_params = _clean_json_schema(raw_params)
-        if cleaned_params != raw_params or "default" in decl.parameters.model_fields_set:
+        cleaned_params = _prune_internal_params(_clean_json_schema(raw_params), hidden_params)
+        if cleaned_params is None:
+            updates["parameters"] = None
+        elif cleaned_params != raw_params or "default" in decl.parameters.model_fields_set:
             updates["parameters"] = types.Schema.model_validate(cleaned_params)
     return decl.model_copy(update=updates) if updates else decl
 
@@ -181,100 +232,61 @@ def hide_internal_tools(
     return None
 
 
-def _can_reuse_plan_context(callback_context: CallbackContext, ctx_args: dict[str, Any]) -> bool:
-    """True when an active `fetch_plan_context` in this session already covers `ctx_args`."""
-    state = getattr(callback_context, "state", None)
-    if not state:
-        return False
-    cached = state.get(PLAN_CONTEXT_STATE_KEY)
-    if not isinstance(cached, dict):
-        return False
-    today = get_today_date()
-    if cached.get("today") != iso_date(today):
-        return False
-    profile = state.get("user_profile") or {}
-    start, end, mode = resolve_plan_context_window(
-        profile,
-        today,
-        str(ctx_args.get("start_date") or ""),
-        str(ctx_args.get("end_date") or ""),
-        str(ctx_args.get("mode") or "new"),
-    )
-    if (iso_date(start), iso_date(end), mode) != (
-        cached.get("start_date"),
-        cached.get("end_date"),
-        cached.get("mode"),
-    ):
-        return False
-    session = getattr(callback_context, "session", None)
-    if session is not None and getattr(session, "events", None) is not None:
-        return has_active_plan_context([e.content for e in session.events if e.content])
-    return True
+SPAN_USAGE_STATE_KEY = "temp:span_usage"
 
 
-def expand_plan_builder_context(
-    callback_context: CallbackContext, llm_response: LlmResponse
-) -> Optional[LlmResponse]:
-    """Appends `fetch_plan_context` in code when `load_skill(skill_name="plan-builder")` needs fresh context."""
-    content = llm_response.content
-    if llm_response.partial or not content or not content.parts:
-        return None
-    if (
-        is_plan_intake(callback_context.state, callback_context.invocation_id)
-        or is_synthesis_guard(callback_context.state, callback_context.invocation_id)
-    ):
-        return None
-    called = {p.function_call.name for p in content.parts if p.function_call}
-    if FETCH_PLAN_CONTEXT in called:
-        return None
-    for i, part in enumerate(content.parts):
-        fc = part.function_call
-        if not fc or fc.name != LOAD_SKILL:
-            continue
-        raw_args = fc.args or {}
-        if raw_args.get("skill_name") != PLAN_BUILDER_SKILL:
-            continue
-        ctx_args = {k: raw_args[k] for k in PLAN_BUILDER_CONTEXT_ARGS if raw_args.get(k) not in (None, "")}
-        if _can_reuse_plan_context(callback_context, ctx_args):
-            return None
-        # Insert directly after `load_skill` so SSE's trailing `Part(text="")` never splits the parallel call run
-        # (Gemini validates `thought_signature` on the first `functionCall` of each contiguous `functionCall` run).
-        added = types.Part(function_call=types.FunctionCall(name=FETCH_PLAN_CONTEXT, args=ctx_args))
-        return llm_response.model_copy(
-            update={
-                "content": content.model_copy(
-                    update={"parts": [*content.parts[: i + 1], added, *content.parts[i + 1 :]]}
-                )
-            }
-        )
-    return None
+def _int_metric(val: Any) -> int:
+    return val if isinstance(val, int) and not isinstance(val, bool) else 0
 
 
-def _record_span_usage(llm_response: LlmResponse) -> None:
-    """Exposes thinking and prefix-cache token counts on the active OpenTelemetry span."""
+def _record_span_usage(callback_context: Optional[CallbackContext], llm_response: LlmResponse) -> None:
+    """Exposes cumulative per-invocation input, cached, and thinking token counts on the active OpenTelemetry span."""
     if llm_response.partial:
         return
     usage = getattr(llm_response, "usage_metadata", None)
     if usage is None:
         return
+    inv_id = getattr(callback_context, "invocation_id", None) if callback_context is not None else None
+    state = getattr(callback_context, "state", None) if callback_context is not None else None
+    step_input = _int_metric(getattr(usage, "prompt_token_count", None)) + _int_metric(
+        getattr(usage, "tool_use_prompt_token_count", None)
+    )
+    step_cached = _int_metric(getattr(usage, "cached_content_token_count", None))
+    step_thoughts = _int_metric(getattr(usage, "thoughts_token_count", None))
+
+    prev = state.get(SPAN_USAGE_STATE_KEY) if state is not None else None
+    if isinstance(prev, dict) and inv_id and prev.get("invocation") == inv_id:
+        totals = {
+            "invocation": inv_id,
+            "input_tokens": prev.get("input_tokens", 0) + step_input,
+            "cached_tokens": prev.get("cached_tokens", 0) + step_cached,
+            "thoughts_tokens": prev.get("thoughts_tokens", 0) + step_thoughts,
+            "llm_calls": prev.get("llm_calls", 0) + 1,
+        }
+    else:
+        totals = {
+            "invocation": inv_id,
+            "input_tokens": step_input,
+            "cached_tokens": step_cached,
+            "thoughts_tokens": step_thoughts,
+            "llm_calls": 1,
+        }
+    if state is not None and inv_id:
+        state[SPAN_USAGE_STATE_KEY] = totals
+
     span = trace.get_current_span()
-    thoughts = getattr(usage, "thoughts_token_count", None)
-    cached = getattr(usage, "cached_content_token_count", None)
-    if isinstance(thoughts, int) and not isinstance(thoughts, bool):
-        span.set_attribute("coach.thoughts_tokens", thoughts)
-    if isinstance(cached, int) and not isinstance(cached, bool):
-        span.set_attribute("coach.cached_tokens", cached)
+    span.set_attribute("coach.input_tokens", totals["input_tokens"])
+    span.set_attribute("coach.cached_tokens", totals["cached_tokens"])
+    span.set_attribute("coach.thoughts_tokens", totals["thoughts_tokens"])
+    span.set_attribute("coach.llm_calls", totals["llm_calls"])
 
 
 def after_coach_model(
     callback_context: CallbackContext, llm_response: LlmResponse
 ) -> Optional[LlmResponse]:
-    """Single `after_model_callback` composing disabled-tool dropping, plan-builder expansion, and turn tracking."""
-    _record_span_usage(llm_response)
-    shaped = (
-        drop_disabled_tool_calls(callback_context, llm_response)
-        or expand_plan_builder_context(callback_context, llm_response)
-    )
+    """Single `after_model_callback` composing disabled-tool dropping and turn tracking."""
+    _record_span_usage(callback_context, llm_response)
+    shaped = drop_disabled_tool_calls(callback_context, llm_response)
     track_turn_calls(callback_context, shaped or llm_response)
     return shaped
 

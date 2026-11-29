@@ -7,12 +7,13 @@ TrainingPeaks builder convention: a timed step is converted to metres at the slo
 (minValue % x threshold speed), rounded per step, and block begin/end are cumulative lengths.
 """
 
+import copy
 import json
 from typing import Any, Optional
 
 from .athlete_settings import sport_family
 from .sports import BIKE_SPORTS, RUN_SPORTS
-from .units import as_float, fmt_clock
+from .units import as_float, fmt_clock, parse_length_spec
 
 PACE, HR, FTP = "percentOfThresholdPace", "percentOfThresholdHr", "percentOfFtp"
 METRICS = (PACE, HR, FTP)
@@ -27,6 +28,22 @@ _TIME_UNITS = {"second": 1.0, "minute": 60.0, "hour": 3600.0}
 _DIST_UNITS = {"meter": 1.0, "kilometer": 1000.0, "mile": 1609.344}
 _DEFAULT_NAMES = {"warmUp": "Warm up", "active": "Active", "rest": "Recovery", "coolDown": "Cool down",
                   "other": "Other"}
+_STEP_ZONE_BANDS: dict[str, tuple[int, int]] = {
+    "R": (68, 75), "E": (75, 82), "L": (75, 83), "WU": (72, 80),
+    "JOG": (65, 75), "WALK": (40, 55), "FLOAT": (78, 86), "STAND": (0, 0),
+    "T": (97, 101), "I": (106, 111), "RP": (112, 120), "H": (100, 110),
+}
+
+
+def _rest_kind_from_name(name: Any) -> str:
+    low = str(name or "").strip().lower()
+    if "walk" in low:
+        return "walk"
+    if "float" in low:
+        return "float"
+    if "stand" in low or "passive" in low:
+        return "stand"
+    return "rec"
 
 
 def needs_builder(sport: Optional[str]) -> bool:
@@ -104,13 +121,35 @@ def _percent_to_pace(pct: float, threshold_speed: float) -> float:
 
 def _resolve_step_length(raw: dict) -> tuple[Any, Any]:
     dist_m = raw.get("distance_m")
+    if dist_m not in (None, "") and as_float(dist_m) is None:
+        parsed_d = parse_length_spec(dist_m, allow_bare=False)
+        if parsed_d and parsed_d[0] == "m":
+            dist_m = parsed_d[1]
     if dist_m in (None, "") and raw.get("distance_km") not in (None, ""):
         km = as_float(raw.get("distance_km"))
         dist_m = km * 1000.0 if km is not None else raw.get("distance_km")
+    if dist_m in (None, "") and raw.get("distance") not in (None, ""):
+        parsed_dist = parse_length_spec(raw.get("distance"), allow_bare=False)
+        if parsed_dist and parsed_dist[0] == "m":
+            dist_m = parsed_dist[1]
+        elif as_float(raw.get("distance")) is not None:
+            dist_m = as_float(raw.get("distance"))
+
     dur_s = raw.get("duration_seconds")
+    if dur_s not in (None, "") and as_float(dur_s) is None:
+        parsed_t = parse_length_spec(dur_s, allow_bare=False)
+        if parsed_t and parsed_t[0] == "s":
+            dur_s = parsed_t[1]
     if dur_s in (None, "") and raw.get("duration_minutes") not in (None, ""):
         mins = as_float(raw.get("duration_minutes"))
         dur_s = mins * 60.0 if mins is not None else raw.get("duration_minutes")
+    if dur_s in (None, "") and raw.get("duration") not in (None, ""):
+        parsed_dur = parse_length_spec(raw.get("duration"), allow_bare=False)
+        if parsed_dur and parsed_dur[0] == "s":
+            dur_s = parsed_dur[1]
+        elif as_float(raw.get("duration")) is not None:
+            dur_s = as_float(raw.get("duration"))
+
     if dist_m in (None, "") and dur_s in (None, "") and isinstance(raw.get("length"), dict):
         unit = str(raw["length"].get("unit") or "").strip().lower().rstrip("s")
         val = as_float(raw["length"].get("value"))
@@ -125,8 +164,6 @@ def _resolve_step_length(raw: dict) -> tuple[Any, Any]:
 def _wire_step(raw: Any, metric: str, thr: dict, where: str) -> tuple[Optional[dict], Optional[str]]:
     if not isinstance(raw, dict):
         return None, f"{where} must be an object"
-    if raw.get("type") == "repetition":
-        return None, f"{where}: repetitions cannot be nested"
     cls = str(raw.get("intensityClass") or "active").strip()
     if cls not in INTENSITY_CLASSES:
         return None, f"{where}: intensityClass must be one of {', '.join(INTENSITY_CLASSES)}"
@@ -147,23 +184,29 @@ def _wire_step(raw: Any, metric: str, thr: dict, where: str) -> tuple[Optional[d
         first_target = raw["targets"][0]
         if isinstance(first_target, dict):
             lo, hi = as_float(first_target.get("minValue")), as_float(first_target.get("maxValue"))
+    rest_kind = _rest_kind_from_name(raw.get("name")) if cls == "rest" else "rec"
+    run_rest_band = {"walk": (40, 55), "float": (78, 86), "stand": (0, 0)}.get(rest_kind, (65, 75))
     default_bands = (
         {"warmUp": (50, 65), "coolDown": (50, 65), "rest": (45, 55)}
         if metric == FTP
-        else {"warmUp": (72, 80), "coolDown": (72, 80), "rest": (65, 75)}
+        else {"warmUp": (72, 80), "coolDown": (72, 80), "rest": run_rest_band}
     )
     if lo is not None and hi is not None:
         pass  # exact stored % values win over a pace hint
     elif raw.get("pace") not in (None, ""):
         if metric != PACE:
             return None, f"{where}: pace targets need primaryIntensityMetric {PACE}; use intensity_min/intensity_max"
-        if not thr.get("threshold_speed"):
-            return None, (f"{where}: the runner's threshold pace is not available in TrainingPeaks to convert "
-                          "the pace; use intensity_min/intensity_max (% of threshold pace)")
-        try:
-            lo, hi = pace_band(str(raw["pace"]), thr["threshold_speed"])
-        except ValueError as e:
-            return None, f"{where}: {e}"
+        zone_band = _STEP_ZONE_BANDS.get(str(raw["pace"]).strip().lstrip("@").upper())
+        if zone_band is not None:
+            lo, hi = zone_band
+        else:
+            if not thr.get("threshold_speed"):
+                return None, (f"{where}: the runner's threshold pace is not available in TrainingPeaks to convert "
+                              "the pace; use intensity_min/intensity_max (% of threshold pace)")
+            try:
+                lo, hi = pace_band(str(raw["pace"]), thr["threshold_speed"])
+            except ValueError as e:
+                return None, f"{where}: {e}"
     elif cls in default_bands:
         lo, hi = default_bands[cls]
     else:
@@ -190,7 +233,7 @@ def _flat_steps(steps: list) -> list[dict]:
     out: list[dict] = []
     for item in steps:
         if isinstance(item, dict) and item.get("type") == "repetition":
-            out += [s for s in (item.get("steps") or []) if isinstance(s, dict)]
+            out += _flat_steps(item.get("steps") or [])
         elif isinstance(item, dict):
             out.append(item)
     return out
@@ -207,6 +250,41 @@ def _uses_pace_only(steps: list) -> bool:
         for s in flat
     )
     return has_pace and not has_pct
+
+
+def _expand_blocks(items: list, metric: str, thr: dict, prefix: str = "steps") -> tuple[Optional[list[dict]], Optional[str]]:
+    blocks: list[dict] = []
+    for i, item in enumerate(items, start=1):
+        where = f"{prefix}[{i}]"
+        if isinstance(item, dict) and item.get("type") == "repetition":
+            reps = as_float(item.get("reps"))
+            if reps is None or not reps.is_integer() or not 1 <= reps <= MAX_REPS:
+                return None, f"{where}: reps must be a whole number from 1 to {MAX_REPS}"
+            inner = item.get("steps")
+            if not isinstance(inner, list) or not inner:
+                return None, f"{where}: a repetition needs a non-empty `steps` list"
+            if any(isinstance(s, dict) and s.get("type") == "repetition" for s in inner):
+                sub_blocks, err = _expand_blocks(inner, metric, thr, f"{where}.steps")
+                if err or sub_blocks is None:
+                    return None, err
+                if len(sub_blocks) * int(reps) > MAX_REPS * 4:
+                    return None, f"{where}: unrolled nested repetitions exceed {MAX_REPS * 4} blocks"
+                for _ in range(int(reps)):
+                    blocks.extend(copy.deepcopy(sub_blocks))
+            else:
+                wire = []
+                for j, s in enumerate(inner, start=1):
+                    step, err = _wire_step(s, metric, thr, f"{where}.steps[{j}]")
+                    if err:
+                        return None, err
+                    wire.append(step)
+                blocks.append({"type": "repetition", "length": {"value": int(reps), "unit": "repetition"}, "steps": wire})
+        else:
+            step, err = _wire_step(item, metric, thr, where)
+            if err:
+                return None, err
+            blocks.append({"type": "step", "length": {"value": 1, "unit": "repetition"}, "steps": [step]})
+    return blocks, None
 
 
 def parse_coach_structure(raw: Any, sport: Optional[str], thr: dict) -> tuple[Optional[dict], Optional[str]]:
@@ -228,27 +306,9 @@ def parse_coach_structure(raw: Any, sport: Optional[str], thr: dict) -> tuple[Op
     if is_bike and metric == PACE:
         return None, f"bike builders use {FTP} or {HR}"
 
-    blocks: list[dict] = []
-    for i, item in enumerate(data["steps"], start=1):
-        if isinstance(item, dict) and item.get("type") == "repetition":
-            reps = as_float(item.get("reps"))
-            if reps is None or not reps.is_integer() or not 1 <= reps <= MAX_REPS:
-                return None, f"steps[{i}]: reps must be a whole number from 1 to {MAX_REPS}"
-            inner = item.get("steps")
-            if not isinstance(inner, list) or not inner:
-                return None, f"steps[{i}]: a repetition needs a non-empty `steps` list"
-            wire = []
-            for j, s in enumerate(inner, start=1):
-                step, err = _wire_step(s, metric, thr, f"steps[{i}].steps[{j}]")
-                if err:
-                    return None, err
-                wire.append(step)
-            blocks.append({"type": "repetition", "length": {"value": int(reps), "unit": "repetition"}, "steps": wire})
-        else:
-            step, err = _wire_step(item, metric, thr, f"steps[{i}]")
-            if err:
-                return None, err
-            blocks.append({"type": "step", "length": {"value": 1, "unit": "repetition"}, "steps": [step]})
+    blocks, err = _expand_blocks(data["steps"], metric, thr)
+    if err or blocks is None:
+        return None, err
 
     native = {
         "structure": blocks,
@@ -292,10 +352,12 @@ def step_lengths(step: dict, metric: Optional[str], thr: dict) -> tuple[Optional
     value = as_float(length.get("value"))
     if value is None:
         return None, None
-    lo, _ = _target(step)
+    lo, hi = _target(step)
     speed = thr["threshold_speed"] * lo / 100.0 if metric == PACE and thr.get("threshold_speed") and lo else None
     if unit in _TIME_UNITS:
         seconds = value * _TIME_UNITS[unit]
+        if metric == PACE and lo == 0 and hi == 0:
+            return seconds, 0.0
         return seconds, (round(seconds * speed) if speed else None)
     if unit in _DIST_UNITS:
         metres = value * _DIST_UNITS[unit]
@@ -428,6 +490,66 @@ def main_target_text(native: Optional[dict], thr: dict) -> str:
     return _target_text(best, metric, thr) if best else ""
 
 
+def _rest_label_for_step(step: dict, metric: Optional[str]) -> str:
+    """Derives the rest summary label from the numeric target band first (100% language-independent across
+    localized step `name`s like 'Wandelpauze', 'Marche', 'ウォーク'), falling back to `name` only on custom metrics."""
+    lo, hi = _target(step)
+    if metric == PACE and lo is not None and hi is not None:
+        if lo == 0 and hi == 0:
+            return "stand"
+        if hi <= 58:
+            return "walk"
+        if lo >= 76:
+            return "float"
+        return "jog"
+    return {"walk": "walk", "float": "float", "stand": "stand"}.get(
+        _rest_kind_from_name(step.get("name")), "rec"
+    )
+
+
+_REST_DISPLAY_NAMES = {
+    "stand": "Standing",
+    "walk": "Walk",
+    "float": "Float",
+    "jog": "Jog",
+    "rec": "Recovery",
+}
+
+
+def _detailed_step_text(step: dict, metric: Optional[str], thr: dict) -> str:
+    cls = str(step.get("intensityClass") or "active")
+    length = _length_text(step)
+    target = _target_text(step, metric, thr)
+    if cls == "warmUp":
+        return f"Warm up (warmUp): {length}" + (f" @ {target}" if target else "")
+    if cls == "coolDown":
+        return f"Cool down (coolDown): {length}" + (f" @ {target}" if target else "")
+    if cls == "rest":
+        rest_code = _rest_label_for_step(step, metric)
+        rest_name = _REST_DISPLAY_NAMES.get(rest_code, "Recovery")
+        if rest_code == "stand":
+            return f"{length} {rest_name} (rest, 0 m)"
+        return f"{length} {rest_name} (rest)" + (f" @ {target}" if target else "")
+    raw_name = str(step.get("name") or "").strip()
+    label = raw_name if raw_name and raw_name.lower() not in ("active", "other") else cls.capitalize()
+    return f"{length} {label} ({cls})" + (f" @ {target}" if target else "")
+
+
+def format_builder_steps(native: dict, thr: dict) -> list[str]:
+    """Full step-by-step lines with explicit WU/active/rest/CD targets for single-workout inspection."""
+    metric = native.get("primaryIntensityMetric")
+    lines: list[str] = []
+    for block in native.get("structure") or []:
+        texts = [_detailed_step_text(s, metric, thr) for s in _steps(block)]
+        if not texts:
+            continue
+        reps = _block_reps(block)
+        inner = " / ".join(texts)
+        idx = len(lines) + 1
+        lines.append(f"{idx}. {reps}× ({inner})" if reps > 1 else f"{idx}. {inner}")
+    return lines
+
+
 def _step_text(step: dict, metric: Optional[str], thr: dict) -> str:
     cls = step.get("intensityClass")
     length = _length_text(step)
@@ -437,7 +559,8 @@ def _step_text(step: dict, metric: Optional[str], thr: dict) -> str:
         return f"{length} CD"
     target = _target_text(step, metric, thr)
     if cls == "rest":
-        return f"{length} rec" + (f" @ {target}" if target and metric != PACE else "")
+        rest_label = _rest_label_for_step(step, metric)
+        return f"{length} {rest_label}" + (f" @ {target}" if target and metric != PACE else "")
     return f"{length} @ {target}" if target else length
 
 

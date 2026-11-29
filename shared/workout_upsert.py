@@ -46,6 +46,7 @@ async def _run(tool_context: ToolContext, tool: str, verb: str, what: str, node_
     data = coerce_mcp_payload(result)
     if data.get("isError"):
         return {"ok": False, "error": str(data.get("message") or "Unknown error")}
+    tp_calls.invalidate_session_tp_cache(tool_context)
     return {"ok": True, "id": data.get("id") or data.get("workout_id") or data.get("event_id")}
 
 

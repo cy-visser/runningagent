@@ -43,7 +43,7 @@ async def fetch_checkin_data(
     end_date: Optional[str] = None,
     refresh_analysis_cache: bool = False,
 ) -> str:
-    """Short-horizon check-in report (default: last 14d + next 7d ISO YYYY-MM-DD)."""
+    """Check-in report data (default: 14d back + 7d ahead; YYYY-MM-DD `start_date`/`end_date`)."""
     profile = tool_context.state.get("user_profile")
     if not profile:
         return "Error: User profile not found in state."

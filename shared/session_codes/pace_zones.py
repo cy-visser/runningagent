@@ -22,6 +22,9 @@ RUN_ZONES: dict[str, tuple[int, int]] = {
     "L": (75, 83),     # long run
     "WU": (72, 80),    # warm-up / cool-down
     "JOG": (65, 75),   # recovery jog between reps
+    "WALK": (40, 55),  # walk recovery between reps
+    "FLOAT": (78, 86), # steady float recovery between reps
+    "STAND": (0, 0),   # passive standing rest (0 m covered)
     "T": (97, 101),    # threshold
     "I": (106, 111),   # VO2max intervals
     "Rp": (112, 120),  # speed reps
@@ -126,7 +129,9 @@ def zone_table_text(zones: dict) -> str:
     speed = zones["thr"]["run"].get("threshold_speed")
     ftp = zones["thr"]["bike"].get("ftp")
     head = f"threshold {fmt_clock(1000.0 / speed)}/km" if speed else "no threshold pace in TrainingPeaks: % only"
-    run = " · ".join(f"{k} {pace_text(v, speed)}" for k, v in zones["run"].items() if k not in ("WU", "JOG"))
+    run = " · ".join(
+        f"{k} {pace_text(v, speed)}" for k, v in zones["run"].items() if k not in ("WU", "JOG", "WALK", "FLOAT", "STAND")
+    )
     goal = " · ".join(f"@{k} {pace_text(v['pct'], speed)} ({v['source']})" for k, v in zones["goal"].items())
 
     def watts(band: list[int]) -> str:

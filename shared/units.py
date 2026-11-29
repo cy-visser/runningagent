@@ -1,5 +1,6 @@
 """Numeric coercion and distance/pace/duration unit conversions."""
 
+import re
 from typing import Any, Optional
 
 # Unit heuristics for MCP values that arrive without (reliable) units.
@@ -75,3 +76,65 @@ def fmt_clock(seconds: Optional[float]) -> str:
 
 def fmt_pace(pace_s: Optional[float]) -> str:
     return f"{fmt_clock(pace_s)}/km" if pace_s else "-"
+
+
+_H_SPEC_RE = re.compile(r"^(\d+(?:\.\d+)?)(?:h|hrs?|hours?)(?:(\d{1,2})(?:'|m|mins?|minutes?)?)?$", re.IGNORECASE)
+_MIN_SEC_SPEC_RE = re.compile(
+    r"^(\d+)(?:'|mins?|minutes?)(\d{1,2})(?:\"|s|secs?|seconds?)?$", re.IGNORECASE
+)
+_MIN_SPEC_RE = re.compile(r"^(\d+(?:\.\d+)?)(?:'|mins?|minutes?)$", re.IGNORECASE)
+_CLOCK_DUR_RE = re.compile(r"^(\d{1,2}):([0-5]\d)$")
+_SEC_SPEC_RE = re.compile(r"^(\d+(?:\.\d+)?)(?:\"|s|secs?|seconds?)$", re.IGNORECASE)
+_KM_SPEC_RE = re.compile(r"^(\d+(?:\.\d+)?)(?:k|kms?|kilometers?|kilometres?)$", re.IGNORECASE)
+_MI_SPEC_RE = re.compile(r"^(\d+(?:\.\d+)?)(?:mi|miles?)$", re.IGNORECASE)
+_M_SPEC_RE = re.compile(r"^(\d+(?:\.\d+)?)(?:m|meters?|metres?)$", re.IGNORECASE)
+_BARE_SPEC_RE = re.compile(r"^(\d+(?:\.\d+)?)$")
+
+_SPACED_UNIT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(\d+(?:\.\d+)?)\s*(?:h|hrs?|hours?)\s+(\d{1,2})\s*(?:'|mins?|minutes?|m)\b", re.IGNORECASE), r"\1h\2'"),
+    (re.compile(r"(\d+)\s*'\s+(\d{1,2})\s*\"", re.IGNORECASE), r"\1'\2\""),
+    (re.compile(r"(\d+(?:\.\d+)?)\s+(?:seconds?|secs?|sec|s)\b", re.IGNORECASE), r"\1s"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s+(?:minutes?|mins?|min)\b", re.IGNORECASE), r"\1min"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s+(?:hours?|hrs?|hr|h)\b", re.IGNORECASE), r"\1h"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s+(?:meters?|metres?)\b", re.IGNORECASE), r"\1m"),
+    (re.compile(r"\b([5-9]\d|\d{3,}(?:\.\d+)?)\s+m\b", re.IGNORECASE), r"\1m"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s+(?:kilometers?|kilometres?|kms?|km|k)\b", re.IGNORECASE), r"\1km"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s+(?:miles?|mi)\b", re.IGNORECASE), r"\1mi"),
+)
+
+
+def collapse_spaced_units(text: str) -> str:
+    """Joins `<number> <unit>` pairs (`30 sec` -> `30s`, `2 mins` -> `2min`, `400 meters` -> `400m`)."""
+    out = text
+    for pattern, repl in _SPACED_UNIT_RULES:
+        out = pattern.sub(repl, out)
+    return out
+
+
+def parse_length_spec(
+    token: Any, *, bare_km_below: float = 50.0, allow_bare: bool = True
+) -> Optional[tuple[str, float]]:
+    """Parses any time or distance token into `('s', seconds)` or `('m', metres)`; `None` when unreadable."""
+    t = collapse_spaced_units(str(token or "").strip()).lower()
+    if not t:
+        return None
+    if m := _H_SPEC_RE.match(t):
+        return "s", float(m[1]) * 3600.0 + int(m[2] or 0) * 60.0
+    if m := _MIN_SEC_SPEC_RE.match(t):
+        return "s", int(m[1]) * 60.0 + int(m[2])
+    if m := _MIN_SPEC_RE.match(t):
+        return "s", float(m[1]) * 60.0
+    if m := _CLOCK_DUR_RE.match(t):
+        return "s", int(m[1]) * 60.0 + int(m[2])
+    if m := _SEC_SPEC_RE.match(t):
+        return "s", float(m[1])
+    if m := _KM_SPEC_RE.match(t):
+        return "m", float(m[1]) * 1000.0
+    if m := _MI_SPEC_RE.match(t):
+        return "m", round(float(m[1]) * 1609.344, 1)
+    if m := _M_SPEC_RE.match(t):
+        return "m", float(m[1])
+    if allow_bare and (m := _BARE_SPEC_RE.match(t)):
+        value = float(m[1])
+        return "m", value * 1000.0 if value < bare_km_below else value
+    return None

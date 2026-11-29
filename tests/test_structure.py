@@ -280,7 +280,7 @@ def test_architecture_rules_and_cross_stack_contract():
     }
 
     tool_labels = _eval_dict_literal(events_py, "TOOL_LABELS")
-    expected_tool_names = {t.name for t in registered_tools.values()} | {"load_skill"}
+    expected_tool_names = {t.name for t in registered_tools.values()}
     assert set(tool_labels.keys()) == expected_tool_names
 
     bff_auth_key = _eval_dict_literal(agent_client_py, "AUTH_EMAIL_STATE_KEY")

@@ -10,7 +10,7 @@ from ...shared.runner_weather import location_args
 
 
 async def get_weather(tool_context: ToolContext, dates: list[str], location: Optional[str] = None) -> str:
-    """Forecast/historical weather for ISO `dates` (YYYY-MM-DD or YYYY-MM-DDTHH:MM, <=16d ahead) at home or `location`."""
+    """Weather for ISO `dates` (YYYY-MM-DD or YYYY-MM-DDTHH:MM, <=16d) at home or `location`."""
     profile = tool_context.state.get("user_profile") or {}
     geo = {"location": location, "lat": None, "lon": None} if location else location_args(profile)
     if not geo:

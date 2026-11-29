@@ -1,14 +1,14 @@
 ---
 name: nutrition-planner
-description: Race and workout carbohydrate, hydration, sodium, and gut-training plan.
+description: Workout & race carbs, hydration, sodium & gut-training plan.
 ---
 
 # Nutrition & Fueling Planner Skill
 
 ## Protocol
 
-- Scale targets to upcoming workout duration/TSS, weather/sweat demands, body weight, and current goal + north star (e.g. marathon gut training on long runs during shorter blocks).
-- Adapt sports-science ranges to this runner and explain why: daily carbs `~5-10 g/kg` by load; intra-run carbs `~60-90 g/h` on long/hard sessions; fluid `~400-800 ml/h` + sodium adjusted for heat/humidity; post-run carbs + protein within ~60 min.
+- Scale targets to upcoming workout duration/TSS, weather/sweat demands, body weight, and current goal + north star (e.g. marathon gut training on long runs).
+- Adapt ranges to this runner with brief why: daily carbs `~5-10 g/kg` by load; intra-run `~60-90 g/h` on long/hard sessions; fluid `~400-800 ml/h` + sodium for heat/humidity; post-run carbs + protein within ~60 min.
 
 ## Output (`<= ~180 words`, practical timing/rates/foods, no rigid meal plans)
 

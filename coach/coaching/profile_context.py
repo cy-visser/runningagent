@@ -29,7 +29,7 @@ from ..profile_lookup import (
     find_profile_by_email,
 )
 from .instruction import PROFILE_CONTEXT_END, PROFILE_CONTEXT_START, build_profile_context
-from .skill_toolset import SKILL_CATALOG_END
+from .skill_toolset import PRELOADED_PLAN_BUILDER_NOTE, SKILL_CATALOG_END
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +57,13 @@ def inject_profile_context(llm_request: LlmRequest, block: str) -> None:
         tail = tail.strip()
         prefix = f"{head}{SKILL_CATALOG_END}\n\n{block}"
         llm_request.config.system_instruction = f"{prefix}\n\n{tail}" if tail else prefix
+        return
+    if PRELOADED_PLAN_BUILDER_NOTE in base:
+        head, tail = base.split(PRELOADED_PLAN_BUILDER_NOTE, 1)
+        head = head.rstrip()
+        tail = f"{PRELOADED_PLAN_BUILDER_NOTE}{tail}".strip()
+        prefix = f"{head}\n\n{block}" if head else block
+        llm_request.config.system_instruction = f"{prefix}\n\n{tail}"
         return
     llm_request.config.system_instruction = f"{base}\n\n{block}" if base else block
 

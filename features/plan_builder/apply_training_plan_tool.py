@@ -117,9 +117,9 @@ async def apply_training_plan(tool_context: ToolContext, staged_id: str, week: i
         if isinstance(ev, dict) and wk_start_s <= str(ev.get("date") or "")[:10] <= wk_end_s
     ]
     try:
-        workouts = await tp_calls.fetch_workouts(tool_context, wk_start_s, wk_end_s)
+        workouts = await tp_calls.fetch_workouts(tool_context, wk_start_s, wk_end_s, bypass_cache=True)
         existing_events = (
-            await tp_calls.fetch_events(tool_context, wk_start_s, wk_end_s)
+            await tp_calls.fetch_events(tool_context, wk_start_s, wk_end_s, bypass_cache=True)
             if week_events
             else []
         )

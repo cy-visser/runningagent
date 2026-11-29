@@ -46,8 +46,9 @@ def test_coaching_instruction_notices_thinking_policy_and_feature_turn_routing(r
     # The staging call carries the coaching message (reasoning and context) and ends the turn.
     assert "put your coaching message in its `message` argument" in plan_instr
     assert "That one call shows your message and ends the turn" in plan_instr
-    # Skills are never reloaded within the same turn (and only reloaded when stubbed).
-    assert "never reload a skill in the same turn, only reload if stubbed" in plan_instr
+    # Report tools are never re-called in the same turn and load_skill / <available_skills> are gone.
+    assert "never re-call in the same turn" in plan_instr
+    assert "load_skill" not in plan_instr and "<available_skills>" not in plan_instr
     assert "GOAL PLAN LENS" not in plan_ctx and "long-run target the tools report" not in plan_ctx
     assert "SUB-GOAL RACE DONE: sub goal Sub-21 5K was raced on 2026-10-20" in plan_ctx
     assert "Do not offer onboarding." in plan_ctx
@@ -92,11 +93,16 @@ def test_coaching_instruction_notices_thinking_policy_and_feature_turn_routing(r
     assert after_stage.config.tool_config is None and after_stage.config.system_instruction is None
     # Rule 2: staged changes are confirmed with the button, so the coach stages its safer version.
     assert "the Update TrainingPeaks button is the runner's confirmation" in plan_instr
-    # Moves / renames go straight to stage_workout_changes (no load_skill round trip).
-    assert "move / swap / rename without new content): NO load_skill" in plan_instr
-    # Calendar check vs plan audit routing clarity and concise reply cap.
-    assert "Calendar check (<= 6 wk" in plan_instr and "<= 140w focused on conflicts/options" in plan_instr
-    assert "fetch_plan_audit_data + plan-audit (only when asked to audit a plan, block, or multi-week/month schedule)" in plan_instr
+    # Moves / renames go straight to stage_workout_changes in a single call.
+    assert "move / swap / rename without new content): ONE `stage_workout_changes` call" in plan_instr
+    # Single workout check, schedule view, plan audit, and ambiguity clarification routing clarity.
+    assert "call `get_workout(date_str)` ONCE" in plan_instr
+    assert "Schedule view (<= 6 wk" in plan_instr and "<= 140w focused on conflicts/options" in plan_instr
+    assert "Clarify when ambiguous" in plan_instr
+    assert (
+        "`fetch_plan_audit_data` (only when asked to audit a plan, block, or multi-week/month schedule)"
+        in plan_instr
+    )
     # Trend analysis is UI-button-only: never exposed in static routing rules.
     assert "trend-analysis" not in plan_instr and "fetch_trend_data" not in plan_instr
     # No "write nothing" rule: it silenced the post-staging coaching message.
@@ -218,3 +224,65 @@ def test_inject_profile_context_strips_redundant_adk_agent_identity_boilerplate(
     sys_text = req.config.system_instruction
     assert 'internal name is "coaching_agent"' not in sys_text
     assert "<runner_profile>" in sys_text and "</available_skills>\n\n<runner_profile>" in sys_text
+
+
+def test_call1_prompt_and_tool_schemas_stay_within_2k_to_3k_token_budget(monkeypatch):
+    import asyncio
+    import json
+    from typing import AsyncGenerator
+
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_request import LlmRequest
+    from google.adk.models.llm_response import LlmResponse
+    from google.adk.runners import InMemoryRunner
+    from google.genai import types
+
+    from running_coach.coach.coaching.coaching_agent import coaching_agent
+
+    class BudgetSpyLlm(BaseLlm):
+        requests: list = []
+
+        async def generate_content_async(
+            self, llm_request: LlmRequest, stream: bool = False
+        ) -> AsyncGenerator[LlmResponse, None]:
+            self.requests.append(llm_request.model_copy(deep=True))
+            yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="OK")]))
+
+    spy = BudgetSpyLlm(model="gemini-4-argon")
+    spy.requests = []
+    monkeypatch.setattr(coaching_agent, "model", spy)
+
+    async def capture_for(profile: dict) -> LlmRequest:
+        r = InMemoryRunner(agent=coaching_agent, app_name="running_coach")
+        s = await r.session_service.create_session(
+            app_name="running_coach", user_id="u_budget", state={"user_profile": dict(profile)}
+        )
+        async for _ in r.run_async(
+            user_id="u_budget",
+            session_id=s.id,
+            new_message=types.Content(role="user", parts=[types.Part(text="Should I wear carbon shoes?")]),
+        ):
+            pass
+        return spy.requests[-1]
+
+    plan_req = asyncio.run(capture_for(PLAN_PROFILE))
+    single_req = asyncio.run(capture_for(SINGLE_PROFILE))
+
+    decls = [d.model_dump(exclude_none=True) for t in plan_req.config.tools for d in t.function_declarations]
+    by_name = {d["name"]: d for d in decls}
+    assert len(decls) == 11
+    assert "load_skill" not in by_name and "fetch_plan_context" in by_name
+    assert all("response_json_schema" not in d for d in decls)
+
+    stage_chars = len(json.dumps(by_name["stage_workout_changes"], ensure_ascii=False))
+    total_tool_chars = sum(len(json.dumps(d, ensure_ascii=False)) for d in decls)
+    assert stage_chars <= 1200  # compressed from 2,015 chars (~593 tok -> ~315 tok) while staying always declared
+    assert total_tool_chars <= 4300  # compressed from 6,346 JSON chars (~1,870 tok -> ~1,150 tok)
+
+    plan_si_chars = len(plan_req.config.system_instruction)
+    single_si_chars = len(single_req.config.system_instruction)
+    assert "<available_skills>" not in plan_req.config.system_instruction
+    assert plan_si_chars <= 4500  # compressed from 6,772 chars (~1,810 tok -> ~1,180 tok)
+    # Combined (system_instruction + tools) sits at ~2.2k-2.5k tokens while preserving Vertex's 2,048-token cache block.
+    assert 6800 <= (single_si_chars + total_tool_chars) <= 8100
+    assert 7500 <= (plan_si_chars + total_tool_chars) <= 8800

@@ -12,6 +12,7 @@ from datetime import date
 from typing import Any, Optional
 
 from ..strides import ADDED, default_strides, ensure_strides
+from ..units import collapse_spaced_units, parse_length_spec
 from ..workout_builder import (
     NOMINAL_SPEED_MPS,
     builder_summary,
@@ -76,18 +77,68 @@ _CUES = {
     "EVENT": "Controlled event effort: lock into target pace and resist racing the crowd.",
 }
 
-_H_RE = re.compile(r"^(\d+)h(?:(\d{1,2})'?)?$")
-_MIN_RE = re.compile(r"^(\d+)(?:'|min)(?:(\d{1,2})\")?$")
-_SEC_RE = re.compile(r"^(\d+)(?:\"|s|sec)$")
-_KM_RE = re.compile(r"^(\d+(?:\.\d+)?)(?:k|km)$")
-_MI_RE = re.compile(r"^(\d+(?:\.\d+)?)(?:mi|miles?)$")
-_M_RE = re.compile(r"^(\d+(?:\.\d+)?)m$")
 _BARE_RE = re.compile(r"^(\d+(?:\.\d+)?)$")
 _REPS_RE = re.compile(r"^(\d+)x(.+)$")
 # Explicit clock pace: '@4:10', '@4:10/km' or '@5:31-5:52' (a runner-stated pace wins over zone / goal bands).
 _CLOCK_RE = re.compile(r"^\d{1,2}:\d\d(?:[-–—]\d{1,2}:\d\d)?(?:/km)?$", re.IGNORECASE)
 # A bare number below this is km ('E 10'), otherwise metres ('Rp 10x200').
 BARE_KM_BELOW = 50
+# Bare number below this on walk/standing recovery is seconds ('30 walk' -> 30s, '200 walk' -> 200m).
+_BARE_REC_SEC_BELOW = 100
+
+_LEN_BODY = (
+    r"\d+(?:\.\d+)?(?:'\d{0,2}\"?|h\d{0,2}'?|:[0-5]\d|\"|s|secs?|seconds?|mins?|minutes?|"
+    r"hrs?|hours?|kms?|kilometers?|kilometres?|k|mi|miles?|m|meters?|metres?)?"
+)
+_REC_WORD_TO_PREFIX = {
+    "walk": "w", "walking": "w",
+    "float": "f", "floating": "f",
+    "stand": "st", "standing": "st", "passive": "st",
+    "jog": "r", "jogging": "r", "rec": "r", "recovery": "r", "rest": "r",
+    "r": "r", "w": "w", "f": "f",
+}
+_REC_MODE_WORDS_RE = r"(?:walk(?:ing)?|float(?:ing)?|stand(?:ing)?|passive|jog(?:ging)?|rec(?:overy)?|rest)"
+_POSTFIX_REC_RE = re.compile(
+    rf"(?<!\S)(?:r|w|f|st)?(?P<len>{_LEN_BODY})\s+(?P<mode>{_REC_MODE_WORDS_RE})(?=\s|\+|$)",
+    re.IGNORECASE,
+)
+_PREFIX_REC_RE = re.compile(
+    rf"(?<!\S)(?P<mode>{_REC_MODE_WORDS_RE}|[rwf])(?:\s+(?:rec(?:overy)?|rest))?\s+(?P<len>{_LEN_BODY})(?=\s|\+|$)",
+    re.IGNORECASE,
+)
+_REC_CHAIN_JOIN_RE = re.compile(
+    r"(\b(?:st|[rwf])\d[^+\s]*)(?:\s+\+\s*|\s*\+\s+)((?:st|[rwf])\d[^+\s]*)",
+    re.IGNORECASE,
+)
+_REC_TOKEN_RE = re.compile(r"^(?P<p>st|[rwf])(?P<len>\d.+)$", re.IGNORECASE)
+_REC_META = {
+    "jog": ("Jog", "JOG"),
+    "walk": ("Walk", "WALK"),
+    "float": ("Float", "FLOAT"),
+    "stand": ("Standing", "STAND"),
+}
+_PREFIX_TO_KIND = {"r": "jog", "w": "walk", "f": "float", "st": "stand"}
+
+
+_FIRST_REP_RE = re.compile(r"(?:^|\s|\+)\d+x\S+", re.IGNORECASE)
+
+
+def _normalize_tail_recoveries(tail: str) -> str:
+    rep_m = _FIRST_REP_RE.search(tail)
+    if not rep_m:
+        return tail
+    prefix, after_rep = tail[: rep_m.end()], tail[rep_m.end() :]
+    text = _POSTFIX_REC_RE.sub(
+        lambda m: f"{_REC_WORD_TO_PREFIX[m.group('mode').lower()]}{m.group('len')}",
+        after_rep,
+    )
+    text = _PREFIX_REC_RE.sub(
+        lambda m: f"{_REC_WORD_TO_PREFIX[m.group('mode').lower()]}{m.group('len')}",
+        text,
+    )
+    while _REC_CHAIN_JOIN_RE.search(text):
+        text = _REC_CHAIN_JOIN_RE.sub(r"\1+\2", text)
+    return prefix + text
 
 
 def normalize(code: Any) -> str:
@@ -95,13 +146,20 @@ def normalize(code: Any) -> str:
     for src, dst in (("’", "'"), ("‘", "'"), ("′", "'"), ("″", '"'), ("“", '"'), ("”", '"'), ("×", "x")):
         text = text.replace(src, dst)
     text = re.sub(r"\([^)]*\)", " ", text).strip()
-    text = re.sub(
-        r"(?<=\S)\s+(?:rec(?:overy)?|rest|r)\s*(\d+(?:'\d{0,2}\"?|\"|s|sec|min|m|k|km))(?=\s|$)",
-        r" r\1",
-        text,
-        flags=re.IGNORECASE,
-    )
     text = re.sub(r"(?<![@+\w])(\d{1,2}:\d\d(?:[-–—]\d{1,2}:\d\d)?/km)\b", r"@\1", text, flags=re.IGNORECASE)
+    parts = text.split(None, 1)
+    if len(parts) == 2 and parts[0].upper() in RACE_KINDS:
+        tail = parts[1]
+        if "@" in tail:
+            before_at, at_tail = tail.split("@", 1)
+            text = f"{parts[0]} {collapse_spaced_units(before_at)} @{at_tail}"
+        else:
+            m = re.match(r"^(\d+(?:\.\d+)?\s+[A-Za-z]+)(.*)$", tail)
+            text = f"{parts[0]} {collapse_spaced_units(m[1])}{m[2]}" if m else text
+    elif len(parts) == 2:
+        text = f"{parts[0]} {_normalize_tail_recoveries(collapse_spaced_units(parts[1]))}"
+    else:
+        text = collapse_spaced_units(text)
     text = re.sub(r"\+\s+", "+", text)
     text = re.sub(r"\s+@", " @", text)
     return " ".join(text.split())
@@ -130,24 +188,30 @@ def code_sport(code: Any) -> Optional[str]:
 
 
 def parse_length(token: str) -> tuple[str, float]:
-    """('s', seconds) or ('m', metres) of a length token: 50', 1h30, 90", 2'30", 10, 1k, 10mi, 400m, 200."""
-    t = token.lower()
-    if m := _H_RE.match(t):
-        return "s", int(m[1]) * 3600 + int(m[2] or 0) * 60
-    if m := _MIN_RE.match(t):
-        return "s", int(m[1]) * 60 + int(m[2] or 0)
-    if m := _SEC_RE.match(t):
-        return "s", int(m[1])
-    if m := _KM_RE.match(t):
-        return "m", float(m[1]) * 1000
-    if m := _MI_RE.match(t):
-        return "m", round(float(m[1]) * 1609.344, 1)
-    if m := _M_RE.match(t):
-        return "m", float(m[1])
-    if m := _BARE_RE.match(t):
-        value = float(m[1])
-        return "m", value * 1000 if value < BARE_KM_BELOW else value
+    """('s', seconds) or ('m', metres) of a length token: 50', 1h30, 90", 2'30", 1:30, 10, 1k, 10mi, 400m, 200."""
+    parsed = parse_length_spec(token, bare_km_below=BARE_KM_BELOW, allow_bare=True)
+    if parsed is not None:
+        return parsed
     raise CodeError(f"unreadable length '{token}' (use km like 10 / 1k / 10mi / 400m, or time like 50' / 90\" / 1h30)")
+
+
+def _parse_recovery_chain(token: str) -> Optional[list[tuple[str, tuple[str, float]]]]:
+    if "@" in token:
+        return None
+    parts = token.split("+")
+    chain: list[tuple[str, tuple[str, float]]] = []
+    for part in parts:
+        m = _REC_TOKEN_RE.match(part)
+        if not m:
+            return None
+        kind = _PREFIX_TO_KIND[m.group("p").lower()]
+        raw_len = m.group("len")
+        if _BARE_RE.match(raw_len) and kind in ("walk", "stand") and float(raw_len) < _BARE_REC_SEC_BELOW:
+            rec_len = ("s", float(raw_len))
+        else:
+            rec_len = parse_length(raw_len)
+        chain.append((kind, rec_len))
+    return chain if chain else None
 
 
 def length_text(length: tuple[str, float]) -> str:
@@ -212,7 +276,8 @@ def _parse(code: str) -> dict:
     kind = "X" if cross_seed else _KIND_ALIASES.get(raw_head, raw_head)
     parsed: dict[str, Any] = {"kind": kind, "words": [cross_seed] if cross_seed else [], "raw_words": [],
                               "strides": False, "time": None, "pace": None, "clock_pace": None, "recovery": None,
-                              "segments": [], "main": None, "raw_main": None, "reps": 1}
+                              "recovery_kind": "jog", "recoveries": [], "segments": [], "main": None,
+                              "raw_main": None, "reps": 1}
     for token in _split_tokens(code):
         low = token.lower()
         if low in ("+strides", "+st"):
@@ -233,13 +298,26 @@ def _parse(code: str) -> dict:
                 seg_reps, seg_len = 1, parse_length(seg)
             if seg_reps < 1:
                 raise CodeError("reps must be at least 1")
-            parsed["segments"].append({"reps": seg_reps, "length": seg_len, "pace": pace.upper(), "recovery": None})
-        elif re.match(r"^r\d", low):
-            rec = parse_length(token[1:])
+            parsed["segments"].append(
+                {
+                    "reps": seg_reps,
+                    "length": seg_len,
+                    "pace": pace.upper(),
+                    "recovery": None,
+                    "recovery_kind": "jog",
+                    "recoveries": [],
+                }
+            )
+        elif (rec_chain := _parse_recovery_chain(token)) is not None:
+            first_kind, first_len = rec_chain[0]
             if parsed["segments"]:
-                parsed["segments"][-1]["recovery"] = rec
+                parsed["segments"][-1]["recovery"] = first_len
+                parsed["segments"][-1]["recovery_kind"] = first_kind
+                parsed["segments"][-1]["recoveries"] = rec_chain
             else:
-                parsed["recovery"] = rec
+                parsed["recovery"] = first_len
+                parsed["recovery_kind"] = first_kind
+                parsed["recoveries"] = rec_chain
         elif re.match(r"^z[1-3]$", low) and parsed["kind"] not in RACE_KINDS:
             parsed["zone"] = low.upper()
         elif parsed["main"] is None and (m := _REPS_RE.match(low)):
@@ -274,9 +352,19 @@ def _need_main(parsed: dict, what: str) -> tuple[str, float]:
     return _positive(parsed["main"], what)
 
 
-# ------------------------------------------------------------------------------
-# Runs
-# ------------------------------------------------------------------------------
+def _build_rest_steps(
+    recoveries: list[tuple[str, tuple[str, float]]],
+    default_rec: tuple[str, float],
+    zones: dict,
+) -> list[tuple[dict, tuple[str, float], list[int]]]:
+    items = recoveries or [("jog", default_rec)]
+    out: list[tuple[dict, tuple[str, float], list[int]]] = []
+    for rec_kind, raw_len in items:
+        rec = _positive(raw_len, "recovery")
+        step_name, zone_key = _REC_META.get(rec_kind, _REC_META["jog"])
+        band = run_band(zones, zone_key)
+        out.append((_step(step_name, "rest", rec, band), rec, band))
+    return out
 
 def _clock_band(parsed: dict, zones: dict) -> Optional[list[int]]:
     """[min %, max %] of the code's explicit clock pace (None without one): a single pace is centred on itself."""
@@ -328,13 +416,16 @@ def _steady_run(parsed: dict, kind: str, zones: dict, allow_strides: bool = True
             reps, seg_len = seg["reps"], _positive(seg["length"], "segment length")
             work = _step(f"@{pace_label}", "active", seg_len, band)
             if reps > 1:
-                rec = _positive(seg["recovery"] or parsed["recovery"] or DEFAULT_RECOVERY["P"], "recovery")
-                jog_band = run_band(zones, "JOG")
+                rec_chain = seg.get("recoveries") or parsed.get("recoveries") or []
+                rest_built = _build_rest_steps(rec_chain, DEFAULT_RECOVERY["P"], zones)
                 seg_blocks.append({"type": "repetition", "reps": reps,
-                                   "steps": [work, _step("Jog", "rest", rec, jog_band)]})
+                                   "steps": [work, *(s for s, _, _ in rest_built)]})
                 used += reps * (
                     _length_in_unit(seg_len, band, main[0], thr)
-                    + _length_in_unit(rec, jog_band, main[0], thr)
+                    + sum(
+                        0.0 if (rb == [0, 0] and main[0] == "m") else _length_in_unit(rl, rb, main[0], thr)
+                        for _, rl, rb in rest_built
+                    )
                 )
                 seg_labels.append(f"{reps}x{length_text(seg_len).replace(' ', '')} @{pace_label}")
             else:
@@ -368,8 +459,8 @@ def _quality_run(parsed: dict, kind: str, zones: dict) -> tuple[dict, str]:
     name = _STEP_NAMES.get(kind) or (f"@{pace}" if pace else "Race pace")
     work = _step(name, "active", main, clock or run_band(zones, pace))
     if reps > 1:
-        rec = _positive(parsed["recovery"] or DEFAULT_RECOVERY[kind], "recovery")
-        block = {"type": "repetition", "reps": reps, "steps": [work, _step("Jog", "rest", rec, run_band(zones, "JOG"))]}
+        rest_built = _build_rest_steps(parsed.get("recoveries") or [], DEFAULT_RECOVERY[kind], zones)
+        block = {"type": "repetition", "reps": reps, "steps": [work, *(s for s, _, _ in rest_built)]}
     else:
         block = work
     steps = [_step("Warm up", "warmUp", ("s", WARMUP_S), run_band(zones, "WU")), block,
@@ -487,7 +578,12 @@ def _run_session(
             if error:
                 raise CodeError(error)
             strides_status = ADDED
-    cue = race_cue or " ".join(c for c in (_CUES[kind], extra_cue) if c)
+    base_cue = _CUES[kind]
+    rec_kinds = [rk for rk, _ in (parsed.get("recoveries") or [])]
+    if rec_kinds and rec_kinds != ["jog"]:
+        rec_phrase = " + ".join(dict.fromkeys(rec_kinds))
+        base_cue = base_cue.replace("jog the recoveries", f"{rec_phrase} the recoveries")
+    cue = race_cue or " ".join(c for c in (base_cue, extra_cue) if c)
     out = _with_totals({"sport": "Run", "kind": kind, "title": title}, native, thr, cue, code, include_code_footer)
     if strides_status:
         out["strides_added"] = strides_status

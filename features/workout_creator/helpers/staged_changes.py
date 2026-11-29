@@ -414,6 +414,11 @@ def resolve_changes(
             detail = existing_from_detail(details_by_id.get(workout_id))
             if detail:  # richer (description, builder) and found whatever its date
                 existing = {**(existing or {}), **{k: v for k, v in detail.items() if v is not None}}
+            if existing is None and not raw.get("create") and not from_raw and (raw.get("code") or raw.get("structure")):
+                fallback = _same_sport_planned(workouts, iso_date(day), sport)
+                if len(fallback) == 1:
+                    existing = fallback[0]
+                    workout_id = str(existing.get("id") or "")
             if existing is None:  # never stage a blind update over a workout we could not read
                 problems.append({"reason": "workout_not_found", "workout_id": workout_id,
                                  "date_str": iso_date(day), "sport": sport, "title": title})

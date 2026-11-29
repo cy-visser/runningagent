@@ -77,26 +77,10 @@ def _title(spec: dict, profile: dict, weeks: int) -> str:
 async def stage_training_plan(
     tool_context: ToolContext, plan: dict[str, Any], message: str = "", base_staged_id: str = ""
 ) -> str:
-    """Stages a training plan written in compact session codes; the runner applies it week by week with
-    the Apply to TrainingPeaks button. Nothing is written to TrainingPeaks.
-
-    `plan`: {"start_date": "YYYY-MM-DD", "mode": "new" | "overhaul", "title": optional,
-    "weeks": ["W1 | base | Aerobic base; 2x strength | Mon: B 45' Z2; S 40' heavy-lower | Tue: I 6x1k r2' | Sun: L 20", ...]}
-    in the plan-builder skill's compact 1-line-per-week session-code format (omit rest days in 'new' mode unless
-    clearing an existing workout). The app builds every session (builders, paces, strides, totals) and diffs it
-    with the calendar per day and sport.
-    `message`: concise Markdown coaching rationale (the card below already shows every week and session):
-    - Initial plan / overhaul: `### Block Strategy` (<= 120 words total) — 1 short lead sentence + 3–4 single-sentence
-      `1.`–`4.` items (`**Volume & Long Runs:**`, `**Intensity & Rhythm:**`, optional `**Strength & Cross-Training:**`,
-      `**Watchpoints:**` with 1–2 short `- ` sub-bullets).
-    - Revision (`base_staged_id` or reshape): `### Plan Update` (delta-only, <= 90–120 words) — 1 short lead sentence +
-      1–3 single-sentence numbered items on ONLY what changed, any numeric pushback, and new guardrails (1–2 sentences
-      total for minor edits; never repeat unchanged pillars).
-    Use NO decorative emojis (`🟢`, `🟡`, `✅`), NO Markdown tables, and never list individual sessions (`⚠️` / `🔴` are allowed on genuine watchpoints or pushbacks).
-    `base_staged_id`: to change a staged plan, send ONLY the changed weeks with `base_staged_id` (its `staged_id` or
-    `"current"`; omit unchanged weeks).
-
-    Returns one line per week, or `errors` (nothing staged: fix the codes and stage again).
+    """Stages a session-code training plan (`plan-builder` protocol governs `plan`, `mode`, `events`, and `message`).
+    - `plan`: `{"start_date": "YYYY-MM-DD", "mode": "new"|"overhaul", "weeks": ["W1 | base | Focus | Tue: I 6x1k r2' | Sun: L 20", ...], "events": [...]}`.
+    - `message`: `### Block Strategy` (<=120w) on new/overhaul, or delta-only `### Plan Update` (<=90-120w) on revisions; no tables/session lists, ⚠️/🔴 only on risks.
+    - `base_staged_id`: pass current `staged_id` (or `"current"`) with ONLY changed weeks when revising.
     """
     state = tool_context.state
     profile = state.get("user_profile") or {}

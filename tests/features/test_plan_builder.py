@@ -215,7 +215,7 @@ def test_clock_pace_misuse_is_rejected_with_a_reason(code):
 @pytest.mark.parametrize(
     ("code", "expected_sport", "expected_title", "expected_desc_substr"),
     [
-        ("TEMPO 2x15' rec 2'", "Run", "Threshold 2x15'", "2' rec"),
+        ("TEMPO 2x15' rec 2'", "Run", "Threshold 2x15'", "2' jog"),
         ("EASY 10 (HR <135) @E", "Run", "Easy Run 10 km", "Conversational"),
         ("R 6 @R", "Run", "Recovery Run 6 km", "Very easy"),
         ("L 18 @L", "Run", "Long Run 18 km", "Start easy"),
@@ -229,6 +229,9 @@ def test_clock_pace_misuse_is_rejected_with_a_reason(code):
         ("RIDE 45' Z1", "Bike", "Recovery Ride 45'", "45'"),
         ("SWIM 40", "Swim", "Swim 40'", "Easy swim"),
         ("WALK 30'", "Walk", "Walk 30'", "Easy walk"),
+        ('I 6x400 @4:10-4:15 w90"', "Run", "Intervals 6x400m", "1:30 walk"),
+        ("I 6x600 @4:10-4:15 r2' walk", "Run", "Intervals 6x600m", "walk the recoveries"),
+        ('T 3x2k walk 90"', "Run", "Threshold 3x2km", "1:30 walk"),
     ],
 )
 def test_natural_code_and_strength_variations_normalize_without_retries(
@@ -238,6 +241,50 @@ def test_natural_code_and_strength_variations_normalize_without_retries(
     assert built["sport"] == expected_sport
     assert built["title"] == expected_title
     assert expected_desc_substr in built["description"]
+
+
+@pytest.mark.parametrize(
+    ("rec_expr", "expected_unit", "expected_val", "expected_step_name", "expected_summary_substr"),
+    [
+        ("w30s", "second", 30, "Walk", '30" walk'),
+        ("30 sec walk", "second", 30, "Walk", '30" walk'),
+        ("60 secs walk", "second", 60, "Walk", "1' walk"),
+        ("90 seconds walk", "second", 90, "Walk", "1:30 walk"),
+        ("90 walk", "second", 90, "Walk", "1:30 walk"),
+        ("2 min walk", "second", 120, "Walk", "2' walk"),
+        ("walk 2 mins", "second", 120, "Walk", "2' walk"),
+        ("1.5 min walk", "second", 90, "Walk", "1:30 walk"),
+        ("w1:30", "second", 90, "Walk", "1:30 walk"),
+        ("200m walk", "meter", 200, "Walk", "200 m walk"),
+        ("200 meters float", "meter", 200, "Float", "200 m float"),
+        ("f400m", "meter", 400, "Float", "400 m float"),
+        ("60 sec standing", "second", 60, "Standing", "1' stand"),
+        ("standing 45s", "second", 45, "Standing", '45" stand'),
+        ("2 minutes rest", "second", 120, "Jog", "2' jog"),
+    ],
+)
+def test_compositional_length_by_recovery_mode_and_word_order_matrix(
+    rec_expr, expected_unit, expected_val, expected_step_name, expected_summary_substr
+):
+    built = build_session(f"I 6x400 @4:10-4:15 {rec_expr}", ZONES)
+    rep_steps = built["structured_workout"]["structure"][2]["steps"]
+    rest = rep_steps[1]
+    assert rest["name"] == expected_step_name and rest["intensityClass"] == "rest"
+    assert rest["length"] == {"value": expected_val, "unit": expected_unit}
+    assert expected_summary_substr in built["summary"]
+    assert built["distance_km"] is not None and built["tss_planned"] is not None
+
+
+def test_compound_walk_plus_jog_recovery_chain_builds_multi_step_repetition():
+    built = build_session("I 6x400 @4:10-4:15 75 sec walk + 15 sec jog", ZONES)
+    rep_steps = built["structured_workout"]["structure"][2]["steps"]
+    assert [(s["name"], s["length"]["value"]) for s in rep_steps] == [
+        ("VO2max", 400),
+        ("Walk", 75),
+        ("Jog", 15),
+    ]
+    assert '1:15 walk / 15" jog' in built["summary"]
+    assert "walk + jog the recoveries" in built["description"]
 
 
 def test_clock_pace_without_threshold_is_rejected():

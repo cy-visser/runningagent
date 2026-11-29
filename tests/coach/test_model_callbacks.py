@@ -89,17 +89,20 @@ def test_thinking_policy_is_strictly_state_driven():
     assert cfg_later.thinking_level == types.ThinkingLevel.MEDIUM and reason_later == "default"
 
 
-def test_internal_tools_are_hidden_from_llm_declarations_and_plan_builder_expands_in_code():
-    from google.adk.models.llm_response import LlmResponse
+def test_internal_tools_are_hidden_and_skill_protocols_auto_attach_transiently():
     from types import SimpleNamespace
 
-    from running_coach.coach.coaching.model_callbacks import after_coach_model, hide_internal_tools
+    from running_coach.coach.coaching.model_callbacks import (
+        SKILL_PROTOCOL_START,
+        hide_internal_tools,
+        inject_active_skill_protocol,
+        thinking_for,
+    )
 
     def make_req(contents: list[types.Content]) -> LlmRequest:
         decls = [
             types.FunctionDeclaration(name=n)
             for n in (
-                "load_skill",
                 "fetch_plan_context",
                 "fetch_trend_data",
                 "stage_training_plan",
@@ -107,7 +110,7 @@ def test_internal_tools_are_hidden_from_llm_declarations_and_plan_builder_expand
                 "apply_staged_changes",
             )
         ]
-        decls.append(
+        decls.extend([
             types.FunctionDeclaration(
                 name="get_weather",
                 parameters_json_schema={
@@ -118,8 +121,34 @@ def test_internal_tools_are_hidden_from_llm_declarations_and_plan_builder_expand
                         "days": {"type": "integer", "title": "Days", "default": 3},
                     },
                 },
+                response_json_schema={"type": "string"},
+            ),
+            types.FunctionDeclaration(
+                name="analyze_workout",
+                parameters_json_schema={
+                    "type": "object",
+                    "properties": {
+                        "date_str": {"type": "string", "nullable": True},
+                        "include_weather": {"type": "boolean", "default": True},
+                        "include_recovery": {"type": "boolean", "default": True},
+                    },
+                },
+                response_json_schema={"type": "string"},
+            ),
+        ])
+        decls = [
+            types.FunctionDeclaration(
+                name="apply_staged_changes",
+                parameters_json_schema={
+                    "type": "object",
+                    "properties": {"staged_id": {"type": "string", "nullable": True}},
+                },
+                response_json_schema={"type": "string"},
             )
-        )
+            if d.name == "apply_staged_changes"
+            else d
+            for d in decls
+        ]
         r = LlmRequest(
             contents=contents,
             config=types.GenerateContentConfig(tools=[types.Tool(function_declarations=decls)]),
@@ -127,13 +156,13 @@ def test_internal_tools_are_hidden_from_llm_declarations_and_plan_builder_expand
         r.tools_dict.update({d.name: d for d in decls})
         return r
 
-    # 1. Plain chat: internal tools and stage_training_plan hidden; apply_staged_changes stays stably declared
-    #    so staging/applying workouts never mutates tool definitions or busts Gemini's prefix cache;
-    #    Pydantic `title` and null `default` metadata stripped while preserving property key `"title"` and `default: 3`.
+    # 1. Plain chat: internal tools and stage_training_plan hidden; fetch_plan_context and apply_staged_changes
+    #    stay declared; response_json_schema, Pydantic `title`, null/empty `default`, and internal Python-only
+    #    params stripped while preserving property key `"title"` and `default: 3`.
     req = make_req([_user("hi")])
     hide_internal_tools(None, req)
     by_name = {d.name: d for t in req.config.tools for d in t.function_declarations}
-    assert set(by_name) == {"load_skill", "apply_staged_changes", "get_weather"}
+    assert set(by_name) == {"fetch_plan_context", "apply_staged_changes", "get_weather", "analyze_workout"}
     assert by_name["get_weather"].parameters_json_schema == {
         "type": "object",
         "properties": {
@@ -141,6 +170,14 @@ def test_internal_tools_are_hidden_from_llm_declarations_and_plan_builder_expand
             "days": {"type": "integer", "default": 3},
         },
     }
+    assert by_name["get_weather"].response_json_schema is None
+    assert by_name["analyze_workout"].parameters_json_schema == {
+        "type": "object",
+        "properties": {"date_str": {"type": "string", "nullable": True}},
+    }
+    assert by_name["analyze_workout"].response_json_schema is None
+    assert by_name["apply_staged_changes"].parameters_json_schema is None
+    assert by_name["apply_staged_changes"].response_json_schema is None
     assert {
         "fetch_plan_context",
         "fetch_trend_data",
@@ -149,11 +186,13 @@ def test_internal_tools_are_hidden_from_llm_declarations_and_plan_builder_expand
         "apply_staged_changes",
     } <= set(req.tools_dict)
 
-    # 2. Current turn loaded plan-builder -> stage_training_plan is declared for Step 2.
+    # 2. Active fetch_plan_context in contents -> stage_training_plan is declared for Step 2 / Turn 2.
     plan_turn = make_req([
         _user("yes, build the plan"),
-        _model(types.Part(function_call=types.FunctionCall(name="load_skill", args={"skill_name": "plan-builder"}))),
-        _resp("load_skill"),
+        _model(_call("fetch_plan_context")),
+        types.Content(role="user", parts=[types.Part(function_response=types.FunctionResponse(
+            name="fetch_plan_context", response={"result": "PLAN CONTEXT (new): 2026-11-30 → 2027-02-21"}
+        ))]),
     ])
     hide_internal_tools(SimpleNamespace(state={}), plan_turn)
     assert "stage_training_plan" in {d.name for t in plan_turn.config.tools for d in t.function_declarations}
@@ -174,121 +213,71 @@ def test_internal_tools_are_hidden_from_llm_declarations_and_plan_builder_expand
     )
     assert "stage_training_plan" not in {d.name for t in followup_applied.config.tools for d in t.function_declarations}
 
-    ctx = SimpleNamespace(state={}, invocation_id="inv-1")
-    resp = LlmResponse(content=types.Content(role="model", parts=[
-        types.Part(function_call=types.FunctionCall(
-            name="load_skill",
-            args={"skill_name": "plan-builder", "start_date": "2026-11-30", "mode": "overhaul"},
-        ))
-    ]))
-    shaped = after_coach_model(ctx, resp)
-    calls = [(p.function_call.name, dict(p.function_call.args or {})) for p in shaped.content.parts]
-    assert calls == [
-        ("load_skill", {"skill_name": "plan-builder", "start_date": "2026-11-30", "mode": "overhaul"}),
-        ("fetch_plan_context", {"start_date": "2026-11-30", "mode": "overhaul"}),
-    ]
-
-    # 4. Turn 2/3 after plan-builder:intake: active fetch_plan_context unhides stage_training_plan,
-    #    uses MEDIUM thinking ("default") for synthesis/revisions, and reuses plan_context_cache even after staging.
-    from running_coach.coach.coaching.model_callbacks import thinking_for
-    from running_coach.shared.dates import get_today_date, iso_date
-
-    intake_turn2 = make_req([
-        _user("I'd like to build a new training plan"),
-        _model(_call("fetch_plan_context")),
-        types.Content(role="user", parts=[types.Part(function_response=types.FunctionResponse(
-            name="fetch_plan_context", response={"result": "PLAN CONTEXT (new): 2026-11-30 → 2027-02-21"}
-        ))]),
-        _model(types.Part(text="How many days can you run?")),
-        _user("4 days a week, Sunday long run"),
-    ])
-    hide_internal_tools(SimpleNamespace(state={}), intake_turn2)
-    assert "stage_training_plan" in {d.name for t in intake_turn2.config.tools for d in t.function_declarations}
     pb_cfg, pb_reason = thinking_for({})
     assert pb_cfg.thinking_level == types.ThinkingLevel.MEDIUM and pb_reason == "default"
-
     edit_cfg, edit_reason = thinking_for({"staged_training_plan": {"staged_id": "plan-1"}})
     assert edit_cfg.thinking_level == types.ThinkingLevel.MEDIUM and edit_reason == "default"
 
-    today_iso = iso_date(get_today_date())
-    cached_ctx = SimpleNamespace(
-        state={
-            "plan_context_cache": {
-                "start_date": "2026-11-30",
-                "end_date": "2027-02-21",
-                "mode": "overhaul",
-                "today": today_iso,
-            }
-        },
-        invocation_id="inv-2",
-    )
-    same_window = LlmResponse(content=types.Content(role="model", parts=[
-        types.Part(function_call=types.FunctionCall(
-            name="load_skill",
-            args={"skill_name": "plan-builder", "start_date": "2026-11-30", "end_date": "2027-02-21", "mode": "overhaul"},
-        ))
-    ]))
-    assert after_coach_model(cached_ctx, same_window) is None  # no duplicate fetch_plan_context!
-    different_mode = LlmResponse(content=types.Content(role="model", parts=[
-        types.Part(function_call=types.FunctionCall(
-            name="load_skill",
-            args={"skill_name": "plan-builder", "start_date": "2026-11-30", "end_date": "2027-02-21", "mode": "new"},
-        ))
-    ]))
-    assert len(after_coach_model(cached_ctx, different_mode).content.parts) == 2  # mode changed -> re-fetch
+    # 4. inject_active_skill_protocol attaches transient SKILL.md ONLY on active report/workout synthesis steps:
+    #    - Plain chat & get_workout -> no skill protocol injected.
+    plain_req = LlmRequest(contents=[_user("Should I wear carbon shoes?")])
+    inject_active_skill_protocol(SimpleNamespace(state={}), plain_req)
+    assert len(plain_req.contents) == 1
 
+    gw_req = LlmRequest(contents=[
+        _user("What's my workout tomorrow?"),
+        _model(_call("get_workout")),
+        types.Content(role="user", parts=[types.Part(function_response=types.FunctionResponse(
+            name="get_workout", response={"result": "### Workout (2026-11-17)"}
+        ))]),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), gw_req)
+    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in gw_req.contents for p in c.parts or [])
 
-def test_plan_builder_expansion_stays_contiguous_across_sse_trailing_empty_part():
-    import asyncio
-    from types import SimpleNamespace
-    from google.adk.utils.streaming_utils import StreamingResponseAggregator
+    #    - analyze_workout auto-selects run vs bike SKILL.md from workout_report_data.sport_family.
+    bike_req = LlmRequest(contents=[
+        _user("Analyze oct 22nd"),
+        _model(_call("analyze_workout")),
+        types.Content(role="user", parts=[types.Part(function_response=types.FunctionResponse(
+            name="analyze_workout", response={"result": "### Workout Analysis — Z2 Spin"}
+        ))]),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={"workout_report_data": {"sport_family": "bike"}}), bike_req)
+    assert '<skill_protocol name="bike-workout-analysis">' in (bike_req.contents[-1].parts[0].text or "")
+    assert "# Bike Workout Analysis Skill" in (bike_req.contents[-1].parts[0].text or "")
 
-    from running_coach.coach.coaching.model_callbacks import after_coach_model
+    run_req = LlmRequest(contents=[
+        _user("Analyze oct 15th"),
+        _model(_call("analyze_workout")),
+        types.Content(role="user", parts=[types.Part(function_response=types.FunctionResponse(
+            name="analyze_workout", response={"result": "### Workout Analysis — Tempo"}
+        ))]),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={"workout_report_data": {"sport_family": "run"}}), run_req)
+    assert '<skill_protocol name="workout-analysis">' in (run_req.contents[-1].parts[0].text or "")
 
-    async def aggregate_sse_chunks(chunks: list[types.GenerateContentResponse]):
-        agg = StreamingResponseAggregator()
-        for chunk in chunks:
-            async for _ in agg.process_response(chunk):
-                pass
-        return agg.close()
+    #    - Blocked tool responses and completed-turn reports on follow-up turns attach zero rubric tokens.
+    blocked_req = LlmRequest(contents=[
+        _user("Move Thursday"),
+        _model(_call("fetch_checkin_data")),
+        types.Content(role="user", parts=[types.Part(function_response=types.FunctionResponse(
+            name="fetch_checkin_data", response={"result": "fetch_checkin_data was not run: lookup blocked"}
+        ))]),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), blocked_req)
+    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in blocked_req.contents for p in c.parts or [])
 
-    # Mirrors gemini-4-argon SSE stream: thought chunk -> signed load_skill FC chunk -> STOP chunk with Part(text="").
-    chunks = [
-        types.GenerateContentResponse(
-            candidates=[types.Candidate(content=types.Content(role="model", parts=[
-                types.Part(text="Planning block...", thought=True),
-            ]))]
-        ),
-        types.GenerateContentResponse(
-            candidates=[types.Candidate(content=types.Content(role="model", parts=[
-                types.Part(
-                    function_call=types.FunctionCall(
-                        id="call_1",
-                        name="load_skill",
-                        args={"skill_name": "plan-builder", "start_date": "2026-11-16", "mode": "new"},
-                    ),
-                    thought_signature=SIG,
-                ),
-            ]))]
-        ),
-        types.GenerateContentResponse(
-            candidates=[types.Candidate(
-                content=types.Content(role="model", parts=[types.Part(text="")]),
-                finish_reason=types.FinishReason.STOP,
-            )]
-        ),
-    ]
-    aggregated = asyncio.run(aggregate_sse_chunks(chunks))
-    assert aggregated.content.parts[-1].text == "" and aggregated.content.parts[-1].function_call is None
-
-    shaped = after_coach_model(SimpleNamespace(state={}, invocation_id="inv-sse"), aggregated)
-    parts = shaped.content.parts
-    fc_indices = [i for i, p in enumerate(parts) if p.function_call]
-    assert fc_indices == [1, 2]  # contiguous: never split by the trailing Part(text="") at index 3
-    assert [(parts[i].function_call.name, parts[i].thought_signature) for i in fc_indices] == [
-        ("load_skill", SIG),
-        ("fetch_plan_context", None),
-    ]
+    followup_after_audit = LlmRequest(contents=[
+        _user("Audit my plan"),
+        _model(_call("fetch_plan_audit_data")),
+        types.Content(role="user", parts=[types.Part(function_response=types.FunctionResponse(
+            name="fetch_plan_audit_data", response={"result": "### Training Plan Audit"}
+        ))]),
+        _model(types.Part(text="### Assessment")),
+        _user("What about Week 3?"),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), followup_after_audit)
+    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in followup_after_audit.contents for p in c.parts or [])
 
 
 
@@ -493,15 +482,35 @@ def test_after_coach_model_records_thoughts_and_cached_tokens_on_span(monkeypatc
     after_coach_model(ctx, partial_resp)
     assert attrs == {}
 
-    # Finalized response records both thoughts_tokens and cached_tokens.
+    # Finalized responses record cumulative per-invocation input, cached, thinking, and call counts.
     final_resp = LlmResponse(
         partial=False,
         content=types.Content(role="model", parts=[types.Part(text="### Assessment")]),
         usage_metadata=types.GenerateContentResponseUsageMetadata(
-            thoughts_token_count=215, cached_content_token_count=3860
+            prompt_token_count=4953, thoughts_token_count=215, cached_content_token_count=3860
         ),
     )
     after_coach_model(ctx, final_resp)
-    assert attrs == {"coach.thoughts_tokens": 215, "coach.cached_tokens": 3860}
+    assert attrs == {
+        "coach.input_tokens": 4953,
+        "coach.thoughts_tokens": 215,
+        "coach.cached_tokens": 3860,
+        "coach.llm_calls": 1,
+    }
+
+    step2_resp = LlmResponse(
+        partial=False,
+        content=types.Content(role="model", parts=[types.Part(text="Done")]),
+        usage_metadata=types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=5333, thoughts_token_count=100, cached_content_token_count=2904
+        ),
+    )
+    after_coach_model(ctx, step2_resp)
+    assert attrs == {
+        "coach.input_tokens": 10286,
+        "coach.thoughts_tokens": 315,
+        "coach.cached_tokens": 6764,
+        "coach.llm_calls": 2,
+    }
 
 

@@ -66,7 +66,7 @@ def _report_deltas(events: list) -> list:
 
 def test_follow_up_lookup_opens_no_checkin_report(runner, monkeypatch):
     events, s = _run_turn(monkeypatch, [
-        [_call("load_skill", skill_name="workout-analysis")],
+        [_call("get_weather", days=2)],
         [_call("fetch_checkin_data", start_date="2026-11-23", end_date="2026-11-29")],
     ])
     (resp,) = _responses(events, "fetch_checkin_data")
@@ -76,12 +76,13 @@ def test_follow_up_lookup_opens_no_checkin_report(runner, monkeypatch):
     assert not any(name == "tp_get_fitness" for name, _ in runner.tp_calls)  # tool body never ran
 
 
-def test_direct_fetch_plan_context_is_blocked_outside_plan_builder(runner, monkeypatch):
+def test_mid_turn_lookup_fetch_plan_context_is_blocked(runner, monkeypatch):
     events, _ = _run_turn(monkeypatch, [
+        [_call("get_weather", days=2)],
         [_call("fetch_plan_context", start_date="2026-11-12", end_date="2026-12-06")],
     ])
     (resp,) = _responses(events, "fetch_plan_context")
-    assert "internal to plan-builder" in resp["result"]
+    assert "was not run" in resp["result"]
     assert runner.tp_calls == []
 
 
@@ -95,11 +96,13 @@ def test_direct_fetch_trend_data_is_blocked_outside_ui_quick_action(runner, monk
     assert runner.tp_calls == []
 
 
-def test_load_skill_plan_builder_auto_runs_fetch_plan_context_and_hides_it_from_declarations(runner, monkeypatch):
+def test_step1_fetch_plan_context_loads_protocol_and_deduplicates_same_window(runner, monkeypatch):
     llm = ScriptedLlm(model="fake")
     llm.script = [
-        [_call("load_skill", skill_name="plan-builder", start_date="2026-11-02", end_date="2026-11-29", mode="overhaul")],
+        [_call("fetch_plan_context", start_date="2026-11-02", end_date="2026-11-29", mode="overhaul")],
         [types.Part(text="Plan ready")],
+        [_call("fetch_plan_context", start_date="2026-11-02", end_date="2026-11-29", mode="overhaul")],
+        [types.Part(text="Using active context")],
     ]
     llm.requests = []
     monkeypatch.setattr(coaching_agent, "model", llm)
@@ -107,17 +110,27 @@ def test_load_skill_plan_builder_auto_runs_fetch_plan_context_and_hides_it_from_
     async def scenario():
         r = InMemoryRunner(app=app)
         session = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
-        events = []
+        events1, events2 = [], []
         async for ev in r.run_async(
             user_id="web_runner", session_id=session.id, state_delta={AUTH_EMAIL_STATE_KEY: EMAIL},
             new_message=types.Content(role="user", parts=[types.Part(text="Overhaul my November schedule")]),
         ):
-            events.append(ev)
-        return events
+            events1.append(ev)
+        runner.tp_calls.clear()
+        async for ev in r.run_async(
+            user_id="web_runner", session_id=session.id, state_delta={AUTH_EMAIL_STATE_KEY: EMAIL},
+            new_message=types.Content(role="user", parts=[types.Part(text="Make week 2 lighter")]),
+        ):
+            events2.append(ev)
+        return events1, events2
 
-    events = asyncio.run(scenario())
-    for req in llm.requests:
-        declared = {d.name for t in (req.config.tools or []) for d in getattr(t, "function_declarations", None) or []}
-        assert "fetch_plan_context" not in declared and "apply_training_plan" not in declared
-    (resp,) = _responses(events, "fetch_plan_context")
-    assert "PLAN CONTEXT (overhaul): 2026-11-02 → 2026-11-29" in resp["result"]
+    events1, events2 = asyncio.run(scenario())
+    decls_step1 = {d.name for t in (llm.requests[0].config.tools or []) for d in getattr(t, "function_declarations", None) or []}
+    decls_step2 = {d.name for t in (llm.requests[1].config.tools or []) for d in getattr(t, "function_declarations", None) or []}
+    assert "fetch_plan_context" in decls_step1 and "apply_training_plan" not in decls_step1
+    assert "stage_training_plan" not in decls_step1 and "stage_training_plan" in decls_step2
+    assert "<plan_builder_protocol>" in (llm.requests[1].config.system_instruction or "")
+    (resp1,) = _responses(events1, "fetch_plan_context")
+    assert "PLAN CONTEXT (overhaul): 2026-11-02 → 2026-11-29" in resp1["result"]
+    (resp2,) = _responses(events2, "fetch_plan_context")
+    assert "already active" in resp2["result"] and runner.tp_calls == []

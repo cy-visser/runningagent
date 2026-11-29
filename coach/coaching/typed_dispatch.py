@@ -16,6 +16,7 @@ from ...shared.dates import get_today_date, iso_date, monday_of
 BIKE_WORKOUT_SKILL = "bike-workout-analysis"
 RUN_WORKOUT_SKILL = "workout-analysis"
 SCHEDULE_LOOKUP = "schedule-lookup"
+WORKOUT_LOOKUP = "workout-lookup"
 
 _MONTHS = {
     "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
@@ -45,7 +46,7 @@ _CHECKIN_RE = re.compile(
 )
 _AUDIT_LEAD_RE = re.compile(
     r"^(?:please\s+|can\s+you\s+|could\s+you\s+|let(?:'s|’s|s)\s+)?"
-    r"(?P<verb>audit|assess|look\s+at|check|review)\b\s+(?P<body>.+)$",
+    r"(?P<verb>audit|assess)\b\s+(?P<body>.+)$",
     re.IGNORECASE,
 )
 _RANGE_RE = re.compile(
@@ -78,8 +79,6 @@ _NEXT_MONTHS_RE = re.compile(
 _SCHEDULE_LEAD_RE = re.compile(
     r"^(?:please\s+|can\s+you\s+|could\s+you\s+|let(?:'s|’s|s)\s+)?(?:"
     r"(?:pull\s+up|peek\s+at|show(?:\s+me)?)\b\s+(?P<vbody>.+)"
-    r"|(?:look\s+at|check)\s+(?P<cbody>(?:my\s+|the\s+|this\s+|next\s+|current\s+|upcoming\s+)?"
-    r"(?:training\s+|running\s+)?(?:schedule|calendar|agenda|week|runs|workouts|sessions)\b.*)"
     r"|what(?:'s|’s|\s+is)\s+on\s+(?:my\s+)?(?:training\s+|running\s+)?(?:schedule|calendar|agenda)(?:\s+(?P<qbody>.+))?"
     r"|what\s+(?:runs|workouts|sessions)\s+(?:do\s+i\s+have|are\s+(?:on|planned|scheduled))"
     r"(?:\s+on\s+(?:my\s+)?(?:schedule|calendar|agenda))?(?:\s+(?P<wbody>.+))?"
@@ -166,8 +165,7 @@ _MONTH_DOT_RE = re.compile(
 _ANALYZE_LEAD_RE = re.compile(
     r"^(?:please\s+|can\s+you\s+|could\s+you\s+|let(?:'s|’s|s)\s+)?"
     r"(?:"
-    r"(?P<averb>analy[sz]e|review)\b\s*(?P<rest>.+)"
-    r"|(?P<lverb>look\s+at|check)\b\s+(?P<lrest>.+)"
+    r"(?P<averb>analy[sz]e)\b\s*(?P<rest>.+)"
     r"|how\s+(?:was|did)\s+(?P<hrest>.+?)(?:\s+go)?"
     r")$",
     re.IGNORECASE,
@@ -184,6 +182,7 @@ _DAY_MONTH_RE = re.compile(
 _DISTANCE_TOKEN_RE = re.compile(r"^\d+(?:\.\d+)?(?:k|km|mi|m)$", re.IGNORECASE)
 _RUN_WORDS = frozenset({"run", "running", "jog"})
 _BIKE_WORDS = frozenset({"bike", "biking", "ride", "cycling", "spin", "zwift", "trainer"})
+_STRENGTH_WORDS = frozenset({"strength", "s&c", "gym"})
 _WORKOUT_NOUNS = _RUN_WORDS | _BIKE_WORDS | frozenset({"workout", "session", "activity"})
 _WORKOUT_SKILLS = frozenset({RUN_WORKOUT_SKILL, BIKE_WORKOUT_SKILL})
 # Intentionally excludes "race" (post-race goal transitions stay unguarded) and "goal"/"plan"/"block".
@@ -195,6 +194,37 @@ _ALLOWED_FILLER = frozenset({
     "long", "marathon", "steady", "aerobic", "base", "brick",
     "hill", "hills", "strides", "track", "treadmill",
 })
+_WEEKDAY_MAP = {
+    "mon": 0, "monday": 0,
+    "tue": 1, "tues": 1, "tuesday": 1,
+    "wed": 2, "weds": 2, "wednesday": 2,
+    "thu": 3, "thur": 3, "thurs": 3, "thursday": 3,
+    "fri": 4, "friday": 4,
+    "sat": 5, "saturday": 5,
+    "sun": 6, "sunday": 6,
+}
+_WORKOUT_LOOKUP_LEAD_RE = re.compile(
+    r"^(?:please\s+|can\s+you\s+|could\s+you\s+|let(?:'s|’s|s)\s+)?"
+    r"(?:"
+    r"(?P<vverb>pull\s+up|peek\s+at|show(?:\s+me)?)\b\s+(?P<vrest>.+?)"
+    r"|(?P<wwhat>what(?:'s|’s|\s+is))\s+(?P<qrest>.+?)"
+    r"|(?P<whave>what)\s+(?P<wnoun>.+?)\s+(?:do\s+i\s+have|is\s+(?:on|planned|scheduled)|are\s+(?:on|planned|scheduled))"
+    r"(?:\s+on\s+(?:my\s+)?(?:schedule|calendar|agenda))?(?:\s+(?P<wrest>.*?))?"
+    r"|(?P<cverb>check|(?:take\s+a\s+)?look\s+at)\b\s+(?P<crest>.+?)"
+    r"|(?P<hverb>how\s+should\s+i\s+(?:run|ride|do|pace|approach|execute))\b\s+(?P<hrest>.+?)"
+    r")\??$",
+    re.IGNORECASE,
+)
+_LOOKUP_NOUNS = (
+    _WORKOUT_NOUNS
+    | _STRENGTH_WORDS
+    | frozenset({"runs", "workouts", "sessions", "intervals", "tempo", "threshold", "schedule", "calendar", "agenda"})
+)
+_LOOKUP_FILLER = (
+    (_ALLOWED_FILLER - frozenset({"yesterday", "yesterdays"}))
+    | frozenset({"this", "next", "tomorrow", "tomorrows", "is", "are", "planned", "scheduled", "at"})
+)
+_MULTI_DAY_TOKENS = frozenset({"to", "until", "through", "till", "between", "week", "weeks", "month", "months", "and"})
 
 
 def has_action_or_event_intent(text: Optional[str]) -> bool:
@@ -390,18 +420,8 @@ def _infer_typed_audit(lead: str, today: date) -> Optional[dict[str, Any]]:
     m = _AUDIT_LEAD_RE.match(lead)
     if not m:
         return None
-    verb = re.sub(r"\s+", " ", m.group("verb").strip()).lower()
     body = m.group("body").strip()
     if _has_extra_conjunction(body):
-        return None
-
-    if verb not in ("audit", "assess"):
-        date_range = _parse_date_range(
-            body, today, max_days=366, targets=_BLOCK_AUDIT_NOUNS, max_prefix_tokens=6
-        )
-        if date_range and (date_range[1] - date_range[0]).days >= MIN_INSPECT_AUDIT_DAYS:
-            start, end = date_range
-            return {"skill": "plan-audit", "args": {"start_date": iso_date(start), "end_date": iso_date(end)}}
         return None
 
     date_range = _parse_date_range(
@@ -454,8 +474,6 @@ def _infer_typed_schedule(lead: str, today: date) -> Optional[dict[str, Any]]:
         body = f"schedule {raw_body}"
     elif m.group("nbody") is not None:
         body = f"schedule {m.group('nbody').strip()}"
-    elif m.group("cbody") is not None:
-        body = m.group("cbody").strip()
     else:
         body = m.group("vbody").strip()
 
@@ -507,7 +525,7 @@ def _infer_typed_workout(lead: str, today: date) -> Optional[dict[str, Any]]:
     m = _ANALYZE_LEAD_RE.match(norm)
     if not m:
         return None
-    raw_rest = m.group("rest") or m.group("lrest") or m.group("hrest") or ""
+    raw_rest = m.group("rest") or m.group("hrest") or ""
     requires_noun = m.group("averb") is None
     rest = raw_rest.replace("'s", " ").replace("’s", " ").strip()
 
@@ -568,6 +586,105 @@ def _infer_typed_workout(lead: str, today: date) -> Optional[dict[str, Any]]:
     return {"skill": RUN_WORKOUT_SKILL, "args": args}
 
 
+def _infer_typed_workout_lookup(lead: str, today: date) -> Optional[dict[str, Any]]:
+    """Infers single-day `get_workout` pre-dispatch for unambiguous planned/single-day workout lookups."""
+    norm = re.sub(r"\s+", " ", lead.strip()).lower()
+    m = _WORKOUT_LOOKUP_LEAD_RE.match(norm)
+    if not m:
+        return None
+    is_explicit_view = bool(m.group("vverb") or m.group("wwhat") or m.group("whave"))
+    if m.group("whave"):
+        raw_rest = f"{m.group('wnoun')} {m.group('wrest') or ''}".strip()
+    else:
+        raw_rest = (
+            m.group("vrest") or m.group("qrest") or m.group("crest") or m.group("hrest") or ""
+        ).strip()
+    rest = raw_rest.rstrip("?").replace("'s", " ").replace("’s", " ").strip()
+    if not rest:
+        return None
+
+    target_day: Optional[date] = None
+    used_today_kw = False
+    residual = rest
+
+    iso_m = _ISO_DATE_RE.search(residual)
+    if iso_m:
+        target_day = _parse_window_date(iso_m.group(1), today)
+        if not target_day:
+            return None
+        residual = f"{residual[:iso_m.start()]} {residual[iso_m.end():]}".strip()
+    else:
+        for regex in (_MONTH_DAY_RE, _DAY_MONTH_RE):
+            dm = regex.search(residual)
+            if dm and dm.group("m").lower() in _MONTHS:
+                target_day = _parse_window_date(dm.group(0), today)
+                if not target_day:
+                    return None
+                residual = f"{residual[:dm.start()]} {residual[dm.end():]}".strip()
+                break
+
+    raw_tokens = _tokens(residual)
+    if any(t in _MULTI_DAY_TOKENS for t in raw_tokens):
+        return None
+
+    kept_tokens: list[str] = []
+    saw_next = False
+    for idx, tok in enumerate(raw_tokens):
+        if tok == "next" and idx + 1 < len(raw_tokens) and raw_tokens[idx + 1] in _WEEKDAY_MAP:
+            saw_next = True
+            continue
+        if tok == "this" and idx + 1 < len(raw_tokens) and raw_tokens[idx + 1] in _WEEKDAY_MAP:
+            continue
+        if tok in ("today", "todays"):
+            if target_day is not None:
+                return None
+            target_day = today
+            used_today_kw = True
+            continue
+        if tok in ("tomorrow", "tomorrows"):
+            if target_day is not None:
+                return None
+            target_day = today + timedelta(days=1)
+            continue
+        if tok in _WEEKDAY_MAP:
+            if target_day is not None:
+                return None
+            days_ahead = (_WEEKDAY_MAP[tok] - today.weekday()) % 7
+            if saw_next and days_ahead == 0:
+                days_ahead = 7
+            target_day = today + timedelta(days=days_ahead)
+            continue
+        kept_tokens.append(tok)
+
+    if target_day is None or target_day < today:
+        return None
+    if target_day == today and not is_explicit_view:
+        return None
+
+    if any(
+        t not in _LOOKUP_NOUNS and t not in _LOOKUP_FILLER and not _DISTANCE_TOKEN_RE.fullmatch(t)
+        for t in kept_tokens
+    ):
+        return None
+    if not any(t in _LOOKUP_NOUNS for t in kept_tokens):
+        return None
+
+    has_run = any(t in _RUN_WORDS or t == "runs" for t in kept_tokens)
+    has_bike = any(t in _BIKE_WORDS for t in kept_tokens)
+    has_strength = any(t in _STRENGTH_WORDS for t in kept_tokens)
+    if sum((has_run, has_bike, has_strength)) > 1:
+        return None
+
+    args: dict[str, Any] = {"date_str": "today" if (target_day == today and used_today_kw) else iso_date(target_day)}
+    if has_run:
+        args["sport"] = "run"
+    elif has_bike:
+        args["sport"] = "bike"
+    elif has_strength:
+        args["sport"] = "strength"
+    return {"skill": WORKOUT_LOOKUP, "args": args}
+
+
 def _infer_typed_lead(lead: str, today: date) -> Optional[dict[str, Any]]:
     if _CHECKIN_RE.match(lead):
         return {"skill": "check-in-report", "args": {}}
@@ -575,14 +692,16 @@ def _infer_typed_lead(lead: str, today: date) -> Optional[dict[str, Any]]:
         return audit
     if (sched := _infer_typed_schedule(lead, today)) is not None:
         return sched
-    return _infer_typed_workout(lead, today)
+    if (workout := _infer_typed_workout(lead, today)) is not None:
+        return workout
+    return _infer_typed_workout_lookup(lead, today)
 
 
 def _tail_blocks_pre_dispatch(action: dict[str, Any], tail: str) -> bool:
     """True when follow-up context/questions in `tail` require another tool, comparison, or different date window."""
     if _TAIL_OTHER_REPORT_RE.search(tail):
         return True
-    if action["skill"] in _WORKOUT_SKILLS:
+    if action["skill"] in _WORKOUT_SKILLS or action["skill"] == WORKOUT_LOOKUP:
         return bool(_WORKOUT_COMPARE_RE.search(tail) or _TAIL_WINDOW_HINT_RE.search(tail))
     return not action["args"] and bool(_TAIL_WINDOW_HINT_RE.search(tail))
 

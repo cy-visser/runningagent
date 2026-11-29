@@ -170,7 +170,7 @@ async def analyze_workout(
     include_weather: bool = True,
     include_recovery: bool = True,
 ) -> str:
-    """Analyzes one completed workout (`workout_id`, or `date_str` YYYY-MM-DD/'today' + optional `sport` 'run'|'bike')."""
+    """Completed workout telemetry (`workout_id`, or `date_str` YYYY-MM-DD/'today' + `sport` 'run'|'bike')."""
     profile = tool_context.state.get("user_profile") or {}
     today_date = get_today_date()
 

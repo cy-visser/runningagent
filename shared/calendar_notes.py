@@ -1,5 +1,6 @@
 """Shared calendar note truncation and week-bucket attachment helpers."""
 
+from datetime import date
 from typing import Optional
 
 from .dates import iso_week_key, parse_date
@@ -39,3 +40,25 @@ def add_notes_to_weeks(weeks: dict[str, dict], notes: Optional[list[dict]]) -> N
             continue
         tail = f" | {desc}" if desc and desc.lower() != title.lower() else ""
         bucket["notes"].append(f"{n_date.strftime('%a %b %d')}: {title}{tail}")
+
+
+def format_day_notes(notes: Optional[list[dict]], day: date) -> list[str]:
+    """Formats non-trivial calendar notes occurring on `day` (up to `NOTE_DESC_MAX_CHARS` each)."""
+    out: list[str] = []
+    for n in notes or []:
+        if parse_date(n.get("date")) != day:
+            continue
+        title = " ".join(str(n.get("title") or "Note").split())
+        if title.lower().startswith("master goal:"):
+            continue
+        raw_desc = " | ".join(
+            seg.strip()
+            for seg in str(n.get("description") or "").split("|")
+            if seg.strip() and seg.strip().lower() not in _REST_PLACEHOLDERS
+        )
+        desc = truncate_note(raw_desc, limit=NOTE_DESC_MAX_CHARS)
+        if title.lower() in _REST_PLACEHOLDERS and desc.lower() in ("", *_REST_PLACEHOLDERS):
+            continue
+        tail = f" | {desc}" if desc and desc.lower() != title.lower() else ""
+        out.append(f"{title}{tail}")
+    return out

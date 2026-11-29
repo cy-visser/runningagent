@@ -1,11 +1,12 @@
-"""Web quick actions: deterministic skill + data-tool dispatch without an LLM routing call.
+"""Web quick actions: deterministic data-tool dispatch without an LLM routing call.
 
 A dashboard feature button sends a structured action. The web BFF appends it to the runner's message
 as one extra text part `QUICK_ACTION_PART_PREFIX + json` (Agent Runtime's `/api/run_sse` drops
 `state_delta`, so state cannot carry it). `QuickActionPlugin` removes that part from the message
 before it is persisted and puts the action in `temp:quick_action` state for that one turn (`temp:`
 keys are never persisted). On the turn's first model call `dispatch_quick_action` returns the
-data-tool (+ `load_skill`) calls directly, eliminating the LLM routing call.
+data-tool call directly, eliminating the LLM routing call while `inject_active_skill_protocol`
+attaches the matching `SKILL.md` transiently on synthesis.
 
 Prefix-cache invariant:
 - Report, workout, and schedule dispatches keep the full `(system_instruction + tools)` prefix
@@ -38,6 +39,7 @@ from ...features.plan_audit.fetch_plan_audit_data_tool import (
 from ...features.plan_builder.apply_training_plan_tool import apply_training_plan_tool
 from ...features.plan_builder.fetch_plan_context_tool import fetch_plan_context_tool
 from ...features.schedule_lookup.get_schedule_tool import get_schedule_tool
+from ...features.schedule_lookup.get_workout_tool import get_workout_tool
 from ...features.trend_analysis.fetch_trend_data_tool import (
     TREND_SYNTHESIS_PROMPT,
     fetch_trend_data_tool,
@@ -49,6 +51,7 @@ from .typed_dispatch import (
     BIKE_WORKOUT_SKILL,
     RUN_WORKOUT_SKILL,
     SCHEDULE_LOOKUP,
+    WORKOUT_LOOKUP,
     has_action_or_event_intent,
     infer_typed_quick_action,
 )
@@ -61,12 +64,23 @@ QUICK_ACTION_STATE_KEY = "temp:quick_action"
 QUICK_ACTION_PART_PREFIX = "[[running_coach:quick_action]]"
 # Invocation id of the Build Plan opener (`plan-builder:intake`): uses `_PLAN_INTAKE_RULES`, tools=[], LOW thinking.
 PLAN_INTAKE_STATE_KEY = "temp:plan_intake_invocation"
-# Invocation id of a report/schedule synthesis call: keeps the full prefix cached while dropping stray tool calls.
+# Invocation id of a pre-dispatched/button report synthesis call: drops all function calls on synthesis.
 SYNTHESIS_GUARD_STATE_KEY = "temp:report_synthesis_guard"
+# Invocation id of a free-text 2-call report/schedule synthesis step: drops stray lookup/skill calls while keeping
+# intentional action tools (`stage_workout_changes`, `stage_training_plan`, `apply_staged_changes`, `request_new_goal`)
+# unlocked in every human language (no English intent regexes required).
+LOOKUP_GUARD_STATE_KEY = "temp:report_lookup_guard"
 # Invocation id of a synthesis/intake recovery step after the model returned only tool call(s) with no prose.
 FORCE_PROSE_STATE_KEY = "temp:force_prose_invocation"
 # Invocation id of a UI-button Trend Analysis turn: authorizes `fetch_trend_data` and injects the transient rubric.
 TREND_SYNTHESIS_STATE_KEY = "temp:trend_synthesis_invocation"
+
+_ALLOWED_ACTION_TOOLS = frozenset({
+    "stage_workout_changes",
+    "apply_staged_changes",
+    "stage_training_plan",
+    "request_new_goal",
+})
 
 PLAN_INTAKE = "plan-builder:intake"
 PROJECT_RACE = "check-in-report:project"
@@ -90,16 +104,24 @@ QUICK_ACTIONS = {
     # Apply to TrainingPeaks on a staged plan: one silent action per week in code (zero LLM calls).
     "plan-builder:apply": (apply_training_plan_tool, frozenset({"staged_id", "week"})),
 }
-# Internal dispatch table adds bike-workout-analysis and schedule-lookup for typed chat pre-dispatch
+# Internal dispatch table adds bike-workout-analysis, schedule-lookup, and workout-lookup for typed chat pre-dispatch
 # (UI-only `trend-analysis` and `year-review` are excluded so typed chat can never dispatch them).
 _TYPED_DISPATCH_ACTIONS = {
     **{k: v for k, v in QUICK_ACTIONS.items() if k not in (TREND_ANALYSIS, YEAR_REVIEW)},
     BIKE_WORKOUT_SKILL: (analyze_workout_tool, frozenset({"date_str", "sport"})),
     SCHEDULE_LOOKUP: (get_schedule_tool, frozenset({"start_date", "end_date"})),
+    WORKOUT_LOOKUP: (get_workout_tool, frozenset({"date_str", "sport"})),
 }
 # Actions that only execute code or need no SKILL.md instructions loaded.
 SKILL_FREE_ACTIONS = frozenset({
-    TREND_ANALYSIS, YEAR_REVIEW, "workout-creator", "plan-builder:apply", PLAN_INTAKE, PROJECT_RACE, SCHEDULE_LOOKUP,
+    TREND_ANALYSIS,
+    YEAR_REVIEW,
+    "workout-creator",
+    "plan-builder:apply",
+    PLAN_INTAKE,
+    PROJECT_RACE,
+    SCHEDULE_LOOKUP,
+    WORKOUT_LOOKUP,
 })
 # Pure-code actions that end inside the tool via `skip_summarization=True` (no LLM call follows).
 _ZERO_LLM_ACTIONS = frozenset({"workout-creator", "plan-builder:apply", PROJECT_RACE, YEAR_REVIEW})
@@ -119,8 +141,13 @@ def is_plan_intake(state: Any, invocation_id: Optional[str]) -> bool:
 
 
 def is_synthesis_guard(state: Any, invocation_id: Optional[str]) -> bool:
-    """True during a report/schedule synthesis call (keeps full prefix cached while dropping stray tool calls)."""
+    """True during a button/pre-dispatched report synthesis call (drops all function calls on synthesis)."""
     return bool(invocation_id) and state.get(SYNTHESIS_GUARD_STATE_KEY) == invocation_id
+
+
+def is_lookup_guard(state: Any, invocation_id: Optional[str]) -> bool:
+    """True on Step 2+ of a free-text report/schedule turn (drops stray lookups while keeping action tools open in any language)."""
+    return bool(invocation_id) and state.get(LOOKUP_GUARD_STATE_KEY) == invocation_id
 
 
 def is_force_prose(state: Any, invocation_id: Optional[str]) -> bool:
@@ -206,19 +233,15 @@ def quick_action_calls(
     tool, allowed = registry[skill]
     raw_args = action.get("args") if isinstance(action.get("args"), dict) else {}
     args = {k: v for k, v in raw_args.items() if k in allowed and v is not None}
-    calls = [(tool.name, args)]
-    if skill not in SKILL_FREE_ACTIONS:
-        calls.append((LOAD_SKILL, {"skill_name": skill}))
     return [
         types.Part(
             function_call=types.FunctionCall(
                 id=f"qa_{uuid.uuid4().hex[:12]}",
-                name=name,
-                args=call_args,
+                name=tool.name,
+                args=args,
             ),
-            thought_signature=SYNTHETIC_THOUGHT_SIGNATURE if i == 0 else None,
+            thought_signature=SYNTHETIC_THOUGHT_SIGNATURE,
         )
-        for i, (name, call_args) in enumerate(calls)
     ]
 
 
@@ -233,7 +256,7 @@ def dispatch_quick_action(
         llm_request.config.tool_config = NO_TOOL_CALLS
         llm_request.config.tools = []
         return None
-    if is_synthesis_guard(state, invocation_id):
+    if is_synthesis_guard(state, invocation_id) or is_lookup_guard(state, invocation_id):
         if is_trend_synthesis(state, invocation_id):
             _inject_trend_synthesis_prompt(llm_request)
         if is_force_prose(state, invocation_id):
@@ -267,21 +290,27 @@ def _has_visible_text(parts: list[types.Part]) -> bool:
 def drop_disabled_tool_calls(
     callback_context: CallbackContext, llm_response: LlmResponse
 ) -> Optional[LlmResponse]:
-    """after_model_callback: synthesis and intake calls must end on text; drop stray function calls when text exists,
-    or arm force-prose recovery when the model returned only function calls."""
+    """after_model_callback: drops disabled function calls on synthesis/intake steps (keeping terminal action tools
+    open under `LOOKUP_GUARD_STATE_KEY` so free-text turns work identically across all human languages)."""
     content = llm_response.content
     if llm_response.partial or not content or not content.parts:
         return None
-    if not (
-        is_plan_intake(callback_context.state, callback_context.invocation_id)
-        or is_synthesis_guard(callback_context.state, callback_context.invocation_id)
-    ):
+    strict_guard = is_plan_intake(callback_context.state, callback_context.invocation_id) or is_synthesis_guard(
+        callback_context.state, callback_context.invocation_id
+    )
+    lookup_guard = is_lookup_guard(callback_context.state, callback_context.invocation_id)
+    if not (strict_guard or lookup_guard):
         return None
-    kept = [p for p in content.parts if not p.function_call]
+    kept = [
+        p
+        for p in content.parts
+        if not p.function_call or (lookup_guard and not strict_guard and p.function_call.name in _ALLOWED_ACTION_TOOLS)
+    ]
     if len(kept) == len(content.parts):
         return None
     dropped = len(content.parts) - len(kept)
-    if not _has_visible_text(kept):
+    has_allowed_call = any(p.function_call for p in kept)
+    if not _has_visible_text(kept) and not has_allowed_call:
         callback_context.state[FORCE_PROSE_STATE_KEY] = callback_context.invocation_id
         trace.get_current_span().set_attribute("coach.synthesis_tool_only_recovery", dropped)
         logger.warning("Synthesis/intake call returned %d tool call(s) with no prose; forcing prose retry", dropped)
@@ -331,6 +360,7 @@ __all__ = [
     "BIKE_WORKOUT_SKILL",
     "FORCE_PROSE_STATE_KEY",
     "LOAD_SKILL",
+    "LOOKUP_GUARD_STATE_KEY",
     "NO_TOOL_CALLS",
     "PLAN_INTAKE",
     "PLAN_INTAKE_STATE_KEY",
@@ -348,6 +378,7 @@ __all__ = [
     "TREND_PROTOCOL_END",
     "TREND_PROTOCOL_START",
     "TREND_SYNTHESIS_STATE_KEY",
+    "WORKOUT_LOOKUP",
     "YEAR_REVIEW",
     "dispatch_quick_action",
     "drop_disabled_tool_calls",
@@ -355,6 +386,7 @@ __all__ = [
     "has_action_or_event_intent",
     "infer_typed_quick_action",
     "is_force_prose",
+    "is_lookup_guard",
     "is_plan_intake",
     "is_synthesis_guard",
     "is_trend_synthesis",

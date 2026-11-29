@@ -1,8 +1,10 @@
 """TrainingPeaks MCP tool invocation and range-chunked calendar/metrics fetch helpers."""
 
 import asyncio
-from datetime import timedelta
+from collections import OrderedDict
+from datetime import date, timedelta
 import logging
+import time
 from typing import Any, Optional
 
 from google.adk.tools import ToolContext
@@ -16,6 +18,9 @@ from ...shared.tp_payloads import coerce_mcp_payload
 logger = logging.getLogger(__name__)
 
 TP_MAX_RANGE_DAYS = 89  # TP list endpoints reject ranges > 90 days
+SESSION_TP_CACHE_TTL_S = 900.0  # 15 minutes per active coaching session
+MAX_SESSION_TP_CACHES = 64
+_SESSION_TP_CACHE: "OrderedDict[tuple[str, str], dict[str, Any]]" = OrderedDict()
 
 
 class TPFetchError(RuntimeError):
@@ -40,6 +45,87 @@ async def run_tp_tool(tool_context: ToolContext, tool_name: str, /, **node_input
     return await tool_context.run_node(tool, node_input=node_input or None)
 
 
+def clear_session_tp_cache() -> None:
+    """Clears all in-memory session-scoped TrainingPeaks read caches."""
+    _SESSION_TP_CACHE.clear()
+
+
+def _session_cache_key(tool_context: Any) -> Optional[tuple[str, str]]:
+    session = getattr(tool_context, "session", None)
+    session_id = getattr(session, "id", None) if session is not None else None
+    if not session_id or not isinstance(session_id, str):
+        return None
+    state = getattr(tool_context, "state", None) or {}
+    profile = state.get("user_profile") if hasattr(state, "get") else None
+    email = (profile.get("email") if isinstance(profile, dict) else None) or getattr(session, "user_id", None) or ""
+    return (session_id, str(email).lower())
+
+
+def _get_session_cache(tool_context: Any) -> Optional[dict[str, Any]]:
+    cache_key = _session_cache_key(tool_context)
+    if cache_key is None:
+        return None
+    now_ts = time.monotonic()
+    entry = _SESSION_TP_CACHE.get(cache_key)
+    if entry is not None and (now_ts - entry["ts"]) <= SESSION_TP_CACHE_TTL_S:
+        entry["ts"] = now_ts
+        _SESSION_TP_CACHE.move_to_end(cache_key)
+        return entry
+    entry = {"ts": now_ts, "lists": {}, "has_settings": False, "settings": None, "details": {}}
+    _SESSION_TP_CACHE[cache_key] = entry
+    _SESSION_TP_CACHE.move_to_end(cache_key)
+    while len(_SESSION_TP_CACHE) > MAX_SESSION_TP_CACHES:
+        _SESSION_TP_CACHE.popitem(last=False)
+    return entry
+
+
+def invalidate_session_tp_cache(tool_context: Any, *, include_settings: bool = False) -> None:
+    """Invalidates cached calendar lists & workout details for `tool_context`'s session after a TP write or refresh."""
+    cache_key = _session_cache_key(tool_context)
+    if cache_key is None:
+        return
+    entry = _SESSION_TP_CACHE.get(cache_key)
+    if entry is None:
+        return
+    entry["lists"].clear()
+    entry["details"].clear()
+    if include_settings:
+        entry["has_settings"] = False
+        entry["settings"] = None
+
+
+def _merge_intervals(intervals: list[tuple[date, date]], new_iv: tuple[date, date]) -> list[tuple[date, date]]:
+    merged: list[tuple[date, date]] = []
+    for s, e in sorted([*intervals, new_iv]):
+        if merged and s <= merged[-1][1] + timedelta(days=1):
+            merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+        else:
+            merged.append((s, e))
+    return merged
+
+
+def _missing_intervals(s: date, e: date, covered: list[tuple[date, date]]) -> list[tuple[date, date]]:
+    cur = s
+    missing: list[tuple[date, date]] = []
+    for cs, ce in covered:
+        if ce < cur:
+            continue
+        if cs > e:
+            break
+        if cs > cur:
+            missing.append((cur, cs - timedelta(days=1)))
+        cur = ce + timedelta(days=1)
+        if cur > e:
+            break
+    if cur <= e:
+        missing.append((cur, e))
+    return missing
+
+
+def _item_date(item: dict) -> Optional[date]:
+    return parse_date(item.get("date") or item.get("start_time") or item.get("eventDate") or item.get("noteDate"))
+
+
 async def _fetch_list_chunk(tool_context: ToolContext, tool_name: str, key: str, start: str, end: str) -> list[dict]:
     raw = await run_tp_tool(tool_context, tool_name, start_date=start, end_date=end)
     payload = coerce_mcp_payload(raw) if raw else {}
@@ -51,33 +137,95 @@ async def _fetch_list_chunk(tool_context: ToolContext, tool_name: str, key: str,
     return []  # an empty calendar
 
 
-async def fetch_list(tool_context: ToolContext, tool_name: str, key: str, start: Any, end: Any) -> list[dict]:
-    """Fetches a dated TP list payload (workouts / notes) over any range, in chunks of at most
-    TP_MAX_RANGE_DAYS, de-duplicated by id. Raises TPFetchError when TrainingPeaks answers with an
-    error (never returns [] for a failed call), so callers can tell "nothing planned" from "no data"."""
+async def fetch_list(
+    tool_context: ToolContext,
+    tool_name: str,
+    key: str,
+    start: Any,
+    end: Any,
+    *,
+    bypass_cache: bool = False,
+) -> list[dict]:
+    """Fetches a dated TP list payload (workouts / notes / events) over any range, subtracting any
+    subranges already cached in the active session so no day is fetched twice before a write/refresh."""
     s, e = parse_date(start), parse_date(end)
     if s is None or e is None:
         raise TPFetchError(f"{tool_name}: invalid date range {start!r}..{end!r}")
-    parts = await asyncio.gather(*(
-        _fetch_list_chunk(tool_context, tool_name, key, cs, ce) for cs, ce in date_chunks(s, e)
-    ))
-    merged: dict[str, dict] = {}
+    if e < s:
+        s, e = e, s
+
+    session_cache = None if bypass_cache else _get_session_cache(tool_context)
+    bucket = (
+        session_cache["lists"].setdefault(tool_name, {"intervals": [], "items": {}})
+        if session_cache is not None
+        else None
+    )
+    subranges = _missing_intervals(s, e, bucket["intervals"]) if bucket is not None else [(s, e)]
+    chunks = [chunk for ms, me in subranges for chunk in date_chunks(ms, me)]
+    parts = await asyncio.gather(*(_fetch_list_chunk(tool_context, tool_name, key, cs, ce) for cs, ce in chunks)) if chunks else []
+
+    if bucket is None:
+        merged: dict[str, dict] = {}
+        for item in (i for part in parts for i in part):
+            item_id = item.get("id") if isinstance(item, dict) else None
+            merged.setdefault(str(item_id) if item_id is not None else f"_{len(merged)}", item)
+        return list(merged.values())
+
+    store: dict[str, dict] = bucket["items"]
     for item in (i for part in parts for i in part):
-        item_id = item.get("id") if isinstance(item, dict) else None
-        merged.setdefault(str(item_id) if item_id is not None else f"_{len(merged)}", item)
-    return list(merged.values())
+        if not isinstance(item, dict):
+            continue
+        item_id = item.get("id")
+        store_key = str(item_id) if item_id is not None else f"_{len(store)}_{item.get('date')}_{item.get('title')}"
+        store[store_key] = item
+    bucket["intervals"] = _merge_intervals(bucket["intervals"], (s, e))
+    return [dict(item) for item in store.values() if (d := _item_date(item)) is not None and s <= d <= e]
 
 
-async def fetch_workouts(tool_context: ToolContext, start: Any, end: Any) -> list[dict]:
-    return await fetch_list(tool_context, "tp_get_workouts", "workouts", start, end)
+async def fetch_workouts(
+    tool_context: ToolContext, start: Any, end: Any, *, bypass_cache: bool = False
+) -> list[dict]:
+    return await fetch_list(tool_context, "tp_get_workouts", "workouts", start, end, bypass_cache=bypass_cache)
 
 
-async def fetch_notes(tool_context: ToolContext, start: Any, end: Any) -> list[dict]:
-    return await fetch_list(tool_context, "tp_list_notes", "notes", start, end)
+async def fetch_notes(
+    tool_context: ToolContext, start: Any, end: Any, *, bypass_cache: bool = False
+) -> list[dict]:
+    return await fetch_list(tool_context, "tp_list_notes", "notes", start, end, bypass_cache=bypass_cache)
 
 
-async def fetch_events(tool_context: ToolContext, start: Any, end: Any) -> list[dict]:
-    return await fetch_list(tool_context, "tp_get_events", "events", start, end)
+async def fetch_events(
+    tool_context: ToolContext, start: Any, end: Any, *, bypass_cache: bool = False
+) -> list[dict]:
+    return await fetch_list(tool_context, "tp_get_events", "events", start, end, bypass_cache=bypass_cache)
+
+
+async def fetch_athlete_settings(tool_context: ToolContext, *, bypass_cache: bool = False) -> Any:
+    """Fetches `tp_get_athlete_settings` once per session (cached across schedule checks and staging)."""
+    session_cache = None if bypass_cache else _get_session_cache(tool_context)
+    if session_cache is not None and session_cache.get("has_settings"):
+        return session_cache["settings"]
+    raw = await run_tp_tool(tool_context, "tp_get_athlete_settings")
+    payload = coerce_mcp_payload(raw) if raw else {}
+    if session_cache is not None and isinstance(payload, dict) and not payload.get("isError"):
+        session_cache["has_settings"] = True
+        session_cache["settings"] = raw
+    return raw
+
+
+async def fetch_workout_detail(
+    tool_context: ToolContext, workout_id: str, *, bypass_cache: bool = False
+) -> Any:
+    """Fetches `tp_get_workout` once per `workout_id` per session (invalidated on TP writes)."""
+    wid = str(workout_id)
+    session_cache = None if bypass_cache else _get_session_cache(tool_context)
+    if session_cache is not None and wid in session_cache["details"]:
+        return session_cache["details"][wid]
+    raw = await run_tp_tool(tool_context, "tp_get_workout", workout_id=wid)
+    payload = coerce_mcp_payload(raw) if raw else {}
+    if session_cache is not None and isinstance(payload, dict) and not payload.get("isError"):
+        session_cache["details"][wid] = raw
+    return raw
 
 
 def date_chunks(start: Any, end: Any) -> list[tuple[str, str]]:

@@ -301,11 +301,11 @@ class FakeRunnerEnv:
                 "title": w["title"],
                 "sport": w["sport"],
                 "completed": w.get("type") == "completed",  # as the real tp_get_workout
-                "description": "Warm up 15 min easy, main set controlled, cool down 10 min.",
+                "description": w["description"] if w.get("description") else "Warm up 15 min easy, main set controlled, cool down 10 min.",
                 "rpe": 6,
                 "feeling": 7,
                 "new_comment": "Felt strong and controlled",
-                "structured_workout": CANOVA["structured_workout"] if is_run else None,
+                "structured_workout": w["structured_workout"] if "structured_workout" in w else (CANOVA["structured_workout"] if is_run else None),
                 "metrics": {
                     "duration_actual": w.get("duration_actual", 1.0),
                     "distance_actual_km": w.get("distance_actual_km", 10.0),

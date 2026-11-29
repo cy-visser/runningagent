@@ -39,6 +39,7 @@ from google.genai import types
 REPORT_LABELS = {
     "fetch_plan_audit_data": "Plan audit",
     "get_schedule": "Schedule",
+    "get_workout": "Workout",
     "analyze_workout": "Workout analysis",
     "fetch_checkin_data": "Check-in",
     "fetch_trend_data": "Trend analysis",
@@ -60,12 +61,15 @@ APPLIED_PLAN_STUB = "[applied plan: {weeks} weeks, {sessions} sessions, see the 
 APPLIED_PLAN_CONTEXT_STUB = "[plan context settled: see the applied training plan summary below]"
 STALE_GUARD_STUB = "[{tool} skipped earlier]"
 MAX_SUMMARY_OUTPUT_TOKENS = 450
+MAX_KEPT_SCHEDULE_WINDOWS = 3
+MAX_KEPT_WORKOUT_LOOKUPS = 3
 # Matches `SYNTHETIC_THOUGHT_SIGNATURE` in `coach/coaching/quick_actions.py` (identifies pre-dispatched calls).
 _SYNTHETIC_THOUGHT_SIG = b"skip_thought_signature_validator"
 
 _REPORT_BLOCK_RE = re.compile(r'\n*<report tool="(?P<tool>[^"]+)"[^>]*>.*?</report>', re.DOTALL)
 _NOT_RUN_RE = re.compile(r"^\w+\s+was\s+not\s+run:", re.IGNORECASE)
 _SCHEDULE_HEADER_RE = re.compile(r"^### Schedule \((\d{4}-\d{2}-\d{2})\s*[–-]\s*(\d{4}-\d{2}-\d{2})\)")
+_WORKOUT_HEADER_RE = re.compile(r"^### Workout \((\d{4}-\d{2}-\d{2})\b")
 REPORT_MEMORY_HEADER = (
     "REPORT MEMORY: the latest report output from this part of the conversation, verbatim. Use it to "
     "answer follow-ups (planned sessions carry their [workout_id])."
@@ -102,6 +106,11 @@ def _is_usable(text: str) -> bool:
 def _schedule_window(text: str) -> Optional[tuple[str, str]]:
     m = _SCHEDULE_HEADER_RE.match(text.lstrip())
     return (m.group(1), m.group(2)) if m else None
+
+
+def _workout_lookup_date(text: str) -> Optional[str]:
+    m = _WORKOUT_HEADER_RE.match(text.lstrip())
+    return m.group(1) if m else None
 
 
 def _args_label(args: Optional[dict]) -> str:
@@ -426,33 +435,29 @@ def _compact_slice(contents: list[types.Content], *, turn_start: int) -> list[ty
         for pi, p in enumerate(c.parts or [])
         if p.function_call and p.function_call.name == LOAD_SKILL and (ci, pi) in keys
     }
-    schedule_detail_calls = {
-        keys[(ci, pi)]
-        for ci, c in enumerate(contents)
-        for pi, p in enumerate(c.parts or [])
-        if p.function_call
-        and p.function_call.name == "get_schedule"
-        and (ci, pi) in keys
-        and bool((p.function_call.args or {}).get("include_details"))
-    }
-
     # Pass 1: the position of the latest copy of each report / skill / plan context (later = newer).
-    # When a narrow `get_schedule(include_details=True)` inspects days strictly inside an earlier unapplied
-    # `get_schedule`, keep that enclosing week schedule verbatim too so the rest of the week is not lost.
+    # Up to `MAX_KEPT_SCHEDULE_WINDOWS` non-covered `get_schedule` windows and `MAX_KEPT_WORKOUT_LOOKUPS`
+    # distinct `get_workout` dates stay verbatim since the last apply so multi-day comparisons keep their details.
     latest: dict[tuple[str, str], tuple[int, int, int]] = {}
-    schedules_since_apply: list[tuple[int, int, tuple[str, str], bool]] = []
+    schedules_since_apply: list[tuple[int, int, tuple[str, str]]] = []
+    workouts_since_apply: list[tuple[int, int, str]] = []
     for ci, content in enumerate(contents):
         for pi, part in enumerate(content.parts or []):
             response = part.function_response
             key = keys.get((ci, pi), "")
             if response and response.name in (APPLY, PLAN_APPLY):
                 schedules_since_apply.clear()
+                workouts_since_apply.clear()
             if response and response.name in REPORT_LABELS and _is_usable(result_text(response)):
                 latest[("report", response.name)] = (ci, pi, 0)
                 if response.name == "get_schedule":
                     win = _schedule_window(result_text(response))
                     if win:
-                        schedules_since_apply.append((ci, pi, win, key in schedule_detail_calls))
+                        schedules_since_apply.append((ci, pi, win))
+                elif response.name == "get_workout":
+                    w_day = _workout_lookup_date(result_text(response))
+                    if w_day:
+                        workouts_since_apply.append((ci, pi, w_day))
             elif response and response.name == PLAN_CONTEXT and _is_usable(result_text(response)):
                 latest[("context", PLAN_CONTEXT)] = (ci, pi, 0)
             elif response and response.name == LOAD_SKILL and _skill_name(part, key, call_skills):
@@ -462,15 +467,37 @@ def _compact_slice(contents: list[types.Content], *, turn_start: int) -> list[ty
                     latest[("report", m.group("tool"))] = (ci, pi, m.start() + 1)
                     if m.group("tool") == "get_schedule":
                         schedules_since_apply.clear()
+                    elif m.group("tool") == "get_workout":
+                        workouts_since_apply.clear()
 
-    kept_enclosing_schedules: set[tuple[int, int]] = set()
-    if len(schedules_since_apply) >= 2 and schedules_since_apply[-1][3]:
-        last_ci, last_pi, last_win, _ = schedules_since_apply[-1]
+    kept_lookups: set[tuple[int, int]] = set()
+    if schedules_since_apply:
+        last_ci, last_pi, _ = schedules_since_apply[-1]
         if latest.get(("report", "get_schedule")) == (last_ci, last_pi, 0):
-            for prev_ci, prev_pi, prev_win, _ in reversed(schedules_since_apply[:-1]):
-                if prev_win[0] <= last_win[0] and last_win[1] <= prev_win[1] and prev_win != last_win:
-                    kept_enclosing_schedules.add((prev_ci, prev_pi))
+            kept_count = 1
+            for idx in range(len(schedules_since_apply) - 2, -1, -1):
+                if kept_count >= MAX_KEPT_SCHEDULE_WINDOWS:
                     break
+                prev_ci, prev_pi, prev_win = schedules_since_apply[idx]
+                covered_by_later = any(
+                    later_win[0] <= prev_win[0] and prev_win[1] <= later_win[1]
+                    for _, _, later_win in schedules_since_apply[idx + 1 :]
+                )
+                if not covered_by_later:
+                    kept_lookups.add((prev_ci, prev_pi))
+                    kept_count += 1
+
+    if workouts_since_apply:
+        last_ci, last_pi, last_day = workouts_since_apply[-1]
+        if latest.get(("report", "get_workout")) == (last_ci, last_pi, 0):
+            seen_days = {last_day}
+            for idx in range(len(workouts_since_apply) - 2, -1, -1):
+                if len(seen_days) >= MAX_KEPT_WORKOUT_LOOKUPS:
+                    break
+                prev_ci, prev_pi, prev_day = workouts_since_apply[idx]
+                if prev_day not in seen_days:
+                    kept_lookups.add((prev_ci, prev_pi))
+                    seen_days.add(prev_day)
 
     # Pass 2: drop or point away from every older copy; compact what the app already settled.
     replaced, applied = staging_status(contents, keys)
@@ -490,7 +517,7 @@ def _compact_slice(contents: list[types.Content], *, turn_start: int) -> list[ty
                 or _compact_applied(part, key, applied)
                 or _stale_skill_stub(part, ci, turn_start, key, call_skills)
                 or _stale_guard_stub(part, ci, turn_start)
-                or _keep_latest_in_part(part, ci, pi, latest, key, call_skills, kept_enclosing_schedules)
+                or _keep_latest_in_part(part, ci, pi, latest, key, call_skills, kept_lookups)
             )
             changed = changed or new is not part
             if new is not None:
@@ -743,7 +770,7 @@ def _keep_latest_in_part(
             return part
         if latest.get(("report", response.name), (ci, pi, 0)) == (ci, pi, 0):
             return part
-        if response.name == "get_schedule" and kept_enclosing_schedules and (ci, pi) in kept_enclosing_schedules:
+        if response.name in ("get_schedule", "get_workout") and kept_enclosing_schedules and (ci, pi) in kept_enclosing_schedules:
             return part
         note = f"[superseded: the latest {REPORT_LABELS[response.name]} output is further below]"
         return part.model_copy(update={"function_response": response.model_copy(update={"response": {"result": note}})})

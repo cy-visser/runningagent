@@ -19,10 +19,8 @@
         "query": "Can you analyze my run from yesterday? It felt harder than usual towards the end.",
         "expected_tool_use": [
           {
-            "tool_name": "load_skill",
-            "tool_input": {
-              "skill_name": "workout-analysis"
-            }
+            "tool_name": "analyze_workout",
+            "tool_input": {}
           }
         ],
         "reference": "I've analyzed your run from yesterday. Looking at your telemetry, your pace remained steady but your heart rate drifted upward in the final third of the run, indicating aerobic decoupling (Pa:Hr drift). When accounting for elevation and Normalized Graded Pace (NGP), your physiological effort was consistent on the uphill segments. Given the heat stress and elevated humidity, this cardiovascular drift is expected. Be sure to prioritize hydration and take an easy recovery day today."
@@ -47,12 +45,6 @@
       {
         "query": "Give me my weekly check-in report and save it to my profile history. How are my CTL and ATL trending?",
         "expected_tool_use": [
-          {
-            "tool_name": "load_skill",
-            "tool_input": {
-              "skill_name": "check-in-report"
-            }
-          },
           {
             "tool_name": "fetch_checkin_data",
             "tool_input": {}
@@ -80,12 +72,6 @@
       {
         "query": "Can you audit my training schedule for the next 4 weeks? I want to make sure I don't overtrain before my taper.",
         "expected_tool_use": [
-          {
-            "tool_name": "load_skill",
-            "tool_input": {
-              "skill_name": "plan-audit"
-            }
-          },
           {
             "tool_name": "fetch_plan_audit_data",
             "tool_input": {}
@@ -115,12 +101,6 @@
       {
         "query": "What should my fueling and hydration plan be for my 32km long run this Sunday?",
         "expected_tool_use": [
-          {
-            "tool_name": "load_skill",
-            "tool_input": {
-              "skill_name": "nutrition-planner"
-            }
-          },
           {
             "tool_name": "fetch_nutrition_context",
             "tool_input": {}
@@ -228,12 +208,6 @@
         "query": "I raced my 5K last Sunday!",
         "expected_tool_use": [
           {
-            "tool_name": "load_skill",
-            "tool_input": {
-              "skill_name": "workout-analysis"
-            }
-          },
-          {
             "tool_name": "analyze_workout",
             "tool_input": {
               "date_str": "2026-10-18",
@@ -264,12 +238,6 @@
       {
         "query": "Hi coach!",
         "expected_tool_use": [
-          {
-            "tool_name": "load_skill",
-            "tool_input": {
-              "skill_name": "workout-analysis"
-            }
-          },
           {
             "tool_name": "analyze_workout",
             "tool_input": {
@@ -316,12 +284,6 @@
       {
         "query": "Can you audit my 5K block? How long should my long runs be?",
         "expected_tool_use": [
-          {
-            "tool_name": "load_skill",
-            "tool_input": {
-              "skill_name": "plan-audit"
-            }
-          },
           {
             "tool_name": "fetch_plan_audit_data",
             "tool_input": {}

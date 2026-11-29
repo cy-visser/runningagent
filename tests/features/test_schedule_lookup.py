@@ -15,6 +15,7 @@ from running_coach.coach.coaching.coaching_agent import coaching_agent
 from running_coach.coach.coaching.quick_actions import infer_typed_quick_action
 from running_coach.features.plan_audit.helpers.web_report import AUDIT_REPORT_STATE_KEY
 from running_coach.features.schedule_lookup.get_schedule_tool import MAX_SCHEDULE_DAYS, get_schedule
+from running_coach.features.schedule_lookup.get_workout_tool import get_workout, get_workout_tool
 from running_coach.shared.session_state import AUTH_EMAIL_STATE_KEY
 from running_coach.tests.fakes import EMAIL
 
@@ -237,11 +238,12 @@ def test_get_schedule_inlines_descriptions_and_blocks_redundant_second_turn_agen
     assert "Plan code:" not in week_out
     assert sorted(name for name, _ in runner.tp_calls) == ["tp_get_workouts", "tp_list_notes"]
 
-    # 2. External workout without coded description: include_details=True fetches tp_get_workout + settings once.
+    # 2. Single-workout inspection via dedicated `get_workout` fetches full builder steps + [workout_id] in one call.
     runner.tp_calls.clear()
-    detail_out = asyncio.run(get_schedule(ctx, start_date="2026-12-04", end_date="2026-12-04", include_details=True))
+    detail_out = asyncio.run(get_workout(ctx, date_str="2026-12-04"))
+    assert detail_out.startswith("### Workout (2026-12-04, Friday)")
     assert "[w_ext_fri]" in detail_out
-    assert "WU" in detail_out and "/km" in detail_out  # builder_summary from CANOVA structured_workout
+    assert "Steps:" in detail_out and "Warm up (warmUp):" in detail_out and "/km" in detail_out
     assert "tp_get_workout" in {name for name, _ in runner.tp_calls}
 
     # 3. End-to-end 2-turn conversation: Turn 1 checks week 2026-11-30..2026-12-06; if Turn 2 tries to re-check
@@ -369,4 +371,377 @@ def test_active_plan_audit_deduplicates_multiweek_schedule_check_while_allowing_
         get_schedule_tool, {"start_date": "2026-12-01", "end_date": "2026-12-07"}, ctx
     )
     assert allowed_short is None
+
+
+def test_session_tp_read_cache_prevents_duplicate_day_and_settings_fetches_across_turns_and_invalidates_on_apply(runner):
+    import json
+    from running_coach.features.workout_creator.apply_staged_changes_tool import apply_staged_changes
+    from running_coach.features.workout_creator.stage_workout_changes_tool import stage_workout_changes
+
+    runner.workouts.extend([
+        {
+            "id": "w_dec1",
+            "date": "2026-12-01",
+            "title": "Intervals 6x400m",
+            "sport": "Run",
+            "type": "planned",
+            "distance_planned_km": 8.1,
+            "duration_planned": 0.75,
+            "tss_planned": 68.0,
+            "description": '15\' WU · 6× (400 m @ 4:12–4:14/km / 90" rec) · 10\' CD',
+        },
+        {
+            "id": "w_dec8",
+            "date": "2026-12-08",
+            "title": "Intervals 6x600m",
+            "sport": "Run",
+            "type": "planned",
+            "distance_planned_km": 9.8,
+            "duration_planned": 0.90,
+            "tss_planned": 78.0,
+            # Staged earlier by stage_workout_changes (no "Plan code:" footer, but line 1 has @ .../km targets!)
+            "description": "15' WU · 6× (600 m @ 4:12–4:14/km / 2' rec) · 10' CD\nHard but even reps.",
+        },
+        {
+            "id": "w_dec11_ext",
+            "date": "2026-12-11",
+            "title": "External Tempo",
+            "sport": "Run",
+            "type": "planned",
+            "distance_planned_km": 10.0,
+            "duration_planned": 0.85,
+            "tss_planned": 72.0,
+            "description": "",
+        },
+    ])
+
+    ctx = runner.ctx()
+    ctx.session.id = "sess-6f2a"
+
+    # Turn 1: get_schedule for Week 1 (2026-11-30..2026-12-06) -> caches 2026-11-30..2026-12-06.
+    runner.tp_calls.clear()
+    asyncio.run(get_schedule(ctx, start_date="2026-11-30", end_date="2026-12-06"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-11-30", "end_date": "2026-12-06"}
+    ]
+
+    # Turn 2: get_schedule for overlapping 2026-12-04..2026-12-10 -> fetches ONLY uncovered 2026-12-07..2026-12-10!
+    runner.tp_calls.clear()
+    asyncio.run(get_schedule(ctx, start_date="2026-12-04", end_date="2026-12-10"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-12-07", "end_date": "2026-12-10"}
+    ]
+    assert "tp_get_workout" not in {n for n, _ in runner.tp_calls}
+
+    # Turn 2b: get_schedule on 2026-12-07..2026-12-13 + get_workout on 2026-12-11 -> fetches ONLY uncovered 2026-12-11..2026-12-13,
+    #          and calls tp_get_workout + tp_get_athlete_settings ONCE for w_dec11_ext!
+    runner.tp_calls.clear()
+    asyncio.run(get_schedule(ctx, start_date="2026-12-07", end_date="2026-12-13"))
+    asyncio.run(get_workout(ctx, date_str="2026-12-11"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-12-11", "end_date": "2026-12-13"}
+    ]
+    assert [kw["workout_id"] for n, kw in runner.tp_calls if n == "tp_get_workout"] == ["w_dec11_ext"]
+
+    # Turn 3: stage_workout_changes for 2026-12-01 and 2026-12-08 -> 100% covered by 2026-11-30..2026-12-13 + cached settings!
+    runner.tp_calls.clear()
+    staged_res = json.loads(
+        asyncio.run(
+            stage_workout_changes(
+                ctx,
+                ['2026-12-01: I 6x400 @4:10-4:15 w90"', "2026-12-08: I 6x600 @4:10-4:15 w2'"],
+                message="Widened pace band with walk recovery.",
+            )
+        )
+    )
+    assert staged_res["staged"] == 2
+    assert runner.tp_calls == []  # ZERO duplicate tp_get_workouts or tp_get_athlete_settings calls!
+
+    # Turn 4: apply_staged_changes writes to TP and invalidates the session cache so a subsequent read hits TP fresh.
+    asyncio.run(apply_staged_changes(ctx))
+    runner.tp_calls.clear()
+    asyncio.run(get_schedule(ctx, start_date="2026-12-01", end_date="2026-12-07"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-12-01", "end_date": "2026-12-07"}
+    ]
+
+
+def test_non_english_schedule_and_stage_turn_plus_symbolic_refresh_work_in_any_language(runner, monkeypatch):
+    """Verifies that Dutch / Japanese / non-English schedule+edit turns never get `stage_workout_changes` blocked
+    on Step 2 (no English intent regexes needed), while stray lookup calls are still dropped and `refresh=True`
+    reloads TrainingPeaks regardless of prompt language."""
+
+    class MultilingualScheduleEditLlm(BaseLlm):
+        requests: list = []
+
+        async def generate_content_async(
+            self, llm_request: LlmRequest, stream: bool = False
+        ) -> AsyncGenerator[LlmResponse, None]:
+            self.requests.append(llm_request)
+            idx = len(self.requests)
+            if idx == 1:
+                # Turn 1 (Dutch check + move) Step 1: get_schedule
+                yield LlmResponse(content=types.Content(role="model", parts=[
+                    types.Part(function_call=types.FunctionCall(
+                        id="nl-gs", name="get_schedule", args={"start_date": "2026-11-02", "end_date": "2026-11-08"}
+                    )),
+                ]))
+                return
+            if idx == 2:
+                # Turn 1 Step 2: stages the move in 1 call (+ stray get_weather dropped simultaneously!)
+                yield LlmResponse(content=types.Content(role="model", parts=[
+                    types.Part(function_call=types.FunctionCall(
+                        id="nl-stage",
+                        name="stage_workout_changes",
+                        args={
+                            "changes": ["2026-11-06 -> 2026-11-07: run"],
+                            "message": "Vrijdagse duurloop verplaatst naar zaterdag.",
+                        },
+                    )),
+                    types.Part(function_call=types.FunctionCall(
+                        id="nl-stray", name="get_weather", args={"dates": ["2026-11-06"]}
+                    )),
+                ]))
+                return
+            if idx == 3:
+                # Turn 2 (Japanese explicit refresh): passes `refresh=True` without any English words
+                yield LlmResponse(content=types.Content(role="model", parts=[
+                    types.Part(function_call=types.FunctionCall(
+                        id="ja-ref",
+                        name="get_schedule",
+                        args={"start_date": "2026-11-02", "end_date": "2026-11-08", "refresh": True},
+                    )),
+                ]))
+                return
+            yield LlmResponse(content=types.Content(role="model", parts=[
+                types.Part(text="最新のスケジュールを再読み込みしました。")
+            ]))
+
+    llm = MultilingualScheduleEditLlm(model="fake")
+    llm.requests = []
+    monkeypatch.setattr(coaching_agent, "model", llm)
+
+    async def scenario():
+        r = InMemoryRunner(app=app)
+        session = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
+
+        async def turn(text: str):
+            evs = []
+            async for ev in r.run_async(
+                user_id="web_runner",
+                session_id=session.id,
+                state_delta={AUTH_EMAIL_STATE_KEY: EMAIL},
+                new_message=types.Content(role="user", parts=[types.Part(text=text)]),
+            ):
+                evs.append(ev)
+            return evs
+
+        e_nl = await turn("Bekijk mijn schema voor volgende week en verplaats mijn vrijdagloop naar zaterdag")
+        runner.tp_calls.clear()
+        e_ja = await turn("カレンダーを最新の状態に更新して")
+        s = await r.session_service.get_session(app_name="running_coach", user_id="web_runner", session_id=session.id)
+        return e_nl, e_ja, s
+
+    e_nl, e_ja, s = asyncio.run(scenario())
+    nl_calls = [p.function_call.name for e in e_nl if e.content for p in e.content.parts or [] if p.function_call]
+    # `stage_workout_changes` ran cleanly on Step 2 (ending turn via skip_summarization), while stray `get_weather` was dropped!
+    assert nl_calls == ["get_schedule", "stage_workout_changes"]
+    assert s.state["staged_workout_changes"]["changes"][0]["date"] == "2026-11-07"
+    # Japanese `refresh=True` bypassed both `_covering_schedule` AND the session TP cache without English keywords!
+    assert "tp_get_workouts" in {n for n, _ in runner.tp_calls}
+    assert not [e for e in e_ja if e.error_code or e.error_message]
+
+
+def test_get_workout_pulls_all_details_once_deduplicates_repeat_and_stages_followup_in_one_call(runner, monkeypatch):
+    """Regression for trace 96b8000e3e7e9ebe: `get_workout` loads every step pace, explicit Jog/Walk/Float/Standing
+    rest mode, description, `[workout_id]`, and same-day sessions in Turn 1 so Turn 2 stages directly in 1 LLM call."""
+    from running_coach.shared.session_codes.pace_zones import resolve_zones
+    from running_coach.shared.session_codes.session_codes import build_session
+    from running_coach.shared.weekly_buckets import compact_prescription
+    from running_coach.tests.fakes import PLAN_PROFILE, SETTINGS, TODAY, envelope
+
+    # Prose prescription compaction trims filler second sentences while keeping builder lines verbatim.
+    assert compact_prescription(
+        "6 km Easy Recovery Run in Zone 2 (<146 bpm, pace 5:30-5:45/km). Keeps intensity strictly low to protect Sunday long run."
+    ) == "6 km Easy Recovery Run in Zone 2 (<146 bpm, pace 5:30-5:45/km)."
+
+    built_iv = build_session('I 6x400 @4:12-4:14 r90"', resolve_zones(envelope(SETTINGS), PLAN_PROFILE, TODAY))
+    runner.workouts.extend([
+        {
+            "id": "w_tue_iv",
+            "date": "2026-12-01",
+            "start_time": "2026-12-01T07:00:00",
+            "title": "Intervals 6x400m",
+            "sport": "Run",
+            "type": "planned",
+            "distance_planned_km": built_iv["distance_km"],
+            "duration_planned": built_iv["duration_minutes"] / 60.0,
+            "tss_planned": built_iv["tss_planned"],
+            "description": built_iv["description"],
+            "structured_workout": built_iv["structured_workout"],
+        },
+        {
+            "id": "w_tue_sc",
+            "date": "2026-12-01",
+            "start_time": "2026-12-01T18:00:00",
+            "title": "Heavy Machine & Unilateral S&C",
+            "sport": "Strength",
+            "type": "planned",
+            "duration_planned": 0.75,
+            "tss_planned": 25.0,
+            "description": "Main: Back squat 4x5 · Deadlift 3x5 · Bulgarian split squat 3x6/leg",
+        },
+    ])
+
+    class WorkoutThenStageLlm(BaseLlm):
+        requests: list = []
+
+        async def generate_content_async(
+            self, llm_request: LlmRequest, stream: bool = False
+        ) -> AsyncGenerator[LlmResponse, None]:
+            self.requests.append(llm_request)
+            idx = len(self.requests)
+            if idx == 1:
+                yield LlmResponse(content=types.Content(role="model", parts=[
+                    types.Part(function_call=types.FunctionCall(
+                        id="gw-1", name="get_workout", args={"date_str": "2026-12-01"}
+                    )),
+                ]))
+                return
+            if idx == 2:
+                yield LlmResponse(content=types.Content(role="model", parts=[
+                    types.Part(text="Walking the 90s recoveries is smart for your first speed session since August."),
+                ]))
+                return
+            if idx == 3:
+                # Turn 2: ALL details (including `1:30 Jog (rest)`) are already in `### Workout (2026-12-01, Tuesday)` ->
+                # stages directly in 1 single LLM call!
+                yield LlmResponse(content=types.Content(role="model", parts=[
+                    types.Part(function_call=types.FunctionCall(
+                        id="st-1",
+                        name="stage_workout_changes",
+                        args={
+                            "changes": ['2026-12-01: I 6x400 @4:10-4:15 w90"'],
+                            "message": "Widened to 4:10–4:15/km and switched the 90s recovery from jog to walk.",
+                        },
+                    )),
+                ]))
+                return
+            # Turn 3: If the model mistakenly re-calls get_workout("2026-12-01") before apply, guard_report_tools skips it!
+            if idx == 4:
+                yield LlmResponse(content=types.Content(role="model", parts=[
+                    types.Part(function_call=types.FunctionCall(
+                        id="gw-dup", name="get_workout", args={"date_str": "2026-12-01"}
+                    )),
+                ]))
+                return
+            yield LlmResponse(content=types.Content(role="model", parts=[
+                types.Part(text="Ready whenever you click Update TrainingPeaks."),
+            ]))
+
+    llm = WorkoutThenStageLlm(model="fake")
+    llm.requests = []
+    monkeypatch.setattr(coaching_agent, "model", llm)
+
+    async def scenario():
+        r = InMemoryRunner(app=app)
+        session = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
+
+        async def turn(text: str):
+            evs = []
+            async for ev in r.run_async(
+                user_id="web_runner",
+                session_id=session.id,
+                state_delta={AUTH_EMAIL_STATE_KEY: EMAIL},
+                new_message=types.Content(role="user", parts=[types.Part(text=text)]),
+            ):
+                evs.append(ev)
+            return evs
+
+        await turn("This Tuesday I will do my first interval since early August. How should I approach it?")
+        runner.tp_calls.clear()
+        t2_events = await turn("Can you check if the pacing is correct for the workout? Including walk/rest between reps")
+        runner.tp_calls.clear()
+        t3_events = await turn("Double check Tuesday again")
+        s = await r.session_service.get_session(app_name="running_coach", user_id="web_runner", session_id=session.id)
+        return t2_events, t3_events, s
+
+    t2_events, t3_events, s = asyncio.run(scenario())
+
+    # Inspect what Turn 2 Call 1 (`llm.requests[2]`) received from `get_workout`:
+    gw_texts = [
+        p.function_response.response["result"]
+        for c in llm.requests[2].contents
+        for p in c.parts or []
+        if p.function_response and p.function_response.name == "get_workout"
+    ]
+    assert len(gw_texts) == 1
+    gw_out = gw_texts[0]
+    assert "### Workout (2026-12-01, Tuesday)" in gw_out
+    assert "[w_tue_iv]" in gw_out
+    assert "Warm up (warmUp): 15' @" in gw_out
+    assert "1:30 Jog (rest) @" in gw_out
+    assert "Also on 2026-12-01: Strength 'Heavy Machine & Unilateral S&C' [w_tue_sc]" in gw_out
+    assert "Plan code:" not in gw_out
+    assert AUDIT_REPORT_STATE_KEY not in s.state
+
+    # Turn 2 completed in 1 single LLM call (`stage_workout_changes` only, 0 TP fetches since Turn 1 warmed session cache!):
+    t2_calls = [p.function_call.name for e in t2_events if e.content for p in e.content.parts or [] if p.function_call]
+    assert t2_calls == ["stage_workout_changes"]
+    assert s.state["staged_workout_changes"]["changes"][0]["workout_id"] == "w_tue_iv"
+    assert "1:30 walk" in s.state["staged_workout_changes"]["changes"][0]["structure_summary"]
+
+    # Turn 3 duplicate `get_workout` was skipped by `guard_report_tools` with 0 TP calls:
+    assert runner.tp_calls == []
+    t3_resps = [
+        p.function_response.response["result"]
+        for e in t3_events
+        if e.content
+        for p in e.content.parts or []
+        if p.function_response and p.function_response.name == "get_workout"
+    ]
+    assert len(t3_resps) == 1 and t3_resps[0].startswith("get_workout was not run:")
+
+
+def test_typed_single_workout_lookup_pre_dispatches_in_one_llm_call_and_warms_prefix_cache(runner, monkeypatch):
+    """Single-workout planned/lookup prompts pre-dispatch `get_workout` in 1 LLM call (0 routing call, 0 load_skill)
+    and keep the full static prefix warm for Turn 2 staging/follow-ups."""
+    class OneCallWorkoutLookupLlm(BaseLlm):
+        requests: list = []
+
+        async def generate_content_async(
+            self, llm_request: LlmRequest, stream: bool = False
+        ) -> AsyncGenerator[LlmResponse, None]:
+            self.requests.append(llm_request)
+            yield LlmResponse(content=types.Content(role="model", parts=[
+                types.Part(text="Tomorrow is Threshold 2x15' with 2' jog rest.")
+            ]))
+
+    runner.now = datetime(2026, 11, 2, 9, 0, 0)  # Monday -> Tuesday is 2026-11-03 ('Threshold 2 x 15'')
+    llm = OneCallWorkoutLookupLlm(model="fake")
+    llm.requests = []
+    monkeypatch.setattr(coaching_agent, "model", llm)
+
+    async def scenario():
+        r = InMemoryRunner(app=app)
+        session = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
+        evs = []
+        async for ev in r.run_async(
+            user_id="web_runner",
+            session_id=session.id,
+            state_delta={AUTH_EMAIL_STATE_KEY: EMAIL},
+            new_message=types.Content(role="user", parts=[types.Part(text="Check Tuesday's workout. Are the paces right?")]),
+        ):
+            evs.append(ev)
+        return evs
+
+    events = asyncio.run(scenario())
+    calls = [(p.function_call.name, dict(p.function_call.args or {}))
+             for e in events if e.content for p in e.content.parts or [] if p.function_call]
+    assert calls == [("get_workout", {"date_str": "2026-11-03"})]
+    assert len(llm.requests) == 1  # 1 single LLM call (no Call 1 routing!)
+    assert llm.requests[0].config.tools  # full prefix kept intact for follow-up cache hits
+    gw_out = llm.requests[0].contents[-1].parts[0].function_response.response["result"]
+    assert "### Workout (2026-11-03, Tuesday)" in gw_out and "Threshold 2 x 15'" in gw_out
+
 

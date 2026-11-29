@@ -33,6 +33,7 @@ TOOL_LABELS: dict[str, str] = {
     "analyze_workout": "Analysing workout telemetry & recovery",
     "fetch_plan_audit_data": "Auditing weekly schedule & calendar notes",
     "get_schedule": "Checking your TrainingPeaks calendar",
+    "get_workout": "Loading workout details",
     "fetch_nutrition_context": "Loading fueling & weather forecast",
     "stage_workout_changes": "Staging plan changes",
     "apply_staged_changes": "Updating TrainingPeaks",
@@ -41,7 +42,6 @@ TOOL_LABELS: dict[str, str] = {
     "apply_training_plan": "Updating TrainingPeaks",
     "get_weather": "Checking local weather forecast",
     "request_new_goal": "Starting goal setup",
-    "load_skill": "Loading coaching protocol",
 }
 
 TOOL_TO_MESSAGE_KIND: dict[str, MessageKind] = {
