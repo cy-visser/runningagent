@@ -1,150 +1,126 @@
-"""Model callbacks for the coaching agent.
+"""Lightweight, cache-preserving model callbacks and `InternalTool` for `coaching_agent`.
 
-- Per call: uniform thinking (`COACH_THINKING_LEVEL`, default `MEDIUM`) across all warm coaching turns
-  so Vertex's token-0 `THINKING_SI` never flips mid-session and busts the implicit prefix cache; `LOW`
-  is used only for the separate `plan-builder:intake` opener, with `include_thoughts=True` for live UI status.
-- Internal & gated tools: `apply_training_plan`, `refresh_race_projection`, `refresh_year_review`,
-  and `fetch_trend_data` stay runnable in `tools_dict` for code dispatches (`plan-builder:apply`,
-  `check-in-report:project`, `year-review`, `trend-analysis`) and are never declared as tools to
-  the LLM. `stage_training_plan` is declared only once `PLAN CONTEXT` or an unapplied
-  `staged_training_plan` is active. Feature `SKILL.md` protocols are auto-attached transiently in
-  Python when their data tool runs (`0` `load_skill` tool/catalog tokens on every call, `0` rubric
-  tokens persisted to follow-up turns).
-- History: thought text and empty parts are dropped on all model turns (including active-turn Call 2),
-  while `thought_signature` bytes stay verbatim on retained parts (0 billable input tokens; prevents
-  completed-turn prefix-cache invalidation across follow-up turns).
+Invariants for zero-config Vertex AI Implicit Prefix Caching:
+1. Uniform `MEDIUM` thinking (`COACH_THINKING_LEVEL`) across every call so token-0 never flips.
+2. Static `config.tools` across every call: UI-only tools use `InternalTool` (executable in `tools_dict`,
+   0 LLM schema tokens), and ADK schema noise (`response_json_schema`, Pydantic `title`, internal kwargs)
+   is stripped identically on every call.
+3. `strip_stale_thoughts` drops `part.thought=True` text and empty SSE parts on all turns while keeping
+   `thought_signature` bytes verbatim.
+4. Feature `SKILL.md` / `PROMPT.md` rubrics attach transiently at the tail of `contents` (`_insert_transient_user_content`)
+   only on the active step—never persisted to `session.events` and never mutating `system_instruction`.
 """
 
+import os
 from typing import Any, Optional
 
+import yaml
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
+from google.adk.tools import FunctionTool, ToolContext
 from google.genai import types
 from opentelemetry import trace
 
-from ...shared.session_state import WORKOUT_REPORT_STATE_KEY
+from ...features.trend_analysis.fetch_trend_data_tool import TREND_SYNTHESIS_PROMPT
+from ...integrations import package_paths
+from ...shared.session_state import (
+    APPLIED_PLAN_STATE_KEY,
+    STAGED_PLAN_STATE_KEY,
+    WORKOUT_REPORT_STATE_KEY,
+)
 from ..model_config import COACH_THINKING_LEVEL
 from .quick_actions import (
     BIKE_WORKOUT_SKILL,
     RUN_WORKOUT_SKILL,
-    drop_disabled_tool_calls,
+    TREND_ANALYSIS,
     is_plan_intake,
 )
-from .report_tool_guard import track_turn_calls
-from .skill_toolset import (
-    has_active_plan_context,
-    skill_toolset,
-    unapplied_staged_plan_id,
+
+# Feature folders that ship a `SKILL.md` (verified by `tests/test_structure.py`).
+SKILL_FEATURES = (
+    "nutrition_planner",
+    "check_in_report",
+    "workout_analysis",
+    "bike_workout_analysis",
+    "plan_audit",
+    "plan_builder",
 )
 
-# ------------------------------------------------------------------------------
-# Internal tools & transient skill-protocol injection
-# ------------------------------------------------------------------------------
-INTERNAL_TOOLS = frozenset({
-    "apply_training_plan",
-    "refresh_race_projection",
-    "refresh_year_review",
-    "fetch_trend_data",
-})
-STAGE_TRAINING_PLAN = "stage_training_plan"
-ANALYZE_WORKOUT = "analyze_workout"
+PLAN_BUILDER_SKILL = "plan-builder"
 SKILL_PROTOCOL_START = "<skill_protocol"
 SKILL_PROTOCOL_END = "</skill_protocol>"
+SPAN_USAGE_STATE_KEY = "temp:span_usage"
+
+DEFAULT_THINKING = types.ThinkingConfig(
+    thinking_level=types.ThinkingLevel[COACH_THINKING_LEVEL],
+    include_thoughts=True,
+)
+
 _TOOL_TO_SKILL = {
     "fetch_checkin_data": "check-in-report",
     "fetch_plan_audit_data": "plan-audit",
     "fetch_nutrition_context": "nutrition-planner",
 }
 _TERMINAL_STAGE_TOOLS = frozenset({"stage_workout_changes", "stage_training_plan"})
+_PLAN_INTAKE_PROMPT = (
+    "Propose the training block for the NEXT UNPLANNED GOAL from `PLAN CONTEXT` above (<= 160 words, do NOT call "
+    "tools yet):\n"
+    "1. One personal opening line grounded in the runner's profile/PRs.\n"
+    "2. Proposed block in 3-4 bullets: dates & weeks, phases, start->peak weekly km & peak LR, key quality + strength.\n"
+    "3. Up to 3 concise questions only the runner can answer: available run days & LR day, travel/tune-up races, "
+    "and target place or PR goal for the race event."
+)
 
-
-def _has_unapplied_staged_plan(state: Any) -> bool:
-    return bool(unapplied_staged_plan_id(state))
-
-
-def _has_plan_builder_in_context(state: Any, contents: list[types.Content]) -> bool:
-    return _has_unapplied_staged_plan(state) or has_active_plan_context(contents)
-
-
-def _response_text(resp: types.FunctionResponse) -> str:
-    payload = resp.response
-    raw = payload.get("result", payload) if isinstance(payload, dict) else payload
-    return str(raw or "").lstrip()
-
-
-def inject_active_skill_protocol(
-    callback_context: CallbackContext, llm_request: LlmRequest
-) -> Optional[LlmResponse]:
-    """before_model_callback: auto-attaches the matching `SKILL.md` transiently on the active tool synthesis
-    step (selecting `bike-workout-analysis` vs `workout-analysis` from `workout_report_data.sport_family`).
-    Never persisted in session history, so follow-up turns carry 0 rubric/stub tokens."""
-    contents = llm_request.contents or []
-    if not contents or any(
-        SKILL_PROTOCOL_START in (p.text or "") for c in contents for p in (c.parts or [])
-    ):
-        return None
-    turn_start = max((i for i, c in enumerate(contents) if _is_runner_message(c)), default=-1)
-    active_contents = contents[turn_start + 1 :]
-    if not active_contents:
-        return None
-    active_resps = [
-        p.function_response
-        for c in active_contents
-        for p in (c.parts or [])
-        if p.function_response and p.function_response.name
-    ]
-    if not active_resps or any(r.name in _TERMINAL_STAGE_TOOLS for r in active_resps):
-        return None
-
-    state = callback_context.state if callback_context is not None else None
-    skill_name: Optional[str] = None
-    for resp in reversed(active_resps):
-        text = _response_text(resp)
-        if not text or text.startswith("Error") or text.startswith(f"{resp.name} was not run:"):
-            continue
-        if resp.name == ANALYZE_WORKOUT:
-            if "### Workout Analysis" not in text:
-                continue
-            report = state.get(WORKOUT_REPORT_STATE_KEY) if state else None
-            skill_name = (
-                BIKE_WORKOUT_SKILL
-                if isinstance(report, dict) and report.get("sport_family") == "bike"
-                else RUN_WORKOUT_SKILL
-            )
-            break
-        if resp.name in _TOOL_TO_SKILL:
-            skill_name = _TOOL_TO_SKILL[resp.name]
-            break
-
-    if not skill_name:
-        return None
-    instructions = skill_toolset.get_skill_instructions(skill_name)
-    if not instructions:
-        return None
-    prompt = f'{SKILL_PROTOCOL_START} name="{skill_name}">\n{instructions}\n{SKILL_PROTOCOL_END}'
-    transient = types.Content(role="user", parts=[types.Part.from_text(text=prompt)])
-    insert = getattr(llm_request, "_insert_transient_user_content", None)
-    if callable(insert):
-        insert([transient])
-    else:
-        llm_request.contents = [*contents, transient]
-    return None
-
-
-_SCHEMA_MAP_KEYS = frozenset({"properties", "$defs", "definitions"})
-_SCHEMA_LIST_KEYS = frozenset({"anyOf", "oneOf", "allOf", "prefixItems"})
-# Parameters used only by Python callers / quick actions / tests (kept on Python signatures, hidden from LLM schemas).
-INTERNAL_TOOL_PARAMS: dict[str, frozenset[str]] = {
+# Python-only parameters used by direct callers / quick actions / tests, omitted from LLM JSON schemas.
+_HIDDEN_PARAMS: dict[str, frozenset[str]] = {
     "analyze_workout": frozenset({"include_weather", "include_recovery"}),
     "fetch_checkin_data": frozenset({"refresh_analysis_cache"}),
     "fetch_plan_audit_data": frozenset({"weeks_forward", "weeks_back"}),
     "apply_staged_changes": frozenset({"staged_id"}),
 }
+_SCHEMA_MAP_KEYS = frozenset({"properties", "$defs", "definitions"})
+_SCHEMA_LIST_KEYS = frozenset({"anyOf", "oneOf", "allOf", "prefixItems"})
 
+_SKILL_CACHE: dict[str, str] = {}
+
+
+class InternalTool(FunctionTool):
+    """Executable via `tools_dict` for UI `QuickAction` dispatches; emits zero LLM schema declarations."""
+
+    async def process_llm_request(self, *, tool_context: ToolContext, llm_request: LlmRequest) -> None:
+        llm_request.tools_dict[self.name] = self
+
+
+def _load_all_skills() -> dict[str, str]:
+    if _SKILL_CACHE:
+        return _SKILL_CACHE
+    for feature in SKILL_FEATURES:
+        path = os.path.join(package_paths.PACKAGE_DIR, "features", feature, "SKILL.md")
+        with open(path, encoding="utf-8") as f:
+            content = f.read()
+        _, frontmatter_str, body = content.split("---", 2)
+        meta = yaml.safe_load(frontmatter_str) or {}
+        expected = feature.replace("_", "-")
+        if meta.get("name") != expected:
+            raise ValueError(f"{path}: skill name '{meta.get('name')}' must be '{expected}'")
+        _SKILL_CACHE[expected] = body.strip()
+    return _SKILL_CACHE
+
+
+def get_skill_instructions(skill_name: str) -> Optional[str]:
+    return _load_all_skills().get(skill_name)
+
+
+def list_loaded_skill_names() -> set[str]:
+    return set(_load_all_skills().keys())
+
+
+# ------------------------------------------------------------------------------
+# Static tool-declaration cleanup
+# ------------------------------------------------------------------------------
 
 def _clean_json_schema(node: Any) -> Any:
-    """Strips redundant Pydantic `title` metadata and null/empty `default` entries while preserving property names."""
     if isinstance(node, list):
         return [_clean_json_schema(item) for item in node]
     if not isinstance(node, dict):
@@ -166,18 +142,18 @@ def _clean_json_schema(node: Any) -> Any:
     return cleaned
 
 
-def _prune_internal_params(schema: dict[str, Any], hidden_params: frozenset[str]) -> Optional[dict[str, Any]]:
+def _prune_params(schema: dict[str, Any], hidden: frozenset[str]) -> Optional[dict[str, Any]]:
     out = dict(schema)
     props = out.get("properties")
-    if hidden_params and isinstance(props, dict):
-        kept_props = {k: v for k, v in props.items() if k not in hidden_params}
-        if kept_props:
-            out["properties"] = kept_props
+    if hidden and isinstance(props, dict):
+        kept = {k: v for k, v in props.items() if k not in hidden}
+        if kept:
+            out["properties"] = kept
         else:
             out.pop("properties", None)
     req = out.get("required")
-    if hidden_params and isinstance(req, list):
-        kept_req = [r for r in req if r not in hidden_params]
+    if hidden and isinstance(req, list):
+        kept_req = [r for r in req if r not in hidden]
         if kept_req:
             out["required"] = kept_req
         else:
@@ -189,18 +165,18 @@ def _prune_internal_params(schema: dict[str, Any], hidden_params: frozenset[str]
 
 def _clean_declaration(decl: types.FunctionDeclaration) -> types.FunctionDeclaration:
     updates: dict[str, Any] = {}
-    hidden_params = INTERNAL_TOOL_PARAMS.get(decl.name or "", frozenset())
+    hidden = _HIDDEN_PARAMS.get(decl.name or "", frozenset())
     if decl.response_json_schema is not None:
         updates["response_json_schema"] = None
     if decl.response is not None:
         updates["response"] = None
     if isinstance(decl.parameters_json_schema, dict):
-        cleaned_json = _prune_internal_params(_clean_json_schema(decl.parameters_json_schema), hidden_params)
+        cleaned_json = _prune_params(_clean_json_schema(decl.parameters_json_schema), hidden)
         if cleaned_json != decl.parameters_json_schema:
             updates["parameters_json_schema"] = cleaned_json
     if decl.parameters is not None:
         raw_params = decl.parameters.model_dump(exclude_none=True)
-        cleaned_params = _prune_internal_params(_clean_json_schema(raw_params), hidden_params)
+        cleaned_params = _prune_params(_clean_json_schema(raw_params), hidden)
         if cleaned_params is None:
             updates["parameters"] = None
         elif cleaned_params != raw_params or "default" in decl.parameters.model_fields_set:
@@ -208,44 +184,206 @@ def _clean_declaration(decl: types.FunctionDeclaration) -> types.FunctionDeclara
     return decl.model_copy(update=updates) if updates else decl
 
 
-def hide_internal_tools(
-    callback_context: CallbackContext, llm_request: LlmRequest
-) -> Optional[LlmResponse]:
-    """before_model_callback: removes internal/unloaded tools from `config.tools` and strips schema noise."""
+def clean_tool_declarations(llm_request: LlmRequest) -> None:
     config = llm_request.config
     if not config or not config.tools:
-        return None
-    state = callback_context.state if callback_context is not None else None
-    hidden = set(INTERNAL_TOOLS)
-    if not _has_plan_builder_in_context(state, llm_request.contents or []):
-        hidden.add(STAGE_TRAINING_PLAN)
-    kept_tools = []
+        return
+    cleaned_tools = []
     for tool in config.tools:
-        declarations = getattr(tool, "function_declarations", None)
-        if not declarations:
-            kept_tools.append(tool)
+        decls = getattr(tool, "function_declarations", None)
+        if not decls:
+            cleaned_tools.append(tool)
             continue
-        kept = [_clean_declaration(d) for d in declarations if d.name not in hidden]
-        if kept:
-            kept_tools.append(tool.model_copy(update={"function_declarations": kept}))
-    config.tools = kept_tools
+        cleaned_tools.append(tool.model_copy(update={"function_declarations": [_clean_declaration(d) for d in decls]}))
+    config.tools = cleaned_tools
+
+
+# ------------------------------------------------------------------------------
+# Thought stripping & transient skill protocol attachment
+# ------------------------------------------------------------------------------
+
+def _has_payload(part: types.Part) -> bool:
+    return bool(
+        part.text
+        or part.function_call
+        or part.function_response
+        or part.inline_data
+        or part.file_data
+        or part.executable_code
+        or part.code_execution_result
+    )
+
+
+def strip_stale_thoughts(
+    callback_context: Optional[CallbackContext], llm_request: LlmRequest
+) -> Optional[LlmResponse]:
+    """Drops `part.thought=True` reasoning text and empty SSE parts while preserving `thought_signature` bytes."""
+    kept = []
+    for content in llm_request.contents or []:
+        if content.role == "model":
+            parts = [p for p in content.parts or [] if not p.thought and _has_payload(p)]
+            if not parts:
+                continue
+            content = content.model_copy(update={"parts": parts})
+        kept.append(content)
+    llm_request.contents = kept
     return None
 
 
-SPAN_USAGE_STATE_KEY = "temp:span_usage"
+def _is_runner_message(content: types.Content) -> bool:
+    return content.role == "user" and any(not p.function_response for p in content.parts or [])
 
+
+def _response_text(resp: types.FunctionResponse) -> str:
+    payload = resp.response
+    raw = payload.get("result", payload) if isinstance(payload, dict) else payload
+    return str(raw or "").lstrip()
+
+
+def has_active_plan_context(contents: list[types.Content] | None) -> bool:
+    active = False
+    for content in contents or []:
+        for part in content.parts or []:
+            resp = part.function_response
+            if not resp:
+                continue
+            if resp.name == "fetch_plan_context":
+                active = _response_text(resp).startswith("PLAN CONTEXT")
+            elif resp.name in ("apply_training_plan", "apply_staged_changes"):
+                active = False
+    return active
+
+
+def unapplied_staged_plan_id(state: Any) -> Optional[str]:
+    if not state:
+        return None
+    staged = state.get(STAGED_PLAN_STATE_KEY)
+    staged_id = staged.get("staged_id") if isinstance(staged, dict) else None
+    if not staged_id:
+        return None
+    applied = state.get(APPLIED_PLAN_STATE_KEY)
+    if isinstance(applied, dict) and applied.get("staged_id") == staged_id and applied.get("done"):
+        return None
+    return staged_id
+
+
+def _staged_id_in_contents(contents: list[types.Content], staged_id: str) -> bool:
+    return any(
+        (p.text and staged_id in p.text) or (p.function_response and staged_id in str(p.function_response.response or ""))
+        for c in contents
+        for p in c.parts or []
+    )
+
+
+def _append_transient(llm_request: LlmRequest, text: str) -> None:
+    transient = types.Content(role="user", parts=[types.Part.from_text(text=text)])
+    llm_request.contents = [*(llm_request.contents or []), transient]
+
+
+def inject_active_skill_protocol(
+    callback_context: Optional[CallbackContext], llm_request: LlmRequest
+) -> Optional[LlmResponse]:
+    """Attaches the active step's `SKILL.md` / `PROMPT.md` transiently at the tail of `contents`."""
+    contents = llm_request.contents or []
+    if not contents or any(
+        SKILL_PROTOCOL_START in (p.text or "") for c in contents for p in (c.parts or [])
+    ):
+        return None
+
+    state = callback_context.state if callback_context is not None else None
+    inv_id = getattr(callback_context, "invocation_id", None) if callback_context is not None else None
+
+    if is_plan_intake(state, inv_id):
+        _append_transient(llm_request, f'{SKILL_PROTOCOL_START} name="plan-intake">\n{_PLAN_INTAKE_PROMPT}\n{SKILL_PROTOCOL_END}')
+        return None
+
+    turn_start = max((i for i, c in enumerate(contents) if _is_runner_message(c)), default=-1)
+    active_resps = [
+        p.function_response
+        for c in contents[turn_start + 1 :]
+        for p in (c.parts or [])
+        if p.function_response and p.function_response.name
+    ]
+    if any(r.name in _TERMINAL_STAGE_TOOLS for r in active_resps):
+        return None
+
+    skill_name: Optional[str] = None
+    body: Optional[str] = None
+    for resp in reversed(active_resps):
+        text = _response_text(resp)
+        if not text or text.startswith("Error"):
+            continue
+        if resp.name == "analyze_workout" and "### Workout Analysis" in text:
+            report = state.get(WORKOUT_REPORT_STATE_KEY) if state else None
+            skill_name = (
+                BIKE_WORKOUT_SKILL
+                if isinstance(report, dict) and report.get("sport_family") == "bike"
+                else RUN_WORKOUT_SKILL
+            )
+            body = get_skill_instructions(skill_name)
+            break
+        if resp.name == "fetch_trend_data":
+            skill_name = TREND_ANALYSIS
+            body = TREND_SYNTHESIS_PROMPT
+            break
+        if resp.name in _TOOL_TO_SKILL:
+            skill_name = _TOOL_TO_SKILL[resp.name]
+            body = get_skill_instructions(skill_name)
+            break
+
+    if not body:
+        staged_id = unapplied_staged_plan_id(state)
+        if has_active_plan_context(contents) or staged_id:
+            skill_name = PLAN_BUILDER_SKILL
+            body = get_skill_instructions(PLAN_BUILDER_SKILL)
+            if body and staged_id and not _staged_id_in_contents(contents, staged_id):
+                body = f'{body}\n\n[Active unapplied staged plan: staged_id="{staged_id}"]'
+
+    if skill_name and body:
+        _append_transient(llm_request, f'{SKILL_PROTOCOL_START} name="{skill_name}">\n{body}\n{SKILL_PROTOCOL_END}')
+    return None
+
+
+def apply_thinking_policy(
+    callback_context: Optional[CallbackContext], llm_request: LlmRequest
+) -> Optional[LlmResponse]:
+    """Sets uniform `MEDIUM` thinking on every coaching call so token-0 never flips."""
+    llm_request.config = llm_request.config or types.GenerateContentConfig()
+    llm_request.config.thinking_config = DEFAULT_THINKING
+    span = trace.get_current_span()
+    span.set_attribute("coach.thinking_level", DEFAULT_THINKING.thinking_level.name)
+    span.set_attribute("coach.thinking_reason", "default")
+    return None
+
+
+def prepare_coach_request(
+    callback_context: CallbackContext, llm_request: LlmRequest
+) -> Optional[LlmResponse]:
+    """Single request-preparation callback preserving a 100% append-only prefix across turns."""
+    apply_thinking_policy(callback_context, llm_request)
+    clean_tool_declarations(llm_request)
+    strip_stale_thoughts(callback_context, llm_request)
+    inject_active_skill_protocol(callback_context, llm_request)
+    return None
+
+
+# ------------------------------------------------------------------------------
+# OpenTelemetry span token tracking
+# ------------------------------------------------------------------------------
 
 def _int_metric(val: Any) -> int:
     return val if isinstance(val, int) and not isinstance(val, bool) else 0
 
 
-def _record_span_usage(callback_context: Optional[CallbackContext], llm_response: LlmResponse) -> None:
-    """Exposes cumulative per-invocation input, cached, and thinking token counts on the active OpenTelemetry span."""
+def after_coach_model(
+    callback_context: CallbackContext, llm_response: LlmResponse
+) -> Optional[LlmResponse]:
+    """Records cumulative per-invocation input, cached, and thinking token counts on the active OTel span."""
     if llm_response.partial:
-        return
+        return None
     usage = getattr(llm_response, "usage_metadata", None)
     if usage is None:
-        return
+        return None
     inv_id = getattr(callback_context, "invocation_id", None) if callback_context is not None else None
     state = getattr(callback_context, "state", None) if callback_context is not None else None
     step_input = _int_metric(getattr(usage, "prompt_token_count", None)) + _int_metric(
@@ -279,93 +417,4 @@ def _record_span_usage(callback_context: Optional[CallbackContext], llm_response
     span.set_attribute("coach.cached_tokens", totals["cached_tokens"])
     span.set_attribute("coach.thoughts_tokens", totals["thoughts_tokens"])
     span.set_attribute("coach.llm_calls", totals["llm_calls"])
-
-
-def after_coach_model(
-    callback_context: CallbackContext, llm_response: LlmResponse
-) -> Optional[LlmResponse]:
-    """Single `after_model_callback` composing disabled-tool dropping and turn tracking."""
-    _record_span_usage(callback_context, llm_response)
-    shaped = drop_disabled_tool_calls(callback_context, llm_response)
-    track_turn_calls(callback_context, shaped or llm_response)
-    return shaped
-
-
-# ------------------------------------------------------------------------------
-# Thinking policy
-# ------------------------------------------------------------------------------
-# LOW, not MINIMAL: Gemini 4 Argon accepts LOW / MEDIUM / HIGH only.
-EXECUTION_THINKING = types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW, include_thoughts=True)
-DEFAULT_THINKING = types.ThinkingConfig(
-    thinking_level=types.ThinkingLevel[COACH_THINKING_LEVEL], include_thoughts=True
-)
-
-
-def _is_runner_message(content: types.Content) -> bool:
-    """A user content that is not just tool responses (i.e. a real runner message)."""
-    return content.role == "user" and any(not p.function_response for p in content.parts or [])
-
-
-def thinking_for(
-    state: Any, invocation_id: Optional[str] = None
-) -> tuple[types.ThinkingConfig, str]:
-    """The state-driven thinking config for this call and why (recorded on the trace span).
-
-    Warm coaching turns share `DEFAULT_THINKING` uniformly so changing `thinking_level` never
-    invalidates the model's prefix cache; only the cold `plan-builder:intake` opener uses `LOW`.
-    """
-    if is_plan_intake(state, invocation_id):
-        return EXECUTION_THINKING, "intake"  # short Build Plan opener: the data is already in the request
-    return DEFAULT_THINKING, "default"
-
-
-def apply_thinking_policy(
-    callback_context: CallbackContext, llm_request: LlmRequest
-) -> Optional[LlmResponse]:
-    """before_model_callback: sets the call's thinking level without mutating the prompt."""
-    thinking, reason = thinking_for(callback_context.state, callback_context.invocation_id)
-    llm_request.config = llm_request.config or types.GenerateContentConfig()
-    llm_request.config.thinking_config = thinking
-    span = trace.get_current_span()  # no-op span when tracing is off
-    span.set_attribute("coach.thinking_level", thinking.thinking_level.name)
-    span.set_attribute("coach.thinking_reason", reason)
-    return None  # never short-circuits the model call
-
-
-# ------------------------------------------------------------------------------
-# Stale reasoning in history
-# ------------------------------------------------------------------------------
-# Gemini model turns may carry `part.thought=True` reasoning text and trailing empty SSE
-# `Part(text="")`, which are stripped on ALL model turns (including active-turn Call 2).
-# `thought_signature` bytes are preserved verbatim on all retained parts: they cost 0 billable
-# input tokens (opaque TYPE_BYTES payload) and stripping them from completed turns invalidates
-# implicit prefix caching at that turn.
-
-
-def _has_payload(part: types.Part) -> bool:
-    return bool(
-        part.text
-        or part.function_call
-        or part.function_response
-        or part.inline_data
-        or part.file_data
-        or part.executable_code
-        or part.code_execution_result
-    )
-
-
-def strip_stale_thoughts(
-    callback_context: CallbackContext, llm_request: LlmRequest
-) -> Optional[LlmResponse]:
-    """before_model_callback: drop thought text and empty SSE parts on all model turns."""
-    contents = llm_request.contents or []
-    kept = []
-    for content in contents:
-        if content.role == "model":
-            parts = [p for p in content.parts or [] if not p.thought and _has_payload(p)]
-            if not parts:
-                continue
-            content = content.model_copy(update={"parts": parts})
-        kept.append(content)
-    llm_request.contents = kept
-    return None  # never short-circuits the model call
+    return None

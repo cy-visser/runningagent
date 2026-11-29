@@ -1,4 +1,4 @@
-"""Lightweight TrainingPeaks schedule view tool across 1 to 6 weeks (no report card, no SKILL.md)."""
+"""Unified TrainingPeaks schedule & single-day workout lookup tool (no report card, no SKILL.md)."""
 
 from datetime import date, timedelta
 import re
@@ -11,8 +11,9 @@ from ...shared.calendar_notes import add_notes_to_weeks
 from ...shared.dates import get_today_date, iso_date, monday_of, parse_date
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.weekly_buckets import build_week_buckets, format_week_sessions
+from .helpers.day_detail import fetch_day_workout, resolve_workout_date
 
-MAX_SCHEDULE_DAYS = 42  # <= 6 weeks; full blocks use fetch_plan_audit_data + plan-audit
+MAX_SCHEDULE_DAYS = 42  # <= 6 weeks; full blocks use fetch_plan_audit_data
 _EXPLICIT_REFRESH_RE = re.compile(r"\b(?:refresh|reload|re-?check|check\s+again|pull\s+up\s+again)\b", re.IGNORECASE)
 
 
@@ -31,6 +32,23 @@ def resolve_schedule_window(
     if clamped:
         q_end = max_end
     return q_start, q_end, clamped
+
+
+def _is_single_day_lookup(
+    start_date: Optional[str],
+    end_date: Optional[str],
+    sport: Optional[str],
+    workout_id: Optional[str],
+) -> bool:
+    if workout_id:
+        return True
+    if sport and not end_date:
+        return True
+    if start_date and not end_date:
+        return True
+    if start_date and end_date:
+        return resolve_workout_date(start_date) == resolve_workout_date(end_date)
+    return False
 
 
 def _format_schedule_week_header(w: dict) -> str:
@@ -54,16 +72,27 @@ async def get_schedule(
     tool_context: ToolContext,
     start_date: Optional[str] = None,
     end_date: Optional[str] = None,
+    sport: Optional[str] = None,
+    workout_id: Optional[str] = None,
     refresh: bool = False,
 ) -> str:
-    """1-6w workout & note schedule view (default current Mon-Sun; YYYY-MM-DD `start_date`/`end_date`; `refresh=True` on reload)."""
-    q_start, q_end, clamped = resolve_schedule_window(start_date, end_date)
+    """Schedule view (default Mon-Sun, <=6w `start_date`..`end_date`) or single-day workout steps (`start_date` alone / `workout_id` + optional `sport`)."""
     user_content = getattr(tool_context, "user_content", None)
     user_text = " ".join(p.text for p in (user_content.parts or []) if p.text).strip() if user_content else ""
     bypass_cache = bool(refresh or _EXPLICIT_REFRESH_RE.search(user_text))
     if bypass_cache:
         tp_calls.invalidate_session_tp_cache(tool_context, include_settings=True)
 
+    if _is_single_day_lookup(start_date, end_date, sport, workout_id):
+        return await fetch_day_workout(
+            tool_context,
+            date_str=start_date,
+            sport=sport,
+            workout_id=workout_id,
+            bypass_cache=bypass_cache,
+        )
+
+    q_start, q_end, clamped = resolve_schedule_window(start_date, end_date)
     start_str, end_str = iso_date(q_start), iso_date(q_end)
     raw = await gather_labeled({
         "workouts": tp_calls.fetch_workouts(tool_context, start_str, end_str, bypass_cache=bypass_cache),
@@ -86,7 +115,7 @@ async def get_schedule(
         sessions_line = format_week_sessions(
             w.get("session_items") or [],
             show_prescriptions=True,
-            force_planned_ids=True,
+            force_planned_ids=False,
         )
         lines.append(f"  Sessions: {sessions_line}" if sessions_line else "  Sessions: none scheduled")
         if w.get("notes"):

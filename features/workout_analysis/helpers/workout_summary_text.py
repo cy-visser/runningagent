@@ -202,7 +202,12 @@ def format_workout_analysis(
 
     if isinstance(channels, list) and channels:
         ch_items = []
-        allowed_ch = (ALLOWED_DATA_CHANNELS - _RAW_DYNAMICS_CHANNELS - {"Cadence"}) if suppress_raw_dynamics else ALLOWED_DATA_CHANNELS
+        redundant = {"Elevation", "Altitude", "Pace", "Speed"} if totals else set()
+        allowed_ch = (
+            (ALLOWED_DATA_CHANNELS - _RAW_DYNAMICS_CHANNELS - {"Cadence"} - redundant)
+            if suppress_raw_dynamics
+            else (ALLOWED_DATA_CHANNELS - redundant)
+        )
         for ch in channels:
             if isinstance(ch, dict) and ch.get("identifier") in allowed_ch:
                 name = ch.get("name") or ch.get("identifier")

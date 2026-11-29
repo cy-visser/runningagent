@@ -311,7 +311,8 @@ async def analyze_workout(
                     f"**Recovery context ({RECOVERY_LOOKBACK_DAYS} days to {iso_date(workout_date)}):**\n{rec_formatted}"
                 )
         if extra.get("weather"):
-            sections.append(f"**Environmental & Weather Context:**\n{extra['weather']}")
+            wx_lines = [ln.split(" | [Day:", 1)[0] for ln in str(extra["weather"]).splitlines()]
+            sections.append("**Environmental & Weather Context:**\n" + "\n".join(wx_lines))
         goal_context = await goal_plan_context(
             tool_context, profile, workout_date, workout_id, sport, meta, data
         )

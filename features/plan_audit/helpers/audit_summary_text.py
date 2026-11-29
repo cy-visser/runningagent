@@ -116,8 +116,15 @@ def format_events_audit_section(
 
     if findings:
         lines.extend(findings)
-    elif not running_events and not goal_races and not planned_races_by_day:
+        return "\n".join(lines)
+    if not running_events and not goal_races and not planned_races_by_day:
         return ""
+    if running_events:
+        compact = " · ".join(
+            f"{event_date_iso(ev)} {ev.get('name') or 'Event'} ({format_event_summary(ev)})"
+            for ev in running_events
+        )
+        return f"**Race Events in Window:** {compact} (all paired)"
     return "\n".join(lines)
 
 

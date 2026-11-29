@@ -494,8 +494,7 @@ def test_a_24_week_plan_is_staged_compactly_with_one_line_per_week(runner):
     assert _writes(runner) == []
     assert len(json.dumps(staged)) < 100_000                                   # spec + zones, no native builders
     assert "structured_workout" not in json.dumps(staged)
-    assert len(result["weeks"]) == 24 and all(line.startswith(f"W{i + 1} ") for i, line in enumerate(result["weeks"]))
-    assert result["weeks"][0].startswith("W1 2026-11-02 base") and "sessions" in result["weeks"][0]
+    assert "weeks" not in result and result["total_weeks"] == 24
     totals = staged["totals"]
     assert (totals["weeks"], totals["sessions"]) == (24, 24 * 8)            # 8 sessions a week
     assert ctx.actions.skip_summarization is True
@@ -584,7 +583,7 @@ def test_fetch_plan_context_is_compact_and_feeds_the_plan_window(runner):
     assert "Bike (FTP 260 W)" in text and "strength" in text and "Long runs, last 6 weeks" in text
     assert "Running km/week, last 12 weeks (oldest first):" in text and "peak " in text and "streak >= 50 km" in text
     assert "Volume reference" not in text and "block target" not in text
-    assert "Training times: run morning · strength evening" in text and "Cross-training / strength" not in text
+    assert "Training times:" not in text and "Cross-training / strength" not in text
     assert "W1 2026-11-02: Mon Run 'Easy Aerobic Run' 10 km [w" in text      # ids in overhaul mode
     assert "W5–W24 (2026-11-30 → 2027-04-12): nothing planned" in text        # consecutive empty full weeks collapsed
     assert len(text) < 8000                                                   # ~1-2k tokens for 24 weeks

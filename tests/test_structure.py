@@ -15,7 +15,10 @@ from running_coach.coach.coaching.quick_actions import (
     QUICK_ACTIONS,
     SKILL_FREE_ACTIONS,
 )
-from running_coach.coach.coaching.skill_toolset import SKILL_FEATURES, skill_toolset
+from running_coach.coach.coaching.model_callbacks import (
+    SKILL_FEATURES,
+    list_loaded_skill_names,
+)
 from running_coach.features.check_in_report.helpers.web_report import (
     CHECKIN_REPORT_STATE_KEY,
 )
@@ -121,8 +124,8 @@ def test_architecture_rules_and_cross_stack_contract():
         assert expected_func_name in registered_tools
 
     # Rule 7: Every tool referenced in SKILL.md (`fetch_*`, `analyze_workout`, `create_*`) is registered,
-    # and every skill folder is loaded in skill_toolset.
-    loaded_skill_names = {s.name for s in skill_toolset._list_skills()}
+    # and every skill folder is loaded.
+    loaded_skill_names = list_loaded_skill_names()
     assert loaded_skill_names == {f.replace("_", "-") for f in SKILL_FEATURES}
     tool_name_re = re.compile(
         r"\b(fetch_checkin_data|fetch_trend_data|analyze_workout|fetch_plan_audit_data|"
@@ -136,7 +139,7 @@ def test_architecture_rules_and_cross_stack_contract():
     # Rule 6: Package __init__.py files are empty (except running_coach/__init__.py and integrations/__init__.py).
     for init_py in sorted(PACKAGE_ROOT.rglob("__init__.py")):
         rel = init_py.relative_to(PACKAGE_ROOT)
-        if rel.parts[0] in ("webapp", "tests", ".adk", "trainingpeaks-mcp"):
+        if rel.parts[0].startswith(".") or rel.parts[0] in ("webapp", "tests", "trainingpeaks-mcp"):
             continue
         if rel in (pathlib.Path("__init__.py"), pathlib.Path("integrations/__init__.py")):
             continue

@@ -231,10 +231,9 @@ def _preview_staged_lines(staged: list[dict]) -> list[str]:
 async def stage_workout_changes(
     tool_context: ToolContext, changes: list[Union[str, dict[str, Any]]], message: str = ""
 ) -> str:
-    """Stages workout/note/event edits (`message` omitted on move/rename).
-`changes` (`;` same-day): '2026-12-01: I 6x400 @4:10-4:15 w90"; delete strength' (+create,-strides) | '2026-11-30 | Tue: E 8 | Sun: L 16' | '2026-12-25 -> 2026-12-26: run' | 'delete id=<wid>' | '2026-12-19: note Title | Text' | '2026-10-31: event B RunningRoad 15k Name | goal=1:08:45 place=10 pr=false' (A=block goal).
-Codes: E,R,L (+6@M|+4x4k@HM r1k),T,I,Rp,M,P,H,RACE/EVENT <d> @<p> [Name],REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|full|core-hips|plyo|mobility),X (swim|walk|crosstrain); r2'|w90"|f200m|st60"; am|mid|pm.
-Dict: {"date_str":"YYYY-MM-DD","code":"...","title":"...","description":"..."} or "structure":{"steps":[{"intensityClass":"warmUp"|"active"|"rest"|"coolDown","distance_m"|"duration_seconds":N,"pace":"M:SS-M:SS"|"WALK"|"JOG"|"FLOAT"|"STAND"}]}."""
+    """Stages workout/note/event edits; rationale in `message` (omit on move/rename).
+`changes`: '2026-12-01: I 6x400 @4:10-4:15 w90"; delete strength' | '2026-12-25 -> 2026-12-26: run' | 'delete id=<wid>' | '2026-12-19: note Title | Text' | '2026-10-31: event B RunningRoad 15k Name | goal=1:08:45' (or dict {"date_str","title","structure"}).
+Codes: E,R,L (+6@M),T,I,Rp,M,P,H,RACE,REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|full|core-hips|plyo|mobility),X (swim|walk); r2'|w90"|f200m|st60"; am|mid|pm; +create,-strides."""
     invocation = getattr(tool_context, "invocation_id", None)
     saved_cache = tool_context.state.get(_TP_CACHE_STATE_KEY)
     tp_cache: dict[str, Any] = (

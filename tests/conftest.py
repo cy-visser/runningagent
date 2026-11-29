@@ -13,6 +13,19 @@ REPO_PARENT = os.path.dirname(PACKAGE_ROOT)
 if REPO_PARENT not in sys.path:
     sys.path.insert(0, REPO_PARENT)
 
+if "running_coach" not in sys.modules and os.path.basename(PACKAGE_ROOT) != "running_coach":
+    import importlib.util
+
+    _spec = importlib.util.spec_from_file_location(
+        "running_coach",
+        os.path.join(PACKAGE_ROOT, "__init__.py"),
+        submodule_search_locations=[PACKAGE_ROOT],
+    )
+    if _spec and _spec.loader:
+        _pkg = importlib.util.module_from_spec(_spec)
+        sys.modules["running_coach"] = _pkg
+        _spec.loader.exec_module(_pkg)
+
 from running_coach.integrations import firestore, open_meteo
 from running_coach.integrations.trainingpeaks import credentials, tp_calls
 from running_coach.shared import dates

@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 from ....shared.calendar_notes import truncate_note
 from ....shared.dates import iso_date, monday_of, parse_date
-from ....shared.goal_plan import blocks, current_goal, north_star, race_day
+from ....shared.goal_plan import blocks, current_goal, race_day
 from ....shared.long_run_facts import (
     LONG_RUN_HISTORY_WEEKS,
     format_history,
@@ -15,7 +15,6 @@ from ....shared.long_run_facts import (
 )
 from ....shared.race_events import event_date_iso, format_event_summary, is_running_event
 from ....shared.session_state import PLAN_CONTEXT_STATE_KEY
-from ....shared.training_times import training_times_text
 from ....shared.workout_status import is_workout_completed
 from ....shared.session_codes.pace_zones import zone_table_text
 from .plan_diff import MANAGED_SPORTS, sport_name
@@ -33,18 +32,10 @@ def _goal_lines(profile: dict, start: date, end: date) -> list[str]:
     if goal.get("training_goal"):
         race = race_day(goal)
         weeks = f", race in W{(monday_of(race) - monday_of(start)).days // 7 + 1}" if race else ""
-        lines.append(f"Goal: {goal['training_goal']} on {goal.get('timeline') or 'an unset date'}{weeks}")
-    ns = north_star(profile)
-    if ns and ns.get("timeline") != goal.get("timeline"):
-        lines.append(f"North star: {ns['training_goal']} on {ns.get('timeline')}")
-    races = [b for b in blocks(profile) if (d := race_day(b)) and start <= d <= end]
+        lines.append(f"Target block: {goal['training_goal']} on {goal.get('timeline') or 'unset date'}{weeks}")
+    races = [b for b in blocks(profile) if (d := race_day(b)) and start <= d <= end and d != race_day(goal)]
     if races:
-        lines.append("Goal races in the window: " + " · ".join(f"{b['timeline']} {b['training_goal']}" for b in races))
-    if str(profile.get("injuries") or "").strip():
-        lines.append(f"Injuries: {profile['injuries']}")
-    times = training_times_text(profile)
-    lines.append(f"Training times: {times}" if times else
-                 "Training times: not set (default: run first, strength after on a double day)")
+        lines.append("Sub-races in window: " + " · ".join(f"{b['timeline']} {b['training_goal']}" for b in races))
     return lines
 
 
@@ -167,10 +158,7 @@ def plan_context_text(
         )
     else:
         w1_desc = f"W1 = week of {iso_date(w1_mon)}"
-    head = (f"PLAN CONTEXT ({mode}): {iso_date(start)} → {iso_date(end)} · {n_weeks} weeks "
-            f"({w1_desc}). Stage with stage_training_plan(plan={{\"start_date\": "
-            f"\"{iso_date(start)}\", \"mode\": \"{mode}\", \"weeks\": [\"W1 | base | ...\"], "
-            f"\"events\": [...]}}, message=...).")
+    head = f"PLAN CONTEXT ({mode}): {iso_date(start)} → {iso_date(end)} · {n_weeks} weeks ({w1_desc})."
     sections = [head, "\n".join(_goal_lines(profile, start, end)),
                 "ZONES (each code resolves to these; the app builds every session):\n" + zone_table_text(zones)]
     if history_entries is None:

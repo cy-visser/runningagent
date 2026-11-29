@@ -234,7 +234,7 @@ def format_structured_execution(
         value, source = windowed_decoupling(series, [l for e in execs for l in e.laps], t0, t1, sport)
         if value is not None:
             block_rows.append((b, execs, t0, t1, value, source))
-    if block_rows:
+    if block_rows and (len(blocks) > 1 or len(block_rows) > 1):
         key_block = max(block_rows, key=lambda r: _block_intensity(r[1]))[0] if len(block_rows) > 1 else None
         lines += ["", "**Decoupling per work block** (EF first vs second half):"]
         for b, execs, t0, t1, value, source in block_rows:

@@ -5,12 +5,12 @@ import asyncio
 import copy
 from datetime import date
 
+from google.adk.models.llm_request import LlmRequest
 from google.genai import types
 
 from running_coach.coach.coaching.goal_plan_summary import format_goal_plan
 from running_coach.coach.coaching.instruction import build_profile_context
-from running_coach.coach.coaching.model_callbacks import thinking_for
-from running_coach.coach.coaching.quick_actions import PLAN_INTAKE_STATE_KEY, SYNTHESIS_GUARD_STATE_KEY
+from running_coach.coach.coaching.model_callbacks import apply_thinking_policy
 from running_coach.coach.onboarding import profile_creation
 from running_coach.features.plan_builder.apply_training_plan_tool import apply_training_plan
 from running_coach.features.plan_builder.stage_training_plan_tool import stage_training_plan
@@ -82,12 +82,19 @@ def test_profile_block_and_goal_plan_table_show_the_planning_status():
     assert "(Timeline: 2026-12-06; planned)" in build_profile_context({**SINGLE_PROFILE, "planned": True}, TODAY)
 
 
-def test_plan_intake_opener_uses_low_thinking_only_on_its_own_report_call():
-    intake = {PLAN_INTAKE_STATE_KEY: "inv-1"}
-    assert thinking_for(intake, "inv-1") == (thinking_for(intake, "inv-1")[0], "intake")
-    assert thinking_for(intake, "inv-1")[0].thinking_level == types.ThinkingLevel.LOW
-    assert thinking_for(intake, "inv-2")[1] == "default"                      # a later typed turn
-    assert thinking_for({SYNTHESIS_GUARD_STATE_KEY: "inv-1"}, "inv-1")[1] == "default"
+def test_uniform_medium_thinking_and_later_planned_blocks_collapse():
+    req = LlmRequest(model="gemini-4-argon", contents=[], config=types.GenerateContentConfig())
+    apply_thinking_policy(None, req)
+    assert req.config.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
+
+    multi = copy.deepcopy(PLAN_PROFILE)
+    multi["sub_goals"].extend([
+        {"goal": "Sub-1:32 HM", "start_date": "2027-03-01", "race_date": "2027-05-16", "planned": True},
+        {"goal": "Sub-59:30 10M", "start_date": "2027-06-01", "race_date": "2027-09-19", "planned": True},
+    ])
+    multi["sub_goals"][1]["planned"] = True
+    rendered = format_goal_plan(multi, TODAY)
+    assert "- Later planned blocks: Sub-1:32 HM (2027-03-01..2027-05-16) · Sub-59:30 10M (2027-06-01..2027-09-19)" in rendered
 
 
 def test_fully_applying_a_plan_marks_the_goals_it_covers_as_planned(runner):

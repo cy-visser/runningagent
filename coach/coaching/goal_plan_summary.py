@@ -1,4 +1,4 @@
-"""Goal-plan summary block for the coach instruction (sent once per model call; tools do not repeat it)."""
+"""Compact goal-plan summary block for `<runner_profile>` (sent once per model call)."""
 
 from datetime import date
 from typing import Optional
@@ -58,7 +58,8 @@ def _unplanned_tag(nxt: Optional[dict], block: dict) -> Optional[str]:
 
 
 def format_goal_plan(profile: Optional[dict], today: Optional[date] = None) -> str:
-    """Compact goal-plan block for the coach instruction. '' for single goals."""
+    """Compact goal-plan block: full detail on North Star, active/next, past, and next-unplanned blocks;
+    intermediate future planned blocks collapsed onto one line."""
     ns = north_star(profile)
     if not ns:
         return ""
@@ -90,26 +91,34 @@ def format_goal_plan(profile: Optional[dict], today: Optional[date] = None) -> s
         f"{ns['timeline']} ({', '.join(ns_meta)})"
     )
 
+    later_planned: list[str] = []
     for b in blocks(profile):
         if b["kind"] != KIND_SUB_GOAL:
             continue
         r_day = race_day(b)
         is_current = b["index"] == current["index"] and current["kind"] == KIND_SUB_GOAL
         unplanned = _unplanned_tag(nxt, b)
+        is_past = bool(r_day and r_day < today)
+
+        # Future intermediate blocks that are already planned need only a compact roadmap entry.
+        if not is_current and not unplanned and not is_past and b["planned"]:
+            win = f"{b['goal_set_date']}..{b['timeline']}" if b.get("goal_set_date") else str(b["timeline"])
+            later_planned.append(f"{b['training_goal']} ({win})")
+            continue
+
         tags = []
         if is_current:
             tags.append("next" if current["before_start"] else "active")
-        elif r_day and r_day < today:
+        elif is_past:
             tags.append("done")
         if unplanned:
             tags.append(unplanned)
-        elif not (r_day and r_day < today):
+        elif not is_past:
             tags.append("planned" if b["planned"] else "unplanned")
 
         weeks = f" ({max(0, (r_day - today).days) / 7:.0f}w)" if is_current and r_day else ""
         if unplanned and nxt is not None:
-            start_str, end_str = iso_date(nxt["window_start"]), iso_date(nxt["window_end"])
-            window = f"{start_str}..{end_str}{weeks}"
+            window = f"{iso_date(nxt['window_start'])}..{iso_date(nxt['window_end'])}{weeks}"
         elif b.get("goal_set_date"):
             window = f"{b['goal_set_date']}..{b['timeline']}{weeks}"
         else:
@@ -123,8 +132,10 @@ def format_goal_plan(profile: Optional[dict], today: Optional[date] = None) -> s
         result_s = as_float((b["result"] or {}).get("time_s"))
         if result_s:
             parts.append(_result_clause(result_s, b["training_goal"], ns_goal, ns_target_s))
-        elif r_day and r_day < today:
+        elif is_past:
             parts.append("result missing: ask runner")
         lines.append(" | ".join(parts))
 
+    if later_planned:
+        lines.append(f"- Later planned blocks: {' · '.join(later_planned)}")
     return "\n".join(lines)

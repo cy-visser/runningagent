@@ -1,24 +1,23 @@
-"""Single-workout inspection tool: pulls complete structured steps, paces, rest modes, and notes in one call."""
+"""Single-day workout detail formatter: pulls structured steps, paces, rest modes, and same-day sessions."""
 
 from datetime import date, timedelta
 import re
 from typing import Any, Optional
 
-from google.adk.tools import FunctionTool, ToolContext
+from google.adk.tools import ToolContext
 
-from ...integrations.trainingpeaks import tp_calls
-from ...shared.athlete_settings import sport_thresholds
-from ...shared.calendar_notes import format_day_notes
-from ...shared.dates import get_today_date, iso_date, parse_date, parse_iso_timestamp
-from ...shared.parallel_fetch import gather_labeled
-from ...shared.sports import BIKE_SPORTS, NON_TRAINING_SPORTS, RUN_SPORTS, STRENGTH_SPORTS
-from ...shared.tp_payloads import coerce_mcp_payload
-from ...shared.units import as_float
-from ...shared.weekly_buckets import compact_prescription
-from ...shared.workout_builder import builder_summary, format_builder_steps, has_builder
-from ...shared.workout_status import is_workout_completed
+from ....integrations.trainingpeaks import tp_calls
+from ....shared.athlete_settings import sport_thresholds
+from ....shared.calendar_notes import format_day_notes
+from ....shared.dates import get_today_date, iso_date, parse_date, parse_iso_timestamp
+from ....shared.parallel_fetch import gather_labeled
+from ....shared.sports import BIKE_SPORTS, NON_TRAINING_SPORTS, RUN_SPORTS, STRENGTH_SPORTS
+from ....shared.tp_payloads import coerce_mcp_payload
+from ....shared.units import as_float
+from ....shared.weekly_buckets import compact_prescription
+from ....shared.workout_builder import builder_summary, format_builder_steps, has_builder
+from ....shared.workout_status import is_workout_completed
 
-_EXPLICIT_REFRESH_RE = re.compile(r"\b(?:refresh|reload|re-?check|check\s+again|pull\s+up\s+again)\b", re.IGNORECASE)
 _PLAN_CODE_LINE_RE = re.compile(r"^plan\s+code\s*:", re.IGNORECASE)
 _SPORT_TIERS = ((RUN_SPORTS, 0), (BIKE_SPORTS, 1), (STRENGTH_SPORTS, 3))
 _SPORT_FAMILIES = {"run": RUN_SPORTS, "bike": BIKE_SPORTS, "strength": STRENGTH_SPORTS}
@@ -81,7 +80,6 @@ def _matches_sport(workout: dict, sport: str) -> bool:
 def _select_workout(
     day_workouts: list[dict], sport: Optional[str], workout_id: Optional[str]
 ) -> tuple[Optional[dict], list[dict], bool]:
-    """Returns `(primary, others, sport_matched)`."""
     if not day_workouts:
         return None, [], True
     if workout_id:
@@ -153,20 +151,15 @@ def _format_secondary(w: dict) -> str:
     return f"{sport} '{title}'{id_part} · {metrics}{presc_part}"
 
 
-async def get_workout(
+async def fetch_day_workout(
     tool_context: ToolContext,
     date_str: Optional[str] = None,
     sport: Optional[str] = None,
     workout_id: Optional[str] = None,
-    refresh: bool = False,
+    *,
+    bypass_cache: bool = False,
 ) -> str:
-    """Single-day workout steps, paces, rest & notes (`date_str` YYYY-MM-DD/'today'; `sport` 'run'|'bike'|'strength' or `workout_id`; `refresh=True` on reload)."""
-    user_content = getattr(tool_context, "user_content", None)
-    user_text = " ".join(p.text for p in (user_content.parts or []) if p.text).strip() if user_content else ""
-    bypass_cache = bool(refresh or _EXPLICIT_REFRESH_RE.search(user_text))
-    if bypass_cache:
-        tp_calls.invalidate_session_tp_cache(tool_context, include_settings=True)
-
+    """Renders full structured steps, paces, rest modes, `[workout_id]`, and same-day sessions for one day."""
     preloaded_detail: Optional[dict] = None
     if workout_id and not date_str:
         raw_det = await tp_calls.fetch_workout_detail(tool_context, str(workout_id).strip(), bypass_cache=bypass_cache)
@@ -256,6 +249,3 @@ async def get_workout(
     if raw["notes"] is None:
         lines.append("\n⚠️ Calendar notes unavailable (TrainingPeaks error).")
     return "\n".join(lines)
-
-
-get_workout_tool = FunctionTool(get_workout)

@@ -23,7 +23,6 @@ from .helpers.plan_summary_text import (
     ERRORS_MESSAGE,
     give_up_text,
     staged_reply,
-    week_line,
 )
 from .helpers.web_payload import STAGED_PLAN_STATE_KEY, staged_plan_payload, week_payload
 
@@ -77,11 +76,7 @@ def _title(spec: dict, profile: dict, weeks: int) -> str:
 async def stage_training_plan(
     tool_context: ToolContext, plan: dict[str, Any], message: str = "", base_staged_id: str = ""
 ) -> str:
-    """Stages a session-code training plan (`plan-builder` protocol governs `plan`, `mode`, `events`, and `message`).
-    - `plan`: `{"start_date": "YYYY-MM-DD", "mode": "new"|"overhaul", "weeks": ["W1 | base | Focus | Tue: I 6x1k r2' | Sun: L 20", ...], "events": [...]}`.
-    - `message`: `### Block Strategy` (<=120w) on new/overhaul, or delta-only `### Plan Update` (<=90-120w) on revisions; no tables/session lists, ⚠️/🔴 only on risks.
-    - `base_staged_id`: pass current `staged_id` (or `"current"`) with ONLY changed weeks when revising.
-    """
+    """Stages a full multi-week block after Build Plan context (`plan`, `message`, optional `base_staged_id`); use `stage_workout_changes` for edits to an existing plan."""
     state = tool_context.state
     profile = state.get("user_profile") or {}
     today = get_today_date()
@@ -193,7 +188,6 @@ async def stage_training_plan(
         "sessions": totals["sessions"],
         "events": len(payload_events),
         "counts": {k: totals[k] for k in ("create", "update", "delete", "keep")},
-        "weeks": [week_line(w) for w in payload_weeks],
         "message": "Staged. The runner sees the plan card with Apply to TrainingPeaks; the turn has ended.",
     })
 

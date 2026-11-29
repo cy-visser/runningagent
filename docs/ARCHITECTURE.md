@@ -25,7 +25,7 @@ The root agent (`agent.py`) is an ADK `Workflow` with one deterministic router a
 - **`not_linked_node`** directs an unlinked account to `WEB_APP_URL` to connect TrainingPeaks and create a profile.
 - **`tp_not_connected_node`** directs a runner whose profile lacks an active encrypted TrainingPeaks cookie to reconnect from the Web App.
 - **`onboarding_node`** runs `onboarding_agent` in *task mode* (`coach/onboarding/`). It collects either a **single goal** or a **goal plan** (stepping-stone sub-goals leading to a North Star race) as a structured `OnboardingAnswers` object, geocodes the runner's city, and merges the profile into Firestore while preserving `email` and any saved sub-goal race results.
-- **`coaching_node`** runs `coaching_agent` in *chat mode* (`coach/coaching/`). Its instruction is an ADK *InstructionProvider* (`build_coach_instruction`) that derives the date, profile summary, active goal block, and goal notices from `user_profile` on every model call. Its `before_model_callback`s inject the runner profile, dispatch web quick actions without a routing LLM call, set per-call thinking (MEDIUM; LOW for a chat approval and for the coaching message after an unexplained staging, with tools off), drop thought signatures of completed turns, and keep only the latest report, skill and staged set in the request. Tools that need no LLM text after them (a staging that is already explained or only moves / renames, applying, "no workout", a builder give-up) end the turn ADK-natively: `shared/ui_channel.reply()` shows a coded reply as a UI widget (`renderUiWidgets`, never sent to the model) and sets `skip_summarization`.
+- **`coaching_node`** runs `coaching_agent` in *chat mode* (`coach/coaching/`). Its instruction (`build_coach_instruction`) is 100% static across turns so `(thinking_config, system_instruction, tools, tool_config)` form an immutable prefix for zero-config Vertex AI Implicit Prefix Caching (`>= 2,048` tokens). `before_model_callback`s set uniform `MEDIUM` thinking, strip UI-only `InternalTool` declarations, drop stale completed-turn thought blocks, and append active skill rubrics transiently to the final user turn while keeping `contents` strictly append-only between `12k`-token ADK compaction checkpoints (`ReportMemorySummarizer`). `QuickActionPlugin` dispatches explicit Web App quick-action buttons (`[[running_coach:quick_action]]`) directly in Python without a routing LLM call. Tools that need no LLM text after them (explained staging, applying, "no workout") end the turn ADK-natively via `shared/ui_channel.reply()` (`skip_summarization = True`).
 - **`profile_unavailable_node`** returns a fixed message when Firestore cannot be reached, preventing a known runner from ever being misrouted to onboarding.
 
 **Goal plans.** A plan stores `north_star` and `sub_goals`, each a full training block with a `start_date` and a finishing race (`race_date`). `shared/goal_plan.py` derives `current_goal` with the same keys as a single goal (`training_goal`, `timeline`, `goal_set_date`), keeping trajectory, taper, and race projection maths unified.
@@ -40,9 +40,9 @@ The root agent (`agent.py`) is an ADK `Workflow` with one deterministic router a
 
 Each coaching capability lives in its own vertical slice under `features/<feature>/` rather than calling 60+ raw TrainingPeaks MCP tools directly:
 
-1. **Co-located Skills** (`features/<feature>/SKILL.md`, next to the feature's `*_tool.py`) hold the coaching protocol and output template for each task, loaded on demand via `load_skill`.
-2. **Feature Tools & Private Helpers** (`features/<feature>/<tool_name>_tool.py` + `helpers/`): each feature tool runs MCP calls, Open-Meteo lookups, and Firestore reads in parallel, computes physiological metrics in deterministic Python using its private `helpers/` and `shared/`, and returns a compact summary.
-   - **Plan builder** (`features/plan_builder/`): for a new plan / block, or an overhaul spanning ≥ 3 ISO weeks or > 10 sessions, the coach writes the whole plan in one `stage_training_plan` call as compact session codes (`E 10`, `T 2x15' r2'`, `L 28 +8@M`, `B 4x8' @SS r4'`, `S 45' heavy-lower`, `REST`). Code expands every code with the runner's pace / FTP zones into exact builders (`shared/workout_builder`, `shared/strides`), diffs it per day and sport (Run, Strength, Bike) against the calendar, and stores `staged_training_plan` (spec + zones + card rows, no builders). The web app applies it with one silent `plan-builder:apply` quick action per week (`apply_training_plan`: re-expand, re-diff, ≤ 3 parallel writes with 429 backoff, idempotent per week; `applied_training_plan` tracks progress), with zero LLM calls. `stage_workout_changes` refuses larger sets and points the coach to plan-builder.
+1. **Co-located Protocols** (`features/<feature>/SKILL.md` or `PROMPT.md`, next to the feature's `*_tool.py`) hold the coaching protocol and output template for each report/planning workflow, injected transiently at the tail of the model request when that feature's tool runs in the current turn.
+2. **Feature Tools & Private Helpers** (`features/<feature>/<tool_name>_tool.py` + `helpers/`): each feature tool runs MCP calls, Open-Meteo lookups, and Firestore reads in parallel, computes physiological metrics in deterministic Python using its private `helpers/` and `shared/`, and returns a compact summary. UI-only tools (`refresh_race_projection`, `refresh_year_review`, `fetch_trend_data`, `fetch_plan_context`, `apply_training_plan`) are wrapped in `InternalTool(FunctionTool)` so they remain callable by Web App quick actions without inflating conversational LLM tool declarations.
+   - **Plan builder vs. workout creator** (`features/plan_builder/` & `features/workout_creator/`): the Build Plan UI (`plan_builder`) builds full multi-week training blocks via `stage_training_plan` and applies them week-by-week via silent `plan-builder:apply` quick actions (`apply_training_plan`) with zero LLM calls, while `stage_workout_changes` (`workout_creator`, sharing `shared/session_codes` + `shared/workout_builder`) handles 1-to-N workout adjustments in an existing plan.
    - `fetch_checkin_data`, `fetch_trend_data`, and `fetch_plan_audit_data` also write structured JSON payloads (`checkin_report_data`, `trend_report_data`, and `audit_report_data`, `version: 1`) into `tool_context.state`. The Cloud Run Web App BFF extracts these whitelisted `stateDelta` keys from `/run_sse` and streams `event: report` frames so interactive charts render from the exact numbers used in the prose.
 
 <img src="diagrams/04_tool_call_sequence.svg" alt="Tool call sequence" style="border: 1px solid #dadce0; border-radius: 8px; max-width: 100%;" />
@@ -55,19 +55,21 @@ Each coaching capability lives in its own vertical slice under `features/<featur
 running_coach/
 ├── agent.py                         # ADK entrypoint: root_agent + app
 ├── coach/                           # workflow orchestration
-│   ├── model_config.py  profile_router.py  profile_lookup.py
+│   ├── model_config.py  profile_router.py  profile_lookup.py  report_memory.py
 │   ├── onboarding/                  # onboarding_agent, profile_creation, request_new_goal_tool
-│   └── coaching/                    # coaching_agent, instruction, skill_toolset, model_callbacks
+│   └── coaching/                    # coaching_agent, instruction, model_callbacks, quick_actions
 ├── features/                        # vertical slices: SKILL.md -> *_tool.py -> private helpers/
 │   ├── check_in_report/             # SKILL.md, fetch_checkin_data_tool.py, helpers/
 │   ├── trend_analysis/              # PROMPT.md (UI-button-only), fetch_trend_data_tool.py, helpers/
 │   ├── workout_analysis/            # SKILL.md, analyze_workout_tool.py, helpers/
 │   ├── bike_workout_analysis/       # SKILL.md (reuses analyze_workout)
-│   ├── plan_audit/              # SKILL.md, fetch_plan_audit_data_tool.py, helpers/
-│   ├── schedule_lookup/             # get_schedule_tool.py (lightweight <=6-week calendar peek, no report card)
+│   ├── plan_audit/                  # SKILL.md, fetch_plan_audit_data_tool.py, helpers/
+│   ├── schedule_lookup/             # get_schedule_tool.py, helpers/ (<=6w calendar view + single-day builder steps)
 │   ├── nutrition_planner/           # SKILL.md, fetch_nutrition_context_tool.py, helpers/
-│   ├── workout_creator/             # stage_workout_changes_tool.py, apply_staged_changes_tool.py, helpers/ (staged_changes); <= 10 changes (session codes or custom builders), bigger sets redirect to plan_builder
-│   ├── plan_builder/                # SKILL.md, fetch_plan_context_tool.py, stage_training_plan_tool.py, apply_training_plan_tool.py, helpers/ (plan_expand, plan_diff, plan_context_text, plan_summary_text, web_payload)
+│   ├── workout_creator/             # stage_workout_changes_tool.py, apply_staged_changes_tool.py, helpers/
+│   ├── plan_builder/                # SKILL.md, fetch_plan_context_tool.py, stage_training_plan_tool.py, apply_training_plan_tool.py, helpers/
+│   ├── race_predictor/              # refresh_race_projection_tool.py, helpers/
+│   ├── year_review/                 # refresh_year_review_tool.py, helpers/
 │   └── weather_lookup/              # get_weather_tool.py
 ├── shared/                          # domain helpers used by 2+ features/coach
 │   ├── dates  units  sports  session_state  runner_identity  parallel_fetch  tp_payloads
