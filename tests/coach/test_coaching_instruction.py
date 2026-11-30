@@ -81,6 +81,8 @@ def test_coaching_instruction_notices_and_uniform_medium_thinking(runner):
     assert "ONE `stage_workout_changes` call" in plan_instr
     assert "That one call shows your message and ends the turn" in plan_instr
     assert "never use one as a lookup or re-call in the same turn" in plan_instr
+    assert "Keep non-report replies <= 160 words" in plan_instr
+    assert "never re-call on a shown day" in plan_instr
     assert "trend-analysis" not in plan_instr and "fetch_trend_data" not in plan_instr
     assert "⚠️ (caution/watch) or 🔴 (high risk/conflict)" in plan_instr
 

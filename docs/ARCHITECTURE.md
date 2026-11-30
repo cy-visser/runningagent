@@ -7,7 +7,7 @@ The AI Running Coach is a running coach and exercise physiologist served through
 | Front end | Cloud Run `running-coach-web` (React SPA + FastAPI BFF behind Direct IAP) |
 | Agent runs on | Vertex AI Agent Runtime, custom container, `europe-west4` |
 | Framework | Agent Development Kit (ADK) `Workflow` |
-| Models | Gemini 4 Argon at MEDIUM thinking (coaching; `COACH_MODEL` / `COACH_THINKING_LEVEL`; still throttled after 2 retries → `COACH_FALLBACK_MODEL` gemini-3.8-flash at MEDIUM; model calls via the `global` endpoint; all set in `.env`, see `.env.example`), Gemini flash-lite (onboarding, history summaries) |
+| Models | Gemini 4 Argon at MEDIUM thinking (coaching; `COACH_MODEL` / `COACH_THINKING_LEVEL`; still throttled after 2 retries → `COACH_FALLBACK_MODEL` gemini-3.8-flash at MEDIUM; model calls via the `eu` endpoint; all set in `.env`, see `.env.example`), Gemini flash-lite (onboarding, history summaries) |
 | Security | Cloud Run Direct IAP (ES256 JWT) + Cloud KMS envelope encryption (`running-coach/tp-cookie`) |
 | Data | Firestore Enterprise (`running-coach` DB), TrainingPeaks via MCP, Open-Meteo |
 
