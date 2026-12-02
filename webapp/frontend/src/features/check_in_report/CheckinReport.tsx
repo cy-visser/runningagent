@@ -1,4 +1,3 @@
-import { Suspense, lazy } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -27,9 +26,10 @@ import type {
   CheckinRunningDynamics,
 } from "../../shared/types";
 import { CollapsibleSection } from "./CollapsibleSection";
+import { LazyChartBoundary, lazyWithRetry } from "../../shared/LazyChartBoundary";
 import { RichMarkdown, StatusBadge } from "../../shared/RichMarkdown";
 
-const CheckinCharts = lazy(() => import("./CheckinCharts"));
+const CheckinCharts = lazyWithRetry(() => import("./CheckinCharts"));
 
 interface CheckinReportProps {
   data: CheckinReportData;
@@ -522,7 +522,7 @@ export function CheckinReport({ data, markdown }: CheckinReportProps) {
       )}
 
       {/* Lazy-Loaded Charts */}
-      <Suspense
+      <LazyChartBoundary
         fallback={
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="h-64 rounded-2xl border border-slate-200 animate-shimmer" />
@@ -531,7 +531,7 @@ export function CheckinReport({ data, markdown }: CheckinReportProps) {
         }
       >
         <CheckinCharts pmc={data.pmc} weeks={data.weeks} />
-      </Suspense>
+      </LazyChartBoundary>
 
       {/* Coaching Narrative: analysis sections collapsed, overview & priorities always visible */}
       {markdown && (

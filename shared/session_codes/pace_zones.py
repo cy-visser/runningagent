@@ -86,7 +86,7 @@ def resolve_zones(
         goal = next((g for g in goals if resolve_goal_distance(g.get("training_goal")) == label
                      and _goal_pct(g.get("training_goal"), speed)), None)
         if goal:
-            pct, source = _goal_pct(goal["training_goal"], speed), f"goal {goal['training_goal']}"
+            pct, source = _goal_pct(goal["training_goal"], speed), f"unbuffered {goal['training_goal']}"
         else:
             pct, source = DISTANCE_PROFILES[label]["ratios"]["moderate"] * 100.0, "typical for the distance"
         goal_paces[code] = {"pct": _band(pct), "source": source}

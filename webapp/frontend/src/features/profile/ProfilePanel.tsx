@@ -295,9 +295,6 @@ export function ProfilePanel({
                               <strong className="text-slate-700">
                                 {formatShortDate(sg.race_date)}
                               </strong>
-                              {sg.taper_weeks != null
-                                ? ` · ${sg.taper_weeks}w taper`
-                                : ""}
                               <PlanStatusBadge planned={Boolean(sg.planned)} />
                             </p>
                             {sg.result && (
@@ -341,9 +338,6 @@ export function ProfilePanel({
                         <strong>
                           {formatShortDate(profile.north_star.race_date)}
                         </strong>
-                        {profile.north_star.taper_weeks != null
-                          ? ` · ${profile.north_star.taper_weeks}w taper`
-                          : ""}
                         <PlanStatusBadge planned={Boolean(profile.north_star.planned)} />
                       </p>
                     </div>
@@ -373,9 +367,6 @@ export function ProfilePanel({
                       <strong className="text-slate-800">
                         {formatShortDate(profile.timeline)}
                       </strong>
-                      {profile.taper_weeks != null
-                        ? ` · ${profile.taper_weeks}w taper`
-                        : ""}
                       <PlanStatusBadge planned={Boolean(profile.planned)} />
                     </p>
                   </div>

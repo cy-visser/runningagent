@@ -285,7 +285,7 @@ async def analyze_workout(
         sections = [format_workout_analysis(
             data, title=title or None, sport=sport or None,
             include_laps=alignment is None,
-            decoupling_override=session_decoupling(series, laps, sport, alignment),
+            decoupling_override=session_decoupling(series, laps, sport, alignment, structured),
             suppress_raw_dynamics=has_rd,
         )]
         if other_sessions:

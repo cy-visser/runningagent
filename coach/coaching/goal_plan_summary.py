@@ -22,14 +22,10 @@ def _present(value: object) -> bool:
     return value is not None and str(value).strip() != ""
 
 
-def _block_details(block: dict, include_taper: bool = False) -> str:
-    parts = []
+def _block_details(block: dict) -> str:
     if _present(block.get("race_name")):
-        parts.append(str(block["race_name"]).strip())
-    if include_taper and _present(block.get("taper_weeks")):
-        taper = as_float(block.get("taper_weeks"))
-        parts.append(f"taper {taper:g}w" if taper is not None else f"taper {block['taper_weeks']}w")
-    return f" ({', '.join(parts)})" if parts else ""
+        return f" ({str(block['race_name']).strip()})"
+    return ""
 
 
 def _equiv_target(goal: Optional[str], ns_goal: Optional[str]) -> str:
@@ -87,7 +83,7 @@ def format_goal_plan(profile: Optional[dict], today: Optional[date] = None) -> s
     ns_unplanned = _unplanned_tag(nxt, ns)
     ns_meta.append(ns_unplanned if ns_unplanned else ("planned" if ns["planned"] else "unplanned"))
     lines.append(
-        f"- North star: {ns_goal}{_block_details(ns, include_taper=ns_active)} "
+        f"- North star: {ns_goal}{_block_details(ns)} "
         f"{ns['timeline']} ({', '.join(ns_meta)})"
     )
 
@@ -123,7 +119,7 @@ def format_goal_plan(profile: Optional[dict], today: Optional[date] = None) -> s
             window = f"{b['goal_set_date']}..{b['timeline']}{weeks}"
         else:
             window = f"{b['timeline']}{weeks}"
-        parts = [f"- {b['training_goal']}{_block_details(b, include_taper=is_current)}: {window}"]
+        parts = [f"- {b['training_goal']}{_block_details(b)}: {window}"]
         if tags:
             parts.append(", ".join(tags))
         equiv = _equiv_target(b["training_goal"], ns_goal)

@@ -47,8 +47,8 @@ def test_every_code_type_builds_the_expected_session():
     long_mp = build_session("L 28 +8@M", ZONES)
     steps = [s for b in long_mp["structured_workout"]["structure"] for s in b["steps"]]
     assert [s["length"]["value"] for s in steps] == [20000, 8000] and long_mp["distance_km"] == 28.0
-    assert _targets(long_mp["structured_workout"])[1] == tuple(ZONES["goal"]["M"]["pct"])  # Sub-3:15 goal pace
-    assert ZONES["goal"]["M"]["source"] == "goal Sub-3:15 Marathon"
+    assert _targets(long_mp["structured_workout"])[1] == tuple(ZONES["goal"]["M"]["pct"])  # Sub-3:15 unbuffered cutoff
+    assert ZONES["goal"]["M"]["source"] == "unbuffered Sub-3:15 Marathon"
 
     # Model-controlled Long Run blocks (no forced cooldown unless written) & marathon long blocks (> 10 km).
     lr_blocks = build_session("L 26 +4x4k@HM r1k", ZONES)
@@ -195,6 +195,14 @@ def test_clock_pace_range_on_steady_runs_uses_nearest_rounding():
     clock_finish = build_session("L 18 +6@4:35", ZONES)
     assert _targets(clock_finish["structured_workout"])[-1] == (103, 105)
     assert clock_finish["title"] == "Long Run 18 km (last 6 km @4:35)"
+    assert build_session("L 18 +6 @4:35", ZONES)["structured_workout"] == clock_finish["structured_workout"]
+    assert build_session("E 8 +strides @5:40", ZONES)["title"] == "Easy Run 8 km + strides"
+
+    # Buffered goal-pace sessions (faster than nominal cutoff) convert to exact whole-% TP targets on M and P codes.
+    mp_buffered = build_session("M 3x5k @4:38-4:41 r1k", ZONES)
+    assert mp_buffered["title"] == "Marathon Pace 3x5km" and set(_work_targets(mp_buffered["structured_workout"])) == {(101, 103)}
+    p_buffered = build_session('P 5x1k @4:08-4:10 r90"', ZONES)
+    assert p_buffered["title"] == "Race Pace 5x1km" and set(_work_targets(p_buffered["structured_workout"])) == {(114, 115)}
 
     # RACE and EVENT accept explicit clock paces (e.g. Trace 77a64e2a03d71299: Nescioloop 15K @4:35).
     race_clock = build_session("RACE 15k @4:35 Nescioloop 15k", ZONES)
@@ -332,13 +340,22 @@ def test_resolve_zones_uses_target_block_goal_when_multiple_sub_goals_share_dist
     }
     helsinki_zones = resolve_zones(envelope(SETTINGS), multi_hm_profile, TODAY, target_date=date(2027, 6, 12))
     amsterdam_zones = resolve_zones(envelope(SETTINGS), multi_hm_profile, TODAY, target_date=date(2027, 10, 31))
-    assert helsinki_zones["goal"]["HM"]["source"] == "goal Sub-1:35 Half Marathon"
-    assert amsterdam_zones["goal"]["HM"]["source"] == "goal Sub-1:34 Half Marathon"
+    assert helsinki_zones["goal"]["HM"]["source"] == "unbuffered Sub-1:35 Half Marathon"
+    assert amsterdam_zones["goal"]["HM"]["source"] == "unbuffered Sub-1:34 Half Marathon"
 
     ctx = runner.ctx(profile=multi_hm_profile)
     plan_ctx_text = asyncio.run(fetch_plan_context(ctx))
-    assert "goal Sub-1:34 Half Marathon" in plan_ctx_text
+    assert "unbuffered Sub-1:34 Half Marathon" in plan_ctx_text
     assert "race in W13" in plan_ctx_text
+    assert "(stepping-stone sub-goal -> North Star Sub-3:15 Marathon on 2028-04-23)" in plan_ctx_text
+
+    ns_ctx_text = asyncio.run(fetch_plan_context(runner.ctx(profile={**PLAN_PROFILE, "sub_goals": []})))
+    assert "(North Star destination A-race)" in ns_ctx_text
+
+    single_ctx_text = asyncio.run(fetch_plan_context(
+        runner.ctx(profile={"firstname": "Cyrille", "goal_type": "single", "training_goal": "Sub-21 5K", "timeline": "2027-02-07"})
+    ))
+    assert "(main goal A-race)" in single_ctx_text
 
 
 def test_multi_session_days_rest_and_errors_expand_per_week():
@@ -579,7 +596,7 @@ def test_fetch_plan_context_is_compact_and_feeds_the_plan_window(runner):
     ctx = runner.ctx()
     text = asyncio.run(fetch_plan_context(ctx, "2026-11-02", "2027-04-18", "overhaul"))
     assert "PLAN CONTEXT (overhaul): 2026-11-02 → 2027-04-18 · 24 weeks" in text
-    assert "T 4:42–4:54/km" in text and "@M 4:34–4:39/km (goal Sub-3:15 Marathon)" in text
+    assert "T 4:42–4:54/km" in text and "@M 4:34–4:39/km (unbuffered Sub-3:15 Marathon)" in text
     assert "Bike (FTP 260 W)" in text and "strength" in text and "Long runs, last 6 weeks" in text
     assert "Running km/week, last 12 weeks (oldest first):" in text and "peak " in text and "streak >= 50 km" in text
     assert "Volume reference" not in text and "block target" not in text

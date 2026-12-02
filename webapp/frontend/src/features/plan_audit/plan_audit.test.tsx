@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { DEMO_AUDIT_DATA, DEMO_AUDIT_MARKDOWN } from "../../demo/fixtures";
+import { LazyChartBoundary, lazyWithRetry } from "../../shared/LazyChartBoundary";
 import { AuditReport } from "./AuditReport";
 
 vi.mock("./AuditCharts", () => ({
@@ -160,5 +161,43 @@ describe("AuditCharts calendar", () => {
 
     fireEvent.click(prev);
     expect(screen.getByText("Weeks 5–8 of 10")).toBeInTheDocument();
+  });
+
+  it("isolates stale dynamic-import 404 errors inside LazyChartBoundary without white-screening surrounding report UI", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let shouldFail = true;
+    const StaleChunk = lazyWithRetry(async () => {
+      if (shouldFail) {
+        throw new TypeError(
+          "Failed to fetch dynamically imported module: https://running-coach-web.run.app/assets/CheckinCharts-stale.js",
+        );
+      }
+      return { default: () => <div data-testid="recovered-chart">Chart Loaded</div> };
+    }, 5);
+
+    render(
+      <div>
+        <h2>Coaching Analysis</h2>
+        <LazyChartBoundary fallback={<div>Loading…</div>}>
+          <StaleChunk />
+        </LazyChartBoundary>
+      </div>,
+    );
+
+    expect(await screen.findByTestId("lazy-chart-fallback")).toBeInTheDocument();
+    expect(screen.getByText("Coaching Analysis")).toBeInTheDocument();
+    expect(
+      screen.getByText(/App updated in the background — reload to load interactive charts/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reload page/i })).toBeInTheDocument();
+
+    // Clicking Retry re-invokes the dynamic importer once connectivity / asset resolves
+    shouldFail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByTestId("recovered-chart")).toBeInTheDocument());
+
+    errSpy.mockRestore();
+    warnSpy.mockRestore();
   });
 });

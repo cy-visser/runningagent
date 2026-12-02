@@ -161,6 +161,7 @@ def normalize(code: Any) -> str:
     else:
         text = collapse_spaced_units(text)
     text = re.sub(r"\+\s+", "+", text)
+    text = re.sub(r"(?<!\S)(\+\d\S*)\s+@", r"\1@", text)
     text = re.sub(r"\s+@", " @", text)
     return " ".join(text.split())
 

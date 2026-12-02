@@ -1,4 +1,3 @@
-import { Suspense, lazy } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -22,11 +21,12 @@ import type {
   TrendReportData,
   TrendTargetItem,
 } from "../../shared/types";
+import { LazyChartBoundary, lazyWithRetry } from "../../shared/LazyChartBoundary";
 import { RichMarkdown, StatusBadge, StatusPill, directionFromArrow } from "../../shared/RichMarkdown";
 
-const TrendCharts = lazy(() => import("./TrendCharts"));
-const GoalCharts = lazy(() => import("./GoalCharts"));
-const DynamicsCharts = lazy(() => import("./DynamicsCharts"));
+const TrendCharts = lazyWithRetry(() => import("./TrendCharts"));
+const GoalCharts = lazyWithRetry(() => import("./GoalCharts"));
+const DynamicsCharts = lazyWithRetry(() => import("./DynamicsCharts"));
 
 const LEVEL_STEP_KM = 10;
 
@@ -370,7 +370,7 @@ export function TrendReport({ data, markdown }: TrendReportProps) {
       )}
 
       {/* Lazy-Loaded Trend + Goal-Progress Charts */}
-      <Suspense
+      <LazyChartBoundary
         fallback={
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="h-64 rounded-2xl border border-slate-200 animate-shimmer" />
@@ -391,7 +391,7 @@ export function TrendReport({ data, markdown }: TrendReportProps) {
             refPaceS={data.dynamics?.ref_pace_s}
           />
         </div>
-      </Suspense>
+      </LazyChartBoundary>
 
       {/* Weekly Load-Capacity Ladder: highest proven level + next tier */}
       {ladder.length > 0 && (

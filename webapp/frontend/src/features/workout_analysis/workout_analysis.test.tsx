@@ -28,6 +28,7 @@ describe("workout analysis feature", () => {
     expect(tiles.map((t) => t.dataset.key)).toEqual(["distance", "duration", "pace", "hr", "tss", "decoupling"]);
     expect(tiles[2]).toHaveTextContent("NGP4:49/km");
     expect(tiles[3]).toHaveTextContent("max 176");
+    expect(tiles[5]).toHaveTextContent("Pa:Hr3.1%work block");
 
     expect(screen.getByRole("img", { name: "Elevation profile (+86 m / -84 m)" })).toBeInTheDocument();
     expect(screen.getAllByTestId("hr-zone-segment")).toHaveLength(5);

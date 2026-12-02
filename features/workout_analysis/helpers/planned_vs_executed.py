@@ -4,9 +4,6 @@ from ....shared.athlete_settings import sport_family
 from ....shared.running_dynamics import extract_session_dynamics, has_running_dynamics
 from ....shared.units import fmt_clock, fmt_pace
 from ....shared.workout_structure import (
-    COOLDOWN_INTENSITY,
-    PA_HR_SKIP_S,
-    WARMUP_INTENSITY,
     Alignment,
     ExecutedStep,
     PlannedStep,
@@ -15,11 +12,8 @@ from ....shared.workout_structure import (
     flatten_structure,
     lap_km,
     lap_time,
-    windowed_decoupling,
+    work_block_decouplings,
 )
-
-# Per-block decoupling is reported for work blocks at least this long.
-MIN_BLOCK_S = 8 * 60
 
 
 def _fmt_length(step: PlannedStep) -> str:
@@ -223,21 +217,14 @@ def format_structured_execution(
     if rep_lines:
         lines += ["", "**Repeated blocks:**", *rep_lines]
 
-    # Per-block decoupling for work blocks >= MIN_BLOCK_S (the first minutes are always skipped).
-    block_rows = []
-    for b, execs in blocks.items():
-        if all(e.step.intensity in (WARMUP_INTENSITY, COOLDOWN_INTENSITY) for e in execs):
-            continue
-        t0, t1 = max(execs[0].start, float(PA_HR_SKIP_S)), execs[-1].end
-        if t1 - t0 < MIN_BLOCK_S:
-            continue
-        value, source = windowed_decoupling(series, [l for e in execs for l in e.laps], t0, t1, sport)
-        if value is not None:
-            block_rows.append((b, execs, t0, t1, value, source))
+    # Per-block decoupling for work blocks >= MIN_WORK_BLOCK_S (excl. warmup/cooldown/rest/strides).
+    block_rows = work_block_decouplings(series, alignment, sport)
     if block_rows and (len(blocks) > 1 or len(block_rows) > 1):
-        key_block = max(block_rows, key=lambda r: _block_intensity(r[1]))[0] if len(block_rows) > 1 else None
+        key_block = max(block_rows, key=lambda r: _block_intensity(r.steps)).block if len(block_rows) > 1 else None
         lines += ["", "**Decoupling per work block** (EF first vs second half):"]
-        for b, execs, t0, t1, value, source in block_rows:
-            key = " [highest target intensity]" if b == key_block else ""
-            lines.append(f"- {_block_title(execs)}: {decoupling_label(sport, t0, t1, source)}: {value}%{key}")
+        for row in block_rows:
+            key = " [highest target intensity]" if row.block == key_block else ""
+            lines.append(
+                f"- {_block_title(row.steps)}: {decoupling_label(sport, row.t0, row.t1, row.source)}: {row.value}%{key}"
+            )
     return "\n".join(lines)

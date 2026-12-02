@@ -90,14 +90,6 @@ class OnboardingAnswers(BaseModel):
     shoe_rotation: Optional[ShoeRotationAnswer] = Field(
         None, description="Shoe per run type (easy, tempo/threshold, interval, long run, race)"
     )
-    taper_weeks: Optional[float] = Field(
-        None,
-        description=(
-            "Optional preferred pre-race taper length in weeks (e.g. 2 or 3) for the goal race "
-            "(the north star race in a plan). Leave empty to use the distance default "
-            "(marathon/ultra 3, half/10 mile 2, 5K/10K 1)."
-        ),
-    )
 
 
 onboarding_agent = Agent(
@@ -128,7 +120,6 @@ onboarding_agent = Agent(
     7. Training Times: when they prefer to run and when to do strength training, each as morning, afternoon or evening
        (e.g. run in the morning, strength in the evening). On a day with both, the plan follows this order.
     8. Shoe Rotation: which shoe for easy runs, tempo/threshold, intervals, long runs and races (any may be empty)
-    9. Preferred Taper Length in weeks for the goal race (optional; if they have no preference leave it empty and the distance default is used)
 
     REQUIRED fields:
     - Single goal: `goal_type`, `training_goal` and `timeline`.
@@ -144,7 +135,7 @@ onboarding_agent = Agent(
     - As soon as the required fields are collected and the missing optional fields have been asked once, call `finish_task` with the collected information. Do not keep chatting.
 
     GOAL REALISM CHECK (Required):
-    - Once you have the goal(s) and the personal records (weigh recent PRs more than old ones), sanity-check the target against the time available.
+    - Once you have the goal(s) and the personal records (weigh recent PRs more than old ones), sanity-check the target (including buffer faster than nominal cutoff for course/GPS distance & fade) against the time available.
       The stated goal drives every downstream fitness target and ramp-rate calculation, so an implausible goal
       silently corrupts all future coaching.
     - If the target is not physiologically plausible in the time remaining (for example, a large required

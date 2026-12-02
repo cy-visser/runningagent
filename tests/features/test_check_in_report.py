@@ -91,3 +91,42 @@ def test_check_in_report_includes_pace_matched_running_dynamics_facts_only(runne
     assert dyn["gct_ms"] is not None
     assert dyn["late_fade"]["checked"] >= 1
 
+
+def test_sub_goal_taper_window_scales_by_goal_role_and_formats_sub_week_days():
+    from running_coach.features.check_in_report.helpers.metrics_tables import format_fitness_pmc
+    from running_coach.shared.goal_projection.goal_trajectory import evaluate_goal_trajectory, resolve_taper_weeks
+
+    assert resolve_taper_weeks("Sub-21 5K", kind="single") == 1.0
+    assert resolve_taper_weeks("Sub-21 5K", kind="sub_goal") == 0.5
+    assert resolve_taper_weeks("Sub-1:35 Half Marathon", kind="single") == 2.0
+    assert resolve_taper_weeks("Sub-1:35 Half Marathon", kind="sub_goal") == 1.0
+    assert resolve_taper_weeks("Sub-3:15 Marathon", kind="north_star") == 3.0
+    assert resolve_taper_weeks("Sub-3:15 Marathon", kind="sub_goal") == 1.5
+
+    # At 5 days out (0.7 weeks), a 5K sub-goal (0.5w taper) is still in build, whereas a 5K main goal is in taper.
+    sub_5k = evaluate_goal_trajectory(
+        {"training_goal": "Sub-21 5K", "timeline": "2026-11-01", "kind": "sub_goal"},
+        current_ctl=48.0,
+        today_date="2026-10-27",
+    )
+    main_5k = evaluate_goal_trajectory(
+        {"training_goal": "Sub-21 5K", "timeline": "2026-11-01", "kind": "single"},
+        current_ctl=48.0,
+        today_date="2026-10-27",
+    )
+    assert sub_5k["phase"] == "build" and sub_5k["taper_weeks"] == 0.5
+    assert main_5k["phase"] == "taper" and main_5k["taper_weeks"] == 1.0
+
+    # At 2 days out (0.3 weeks), the 5K sub-goal enters its brief taper and formats as "4d taper".
+    sub_5k_taper = evaluate_goal_trajectory(
+        {"training_goal": "Sub-21 5K", "timeline": "2026-10-29", "kind": "sub_goal"},
+        current_ctl=48.0,
+        today_date="2026-10-27",
+    )
+    assert sub_5k_taper["phase"] == "taper"
+    pmc_line = format_fitness_pmc(
+        {"ctl_end": 48.0, "atl_end": 50.0, "tsb_end": -2.0, "trajectory_info": sub_5k_taper}
+    )
+    assert "4d taper" in pmc_line
+
+

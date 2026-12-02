@@ -246,3 +246,102 @@ def test_get_runner_tp_cookie_singleflights_concurrent_kms_decrypts(monkeypatch)
         assert reads == 1 and decrypts == 1
     finally:
         credentials.clear_tp_credential_cache()
+
+
+def test_fallback_gemini_ttfc_timeout_429_and_signature_normalization(monkeypatch):
+    from google.adk.models.google_llm import Gemini
+    from google.adk.models.llm_response import LlmResponse
+    from google.genai.errors import ClientError
+    from running_coach.coach import model_config
+    from running_coach.coach.model_config import COACH_FALLBACK_MODEL, FallbackGemini, SKIP_SIGNATURE
+
+    assert COACH_FALLBACK_MODEL == "gemini-4-hydrogen"
+
+    span_attrs: dict[str, object] = {}
+
+    class FakeSpan:
+        def set_attribute(self, k: str, v: object) -> None:
+            span_attrs[k] = v
+
+    monkeypatch.setattr(model_config.trace, "get_current_span", lambda: FakeSpan())
+
+    calls: list[str] = []
+    closed_primary = False
+    mode = "stall_primary"
+
+    async def fake_super_gen(self, llm_request: LlmRequest, stream: bool = False):
+        nonlocal closed_primary
+        calls.append(llm_request.model)
+        if llm_request.model == "gemini-4-argon":
+            if mode == "stall_primary":
+                try:
+                    await asyncio.sleep(0.08)
+                    yield LlmResponse(content=_model(types.Part(text="too slow")))
+                finally:
+                    closed_primary = True
+                return
+            if mode == "synth_ok":
+                await asyncio.sleep(0.04)
+                yield LlmResponse(content=_model(types.Part(text="Primary synthesis", thought_signature=SIG)))
+                return
+            if mode == "http_429":
+                raise ClientError(429, {"error": {"message": "throttled"}})
+            if mode == "http_400":
+                raise ClientError(400, {"error": {"message": "bad request"}})
+
+        # Fallback gemini-4-hydrogen response with its own model signature on function_call & text
+        yield LlmResponse(
+            content=_model(
+                types.Part(
+                    function_call=types.FunctionCall(name="fetch_plan_audit_data", args={"start_date": "2026-11-30"}),
+                    thought_signature=b"hydrogen-sig",
+                ),
+                types.Part(text="ok", thought_signature=b"hydrogen-text-sig"),
+            )
+        )
+
+    monkeypatch.setattr(Gemini, "generate_content_async", fake_super_gen)
+    llm = FallbackGemini(
+        model="gemini-4-argon",
+        fallback_model="gemini-4-hydrogen",
+        routing_ttfc_timeout_s=0.02,
+        synthesis_ttfc_timeout_s=0.15,
+    )
+
+    # 1. Routing call stalls > 0.02s -> closes primary generator, fails over to gemini-4-hydrogen, normalizes signatures
+    routing_req = LlmRequest(model="gemini-4-argon", contents=[_user("Audit my 5k block")])
+    out = asyncio.run(_collect(llm.generate_content_async(routing_req, stream=True)))
+    assert calls == ["gemini-4-argon", "gemini-4-hydrogen"]
+    assert closed_primary is True
+    assert span_attrs == {"coach.fallback": "gemini-4-hydrogen", "coach.fallback_reason": "ttfc_timeout"}
+    fc_part, txt_part = out[0].content.parts
+    assert fc_part.thought_signature == SKIP_SIGNATURE
+    assert txt_part.thought_signature is None
+
+    # 2. Synthesis call (ends with function_response) uses synthesis_ttfc_timeout_s (0.15s) -> stays on gemini-4-argon
+    calls.clear()
+    span_attrs.clear()
+    mode = "synth_ok"
+    synth_req = LlmRequest(
+        model="gemini-4-argon",
+        contents=[_user("Audit"), _model(_call("fetch_plan_audit_data")), _resp("fetch_plan_audit_data")],
+    )
+    synth_out = asyncio.run(_collect(llm.generate_content_async(synth_req, stream=True)))
+    assert calls == ["gemini-4-argon"] and span_attrs == {}
+    assert synth_out[0].content.parts[0].text == "Primary synthesis"
+
+    # 3. HTTP 429 fails over to gemini-4-hydrogen; HTTP 400 re-raises
+    calls.clear()
+    mode = "http_429"
+    asyncio.run(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+    assert calls == ["gemini-4-argon", "gemini-4-hydrogen"]
+    assert span_attrs["coach.fallback_reason"] == "http_429"
+
+    mode = "http_400"
+    import pytest
+    with pytest.raises(ClientError):
+        asyncio.run(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+
+
+async def _collect(agen):
+    return [item async for item in agen]

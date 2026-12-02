@@ -101,3 +101,40 @@ def test_iap_jwt_verification_dev_mode_guard_and_unsigned_header_rejection():
         assert client.get("/api/me").status_code == 401
         r = client.get("/api/me", headers={"X-Goog-Authenticated-User-Email": f"accounts.google.com:{EMAIL}"})
         assert r.status_code == 401
+
+
+def test_spa_index_revalidates_while_hashed_assets_are_immutable(tmp_path):
+    from app.main import create_app
+    from conftest import FakeAgentClient, FakeProfileStore
+
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    (tmp_path / "index.html").write_text("<!doctype html><script src='/assets/index-abc123.js'></script>", encoding="utf-8")
+    (tmp_path / "favicon.svg").write_text("<svg/>", encoding="utf-8")
+    (assets / "index-abc123.js").write_text("console.log('ok')", encoding="utf-8")
+
+    settings = Settings(
+        auth_mode="iap",
+        iap_audience=AUDIENCE,
+        dev_user_email=None,
+        project_id="firestore-cyvisser",
+        firestore_database="running-coach",
+        tp_cookie_kms_key="key",
+        agent_runtime_resource="projects/1/locations/europe-west4/reasoningEngines/2",
+        agent_base_url=None,
+        agent_app_name="running_coach",
+        static_dir=str(tmp_path),
+        k_service=None,
+    )
+    spa_app = create_app(settings=settings, profile_store=FakeProfileStore(), agent_client=FakeAgentClient())  # type: ignore[arg-type]
+    with TestClient(spa_app) as client:
+        root = client.get("/")
+        assert root.status_code == 200 and root.headers.get("cache-control") == "no-cache"
+        fav = client.get("/favicon.svg")
+        assert fav.status_code == 200 and fav.headers.get("cache-control") == "no-cache"
+        bundle = client.get("/assets/index-abc123.js")
+        assert bundle.status_code == 200
+        assert bundle.headers.get("cache-control") == "public, max-age=31536000, immutable"
+        missing_chunk = client.get("/assets/AuditCharts-stale.js")
+        assert missing_chunk.status_code == 404
+        assert missing_chunk.headers.get("cache-control") == "no-cache"

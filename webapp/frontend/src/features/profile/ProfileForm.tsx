@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   AlertCircle,
   Compass,
@@ -34,7 +34,6 @@ interface EditableSubGoal {
   race_name: string;
   start_date: string;
   race_date: string;
-  taper_weeks: string;
   savedResult?: string | null;
   planned: boolean;
 }
@@ -87,12 +86,11 @@ export function ProfileForm({
   const [weight, setWeight] = useState(profile.weight ?? "");
   const [location, setLocation] = useState(profile.location ?? "");
 
+  const formId = useId();
+
   // Single-goal fields
   const [trainingGoal, setTrainingGoal] = useState(profile.training_goal ?? "");
   const [timeline, setTimeline] = useState((profile.timeline ?? "").slice(0, 10));
-  const [singleTaper, setSingleTaper] = useState(
-    profile.taper_weeks != null ? String(profile.taper_weeks) : "",
-  );
   const [singlePlanned, setSinglePlanned] = useState(Boolean(profile.planned));
 
   // Plan fields
@@ -106,11 +104,6 @@ export function ProfileForm({
   const [nsRaceDate, setNsRaceDate] = useState(
     (profile.north_star?.race_date ?? "").slice(0, 10),
   );
-  const [nsTaper, setNsTaper] = useState(
-    profile.north_star?.taper_weeks != null
-      ? String(profile.north_star.taper_weeks)
-      : "3",
-  );
   const [nsPlanned, setNsPlanned] = useState(Boolean(profile.north_star?.planned));
 
   const [subGoals, setSubGoals] = useState<EditableSubGoal[]>(() => {
@@ -120,7 +113,6 @@ export function ProfileForm({
         race_name: sg.race_name ?? "",
         start_date: (sg.start_date ?? "").slice(0, 10),
         race_date: (sg.race_date ?? "").slice(0, 10),
-        taper_weeks: sg.taper_weeks != null ? String(sg.taper_weeks) : "",
         savedResult: sg.result,
         planned: Boolean(sg.planned),
       }));
@@ -131,7 +123,6 @@ export function ProfileForm({
         race_name: "",
         start_date: "",
         race_date: "",
-        taper_weeks: "1.5",
         planned: false,
       },
     ];
@@ -154,13 +145,6 @@ export function ProfileForm({
 
   const fullName =
     `${profile.firstname ?? ""} ${profile.lastname ?? ""}`.trim() || "Runner";
-
-  const parseOptionalNumber = (raw: string): number | null => {
-    const trimmed = raw.trim();
-    if (!trimmed) return null;
-    const n = Number(trimmed);
-    return Number.isFinite(n) ? n : null;
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,7 +177,6 @@ export function ProfileForm({
         goal_type: "none",
         training_goal: null,
         timeline: null,
-        taper_weeks: null,
         planned: false,
         north_star: null,
         sub_goals: [],
@@ -215,7 +198,6 @@ export function ProfileForm({
         goal_type: "single",
         training_goal: trainingGoal.trim(),
         timeline: timeline.trim(),
-        taper_weeks: parseOptionalNumber(singleTaper),
         planned: singlePlanned,
         north_star: null,
         sub_goals: [],
@@ -248,7 +230,6 @@ export function ProfileForm({
         race_name: nsRaceName.trim() || null,
         start_date: nsStartDate.trim() || null,
         race_date: nsRaceDate.trim(),
-        taper_weeks: parseOptionalNumber(nsTaper),
         planned: nsPlanned,
       },
       sub_goals: subGoals.map((sg) => ({
@@ -256,7 +237,6 @@ export function ProfileForm({
         race_name: sg.race_name.trim() || null,
         start_date: sg.start_date.trim(),
         race_date: sg.race_date.trim(),
-        taper_weeks: parseOptionalNumber(sg.taper_weeks),
         planned: sg.planned,
       })),
     });
@@ -437,33 +417,21 @@ export function ProfileForm({
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-400/25"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">
-                  Race Date
-                </label>
-                <input
-                  type="date"
-                  value={timeline}
-                  onChange={(e) => setTimeline(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-400/25"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">
-                  Taper Weeks
-                </label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  max="6"
-                  value={singleTaper}
-                  onChange={(e) => setSingleTaper(e.target.value)}
-                  placeholder="2"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-400/25"
-                />
-              </div>
+            <div>
+              <label
+                htmlFor={`${formId}-single-race-date`}
+                className="block text-sm font-medium text-slate-700 mb-1"
+              >
+                Race Date
+              </label>
+              <input
+                id={`${formId}-single-race-date`}
+                name="timeline"
+                type="date"
+                value={timeline}
+                onChange={(e) => setTimeline(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-400/25"
+              />
             </div>
           </div>
         ) : (
@@ -485,7 +453,6 @@ export function ProfileForm({
                         race_name: "",
                         start_date: "",
                         race_date: "",
-                        taper_weeks: "1.5",
                         planned: false,
                       },
                     ])
@@ -559,12 +526,17 @@ export function ProfileForm({
                       className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-orange-500 focus:outline-none"
                     />
                   </div>
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-2 gap-2.5">
                     <div>
-                      <label className="block text-xs font-medium text-slate-500 mb-0.5">
+                      <label
+                        htmlFor={`${formId}-sg-${idx}-start`}
+                        className="block text-xs font-medium text-slate-500 mb-0.5"
+                      >
                         Block Start
                       </label>
                       <input
+                        id={`${formId}-sg-${idx}-start`}
+                        name={`sub_goal_${idx}_start_date`}
                         type="date"
                         value={sg.start_date}
                         onChange={(e) =>
@@ -580,10 +552,15 @@ export function ProfileForm({
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-500 mb-0.5">
+                      <label
+                        htmlFor={`${formId}-sg-${idx}-race`}
+                        className="block text-xs font-medium text-slate-500 mb-0.5"
+                      >
                         Race Date
                       </label>
                       <input
+                        id={`${formId}-sg-${idx}-race`}
+                        name={`sub_goal_${idx}_race_date`}
                         type="date"
                         value={sg.race_date}
                         onChange={(e) =>
@@ -591,28 +568,6 @@ export function ProfileForm({
                             prev.map((item, i) =>
                               i === idx
                                 ? { ...item, race_date: e.target.value }
-                                : item,
-                            ),
-                          )
-                        }
-                        className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-orange-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-500 mb-0.5">
-                        Taper (wks)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0.5"
-                        max="6"
-                        value={sg.taper_weeks}
-                        onChange={(e) =>
-                          setSubGoals((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? { ...item, taper_weeks: e.target.value }
                                 : item,
                             ),
                           )
@@ -650,12 +605,17 @@ export function ProfileForm({
                   className="rounded-xl border border-violet-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-violet-500 focus:outline-none"
                 />
               </div>
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-medium text-violet-700 mb-0.5">
+                  <label
+                    htmlFor={`${formId}-ns-start`}
+                    className="block text-xs font-medium text-violet-700 mb-0.5"
+                  >
                     Block Start
                   </label>
                   <input
+                    id={`${formId}-ns-start`}
+                    name="north_star_start_date"
                     type="date"
                     value={nsStartDate}
                     onChange={(e) => setNsStartDate(e.target.value)}
@@ -663,27 +623,18 @@ export function ProfileForm({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-violet-700 mb-0.5">
+                  <label
+                    htmlFor={`${formId}-ns-race`}
+                    className="block text-xs font-medium text-violet-700 mb-0.5"
+                  >
                     Race Date
                   </label>
                   <input
+                    id={`${formId}-ns-race`}
+                    name="north_star_race_date"
                     type="date"
                     value={nsRaceDate}
                     onChange={(e) => setNsRaceDate(e.target.value)}
-                    className="w-full rounded-xl border border-violet-200 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-violet-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-violet-700 mb-0.5">
-                    Taper (wks)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0.5"
-                    max="6"
-                    value={nsTaper}
-                    onChange={(e) => setNsTaper(e.target.value)}
                     className="w-full rounded-xl border border-violet-200 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-violet-500 focus:outline-none"
                   />
                 </div>

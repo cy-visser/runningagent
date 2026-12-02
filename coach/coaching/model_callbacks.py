@@ -7,8 +7,11 @@ Invariants for zero-config Vertex AI Implicit Prefix Caching:
    is stripped identically on every call.
 3. `strip_stale_thoughts` drops `part.thought=True` text and empty SSE parts on all turns while keeping
    `thought_signature` bytes verbatim.
-4. Feature `SKILL.md` / `PROMPT.md` rubrics attach transiently at the tail of `contents` (`_insert_transient_user_content`)
+4. Feature `SKILL.md` / `PROMPT.md` rubrics attach transiently at the tail of `contents` (`_append_transient`)
    only on the active step—never persisted to `session.events` and never mutating `system_instruction`.
+   Note: `gemini-4-argon` implicit caching enforces `input_tokens - cached_tokens >= 2049` (checkpoint
+   `C_1 = L_1 - 2049`, requiring `L_2 >= L_1`); if dropping a transient rubric leaves a very short Turn 2
+   with `L_2 < L_1`, Turn 2 logs `cached_tokens=0` and `C_1` unlocks automatically once `L_k >= L_1`.
 """
 
 import os
@@ -67,7 +70,7 @@ _PLAN_INTAKE_PROMPT = (
     "Propose the training block for the NEXT UNPLANNED GOAL from `PLAN CONTEXT` above (<= 160 words, do NOT call "
     "tools yet):\n"
     "1. One personal opening line grounded in the runner's profile/PRs.\n"
-    "2. Proposed block in 3-4 bullets: dates & weeks, phases, start->peak weekly km & peak LR, key quality + strength.\n"
+    "2. Proposed block in 3-4 bullets: dates & weeks, phases & role-scaled taper, start->peak weekly km & peak LR, complementary quality + goal-pace margin, strength.\n"
     "3. Up to 3 concise questions only the runner can answer: available run days & LR day, travel/tune-up races, "
     "and target place or PR goal for the race event."
 )

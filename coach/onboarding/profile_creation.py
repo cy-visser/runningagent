@@ -83,7 +83,6 @@ def _plan_fields(answers: dict, previous_sub_goals: Any, previous_north_star: An
             "race_name": answer.get("race_name"),
             "start_date": normalize_timeline(answer.get("start_date")),
             "race_date": normalize_timeline(answer.get("race_date")),
-            "taper_weeks": answer.get("taper_weeks"),
         }
         sub_goal["result"] = saved_results.get(_sub_goal_key(sub_goal))
         sub_goal["planned"] = _sub_goal_key(sub_goal) in planned_keys
@@ -98,13 +97,11 @@ def _plan_fields(answers: dict, previous_sub_goals: Any, previous_north_star: An
             "race_name": answers.get("north_star_race_name"),
             "start_date": normalize_timeline(answers.get("north_star_start_date")),
             "race_date": ns_race,
-            "taper_weeks": answers.get("taper_weeks"),
             "planned": bool(prev_ns.get("planned")) and normalize_timeline(prev_ns.get("race_date")) == ns_race,
         },
         "sub_goals": sub_goals,
         "training_goal": None,
         "timeline": None,
-        "taper_weeks": None,
     }
 
 
@@ -132,8 +129,6 @@ def merge_profile_data(
         "goal_type": GOAL_TYPE_SINGLE,
         "training_goal": answers.get("training_goal"),
         "timeline": normalize_timeline(answers.get("timeline")),
-        # Optional taper override for this goal; None -> goal-distance default.
-        "taper_weeks": answers.get("taper_weeks"),
         # Onboarding only runs for new profiles or a new goal, so this marks the
         # start of the current training block (used by the race projection).
         "goal_set_date": get_today_str(),

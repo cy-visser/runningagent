@@ -61,10 +61,10 @@ def test_plan_builder_apply_action_and_events_and_no_build_action():
             assert client.post("/api/chat", json={"message": "x", "action": bad}, headers=headers).status_code == 422, bad
         assert len(agent.calls) == 2
 
-    # The dashboard summary no longer carries a block start date (it only fed the old Build Plan action).
+    # The dashboard summary exposes active_start_date so Audit Plan can audit planned blocks from their start date.
     single = {"goal_type": "single", "training_goal": "Sub-3:20", "timeline": "2027-05-16", "goal_set_date": "2026-11-05"}
     today = date(2026, 11, 11)
-    assert "active_start_date" not in summarize_profile(single, today)
+    assert summarize_profile(single, today)["active_start_date"] == "2026-11-05"
 
     # all_goals_planned: at least one future goal and every future goal planned.
     assert summarize_profile(single, today)["all_goals_planned"] is False

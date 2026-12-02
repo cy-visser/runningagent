@@ -300,7 +300,7 @@ describe("auditPlanAction", () => {
     );
   });
 
-  it("caps the window at 4 weeks for distant races", () => {
+  it("caps the window at 4 weeks for unplanned distant races", () => {
     const action = auditPlanAction(summary("2027-03-14"), now);
     expect(action.title).toBe("Audit Plan – Next 4 Weeks");
     expect(action.action).toEqual({
@@ -309,6 +309,40 @@ describe("auditPlanAction", () => {
       end_date: "2026-11-29",
     });
     expect(action.prompt).toContain("race on 2027-03-14");
+  });
+
+  it("audits the full planned block (up to 24 weeks) without LLM routing when active_goal_planned is true", () => {
+    const planned5k = {
+      ...summary("2027-02-07", "Sub-21 5K"),
+      active_goal_planned: true,
+      active_start_date: "2026-11-30",
+    };
+
+    // Before block start (Fri Nov 6): starts on block start date (2026-11-30) through race day (2027-02-07, 10 weeks)
+    const preBlock = auditPlanAction(planned5k, now);
+    expect(preBlock.title).toBe("Audit Plan – Current Block");
+    expect(preBlock.action).toEqual({
+      skill: "plan-audit",
+      start_date: "2026-11-30",
+      end_date: "2027-02-07",
+    });
+
+    // Mid-block (Thu Dec 10 -> Monday Dec 7): audits remaining weeks of the block from current Monday to race day
+    const midBlock = auditPlanAction(planned5k, new Date(2026, 11, 10, 12));
+    expect(midBlock.title).toBe("Audit Plan – Current Block");
+    expect(midBlock.action).toEqual({
+      skill: "plan-audit",
+      start_date: "2026-12-07",
+      end_date: "2027-02-07",
+    });
+
+    // Distant race > 24 weeks away still caps at 4 weeks even if marked planned
+    const farPlanned = {
+      ...summary("2028-04-23", "Sub-3:20 Marathon"),
+      active_goal_planned: true,
+      active_start_date: "2027-11-01",
+    };
+    expect(auditPlanAction(farPlanned, now).title).toBe("Audit Plan – Next 4 Weeks");
   });
 });
 

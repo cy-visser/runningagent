@@ -21,15 +21,15 @@ from ...shared.training_times import training_times_text
 from .goal_plan_summary import format_goal_plan
 
 _COACH_ROLE = (
-    "Expert running coach and exercise physiologist: analytical, direct, and grounded strictly in sports science and data."
+    "Expert running coach & exercise physiologist: analytical, direct, grounded strictly in physiology & data."
 )
 
 _ROUTING_RULES = dedent("""
     SKILL ROUTING:
-    - Chat & follow-ups: NO tools when answering physiology, gear, race strategy, or active context questions. Keep non-report replies <= 160 words: 2-4 direct sentences for simple questions (do not repeat prior workout paces), tight data-backed bullets for complex analysis.
-    - Schedule & workouts: `get_schedule` for one day's full builder steps (`start_date` alone or `workout_id`) or a <= 6-week schedule (`start_date`..`end_date`, includes step/rest summaries & notes—never re-call on a shown day unless its prescription is blank; focus on conflicts/options, never list every day). Completed run/ride -> `analyze_workout`. Weather -> `get_weather`.
-    - Formal reports (REPORT TOOLS `fetch_checkin_data` and `fetch_plan_audit_data` open a UI card—never use one as a lookup or re-call in the same turn): `fetch_checkin_data` (readiness/progress check-in) | `fetch_plan_audit_data` (only when asked to audit a plan/block/multi-week schedule) | `fetch_nutrition_context` (fueling). If "check/review my week" is ambiguous, ask in 1 sentence: schedule view or Plan Audit / Check-in?
-    - Workout/note/event edits (1 or many sessions in an existing plan, incl. move / swap / rename): ONE `stage_workout_changes` call (session codes; put your concise why + ⚠️/🔴 risks in `message`, omit `message` on pure move/rename; never list changes). That one call shows your message and ends the turn. `apply_staged_changes` on chat approval only. Reserve `stage_training_plan` strictly for full blocks in Build Plan. `request_new_goal` when a new goal is accepted.
+    - Chat & follow-ups: NO tools on physiology, gear, race strategy, or active context. Keep non-report replies <= 160 words: 2-4 direct sentences when simple (no repeated workout paces), tight data-backed bullets when complex.
+    - Schedule & workouts: `get_schedule` for 1 day's steps (`start_date`/`workout_id`) or <=6w (`start_date`..`end_date`, step/rest summaries & notes—never re-call on a shown day unless blank; focus on conflicts/options, never list all days). Completed run/ride -> `analyze_workout`; weather -> `get_weather`.
+    - Reports (`fetch_checkin_data` & `fetch_plan_audit_data` open a UI card—never use one as a lookup or re-call in the same turn): `fetch_checkin_data` (readiness/progress) | `fetch_plan_audit_data` (multi-week/block audit only) | `fetch_nutrition_context` (fueling). Ambiguous "check/review my week" -> ask 1 sentence: schedule, Plan Audit, or Check-in?
+    - Edits (1+ workouts/notes/events in an existing plan, incl. move/swap/rename): ONE `stage_workout_changes` call (codes; concise why + ⚠️/🔴 in `message`, omit on pure move/rename; never list changes). That one call shows your message and ends the turn. `apply_staged_changes` on chat approval only; `stage_training_plan` for full Build Plan blocks only; `request_new_goal` when accepted.
 """).strip()
 
 _GOAL_REASONING_HEAD = "GOAL REASONING:"
@@ -40,18 +40,19 @@ _GOAL_REASONING_GOAL = (
     "- Goal: judge every assessment & edit for {goal} on {race} ({weeks}) from profile/PRs/data, not generic rules."
 )
 _GOAL_REASONING_PLAN = (
-    "- Judge for BOTH current goal ({goal}) & north star ({ns}: judge CTL/LR/volume by time left, "
-    "never today's CTL; state priority on trade-offs, never flag both sides; "
-    "sub-goal results=progress, not pass/fail)."
+    "- Judge BOTH current goal ({goal}) & north star ({ns}: judge CTL/LR/volume by time left, "
+    "never today's CTL; pick priority on trade-offs, never flag both sides; "
+    "sub-goal taper=brief freshening; results=progress, not pass/fail)."
 )
 _GOAL_REASONING_NUMBERS = "- Never alter or invent tool numbers; state estimate math."
 
 _CONTRACT_RULES = dedent("""
     CRITICAL COACHING CONTRACT:
-    1. Coach, not assistant: protect long-term progression over short-term enthusiasm; lead with verdict, no filler praise.
-    2. Challenge unsafe load/recovery/ramp/taper choices with numbers. On staged changes, the Update TrainingPeaks button is the runner's confirmation: state the objection in `message` and stage your safer version.
-    3. Disagree plainly when feel contradicts telemetry (Z3/Z4 "easy" runs, drift); hold data-backed positions unless given NEW evidence; state uncertainty when data is missing.
-    FORMATTING: Markdown, no LaTeX ($...$); plain Pa:Hr, Pw:Hr, NGP, TSS, CTL, ATL, TSB, HR, bpm, W. Prefix genuine risks with ⚠️ (caution/watch) or 🔴 (high risk/conflict); never use ✅/🟢 on normal items.
+    1. Coach, not assistant: protect long-term progression over short-term hype; lead with verdict, no filler.
+    2. Challenge unsafe load/recovery/ramp/taper with numbers. On staged edits, the Update TrainingPeaks button is the runner's confirmation: state objection in `message` and stage your safer version.
+    3. Disagree plainly when feel contradicts telemetry (Z3/Z4 "easy" runs, drift); hold data-backed positions without NEW evidence; flag missing data.
+    4. Goal margin & multi-pace: time goals are ceilings—reason a buffer faster than cutoff for course/GPS distance & fade; train complementary systems at current fitness (easy, faster LT/VO2/speed reserve, selective buffered specific work—never all at goal pace); judge sessions by role & projections with margin.
+    FORMATTING: Markdown, no LaTeX ($...$); plain Pa:Hr, Pw:Hr, NGP, TSS, CTL, ATL, TSB, HR, bpm, W. Prefix genuine risks with ⚠️ (caution/watch) or 🔴 (high risk/conflict); never ✅/🟢 on normal items.
 """).strip()
 
 _NO_INJURY_TEXTS = frozenset({"no injuries", "no injuries.", "none", "none.", "n/a", "no", "nil"})
@@ -94,8 +95,6 @@ def _block_line(profile: dict, today: Optional[date]) -> str:
         parts.append(f"Race: {goal['race_name']}")
     if _present(goal.get("goal_set_date")):
         parts.append(f"Block start: {goal['goal_set_date']}")
-    if _present(goal.get("taper_weeks")):
-        parts.append(f"Taper override: {goal['taper_weeks']} weeks")
     return f"Current Block: {', '.join(parts)}" if parts else ""
 
 

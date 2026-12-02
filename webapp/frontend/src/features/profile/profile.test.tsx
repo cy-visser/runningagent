@@ -32,6 +32,7 @@ describe("profile feature", () => {
     const locationInput = await screen.findByPlaceholderText(
       "Amsterdam, Netherlands",
     );
+    expect(screen.queryByText(/Taper/i)).not.toBeInTheDocument();
     fireEvent.change(locationInput, {
       target: { value: "Utrecht, Netherlands" },
     });
@@ -50,6 +51,9 @@ describe("profile feature", () => {
       }),
     );
     const payload = updateProfileSpy.mock.calls[0][0];
+    expect(payload).not.toHaveProperty("taper_weeks");
+    expect(payload.north_star).not.toHaveProperty("taper_weeks");
+    expect(payload.sub_goals[0]).not.toHaveProperty("taper_weeks");
     expect(payload.sub_goals[0].planned).toBe(true);
     expect(payload.sub_goals.slice(1).every((sg) => sg.planned === false)).toBe(true);
     expect(onProfileUpdated).toHaveBeenCalledWith(DEMO_PROFILE_RESPONSE);
@@ -113,6 +117,7 @@ describe("profile training times", () => {
       />,
     );
     expect(await screen.findByText("Run: Morning · Strength: Evening")).toBeInTheDocument();
+    expect(screen.queryByText(/Taper/i)).not.toBeInTheDocument();
   });
 
   it("allows clearing race goals via No Goal mode while staying ready", async () => {

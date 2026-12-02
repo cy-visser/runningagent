@@ -84,17 +84,30 @@ def test_profile_edit_round_trips_planned_flags():
     assert updates["planned"] is True
 
 
-def test_profile_edit_saves_training_times_and_deletes_the_legacy_strength_text():
+def test_profile_edit_saves_training_times_and_deletes_legacy_fields():
     existing = {"goal_type": "single", "training_goal": "Sub-3:20", "timeline": "2027-04-11",
-                "cross_training_strength": "2x cycling + 1x strength"}
+                "cross_training_strength": "2x cycling + 1x strength", "taper_weeks": 2.0}
     payload = ProfileUpdatePayload(goal_type="single", training_goal="Sub-3:20", timeline="2027-04-11",
                                    run_time_of_day="morning", strength_time_of_day="evening")
     updates, deleted = apply_profile_edit(existing, payload, today_iso="2026-11-11")
     assert (updates["run_time_of_day"], updates["strength_time_of_day"]) == ("morning", "evening")
-    assert "cross_training_strength" in deleted and "cross_training_strength" not in updates
+    assert {"cross_training_strength", "taper_weeks"} <= set(deleted)
+    assert "cross_training_strength" not in updates and "taper_weeks" not in updates
 
     _, clean = apply_profile_edit({"goal_type": "single"}, payload, today_iso="2026-11-11")
-    assert "cross_training_strength" not in clean
+    assert "cross_training_strength" not in clean and "taper_weeks" not in clean
+
+    # Legacy taper_weeks inside north_star / sub_goals or extra incoming JSON keys are scrubbed on save
+    plan_payload = ProfileUpdatePayload.model_validate({
+        "goal_type": "plan",
+        "taper_weeks": 2.0,
+        "north_star": {"goal": "Sub-3:15 Marathon", "race_date": "2028-04-23", "taper_weeks": 3.0},
+        "sub_goals": [{"goal": "Sub-21 5K", "start_date": "2026-11-30", "race_date": "2027-02-07", "taper_weeks": 1.0}],
+    })
+    plan_updates, plan_deleted = apply_profile_edit({"goal_type": "plan", "taper_weeks": 2.0}, plan_payload, today_iso="2026-11-11")
+    assert "taper_weeks" in plan_deleted and "taper_weeks" not in plan_updates
+    assert "taper_weeks" not in plan_updates["north_star"]
+    assert "taper_weeks" not in plan_updates["sub_goals"][0]
 
     with pytest.raises(ValidationError):
         ProfileUpdatePayload(goal_type="single", training_goal="Sub-3:20", timeline="2027-04-11",
@@ -124,3 +137,32 @@ def test_profile_store_hides_internal_coordinates():
     _, clean = asyncio.run(store.get_clean_profile("cyrille@example.com"))
     assert "latitude" not in clean and "longitude" not in clean
     assert clean["training_goal"] == "Sub-3:20 Marathon"
+
+
+def test_summarize_profile_exposes_active_start_date_for_planned_blocks():
+    from datetime import date
+    from app.profile_model import summarize_profile
+
+    summary = summarize_profile(
+        {
+            "firstname": "Cyrille",
+            "lastname": "Visser",
+            "goal_type": "plan",
+            "north_star": {"goal": "Sub-3:20 Marathon", "race_date": "2028-04-23", "planned": False},
+            "sub_goals": [
+                {
+                    "goal": "Sub-21 5K",
+                    "race_name": "5k Twiskemolenloop",
+                    "start_date": "2026-11-30",
+                    "race_date": "2027-02-07",
+                    "planned": True,
+                }
+            ],
+        },
+        today=date(2026, 12, 2),
+    )
+    assert summary is not None
+    assert summary["active_goal"] == "Sub-21 5K"
+    assert summary["active_goal_planned"] is True
+    assert summary["active_start_date"] == "2026-11-30"
+    assert summary["active_date"] == "2027-02-07"

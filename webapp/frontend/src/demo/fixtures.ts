@@ -192,7 +192,6 @@ export const DEMO_PROFILE_RESPONSE: ProfileResponse = {
       race_name: "NN Marathon Rotterdam",
       start_date: "2027-01-04",
       race_date: "2027-04-11",
-      taper_weeks: 3,
     },
     sub_goals: [
       {
@@ -200,7 +199,6 @@ export const DEMO_PROFILE_RESPONSE: ProfileResponse = {
         race_name: "Zevenheuvelenloop Warm-Up 10K",
         start_date: "2026-09-15",
         race_date: "2026-10-18",
-        taper_weeks: 1,
         result: "39:12 (chip) — strong negative split",
       },
       {
@@ -208,7 +206,6 @@ export const DEMO_PROFILE_RESPONSE: ProfileResponse = {
         race_name: "CPC Loop Den Haag",
         start_date: "2026-10-26",
         race_date: "2027-03-14",
-        taper_weeks: 1.5,
         result: null,
       },
     ],
@@ -717,7 +714,7 @@ export const DEMO_WORKOUT_DATA: WorkoutReportData = {
     { key: "pace", label: "NGP", value: "4:49", unit: "/km" },
     { key: "hr", label: "Avg HR", value: "152", unit: "bpm", sub: "max 176" },
     { key: "tss", label: "rTSS", value: "92" },
-    { key: "decoupling", label: "Pa:Hr", value: "3.1", unit: "%" },
+    { key: "decoupling", label: "Pa:Hr", value: "3.1", unit: "%", sub: "work block" },
   ],
   running_dynamics: {
     cadence_spm: 178,

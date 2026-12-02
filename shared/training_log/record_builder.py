@@ -15,11 +15,9 @@ from ..units import as_float, pace_seconds
 from ..workout_structure import (
     Alignment,
     align_laps,
+    effective_decoupling,
     flatten_structure,
     has_structure,
-    pa_hr_window,
-    series_end,
-    windowed_decoupling,
 )
 
 # Goal-independent run classification.
@@ -195,8 +193,8 @@ def build_training_record(b: WorkoutBundle, now: datetime) -> Optional[dict]:
     structured = meta.get("structured_workout")
     alignment = align_structure(structured, raw_laps)
     intervals = work_intervals(alignment, (structured or {}).get("primaryIntensityMetric"), lthr)
-    window = pa_hr_window(series_end(b.series, raw_laps), alignment)
-    session_dec = windowed_decoupling(b.series, raw_laps, *window, sport)[0] if window else None
+    eff_dec = effective_decoupling(b.series, raw_laps, sport, alignment, structured)
+    session_dec = eff_dec.value if eff_dec is not None else None
     dynamics = extract_session_dynamics(b.series, raw_laps, analysis.get("dataChannels"))
     late_drift = compute_late_run_drift(b.series, raw_laps, alignment)
     record.update({

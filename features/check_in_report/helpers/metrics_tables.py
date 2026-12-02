@@ -71,8 +71,9 @@ def format_fitness_pmc(
 
     if in_taper:
         to_race = f", {weeks_rem:g} wk to race" if weeks_rem is not None else ""
+        taper_label = f"{round(taper_weeks * 7)}d taper" if taper_weeks < 1.0 else f"{taper_weeks:g} wk taper"
         ramp_str = (
-            f" | taper phase ({taper_weeks:g} wk taper{to_race}): peak CTL banked `{progress_ctl}`, "
+            f" | taper phase ({taper_label}{to_race}): peak CTL banked `{progress_ctl}`, "
             f"now `{ctl_end}`; TSB `{tsb_end:+.1f}`, ATL `{atl_end}`"
         )
     elif req_ramp is not None and req_ramp <= 0:

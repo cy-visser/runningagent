@@ -8,10 +8,16 @@ from .units import as_float, fmt_clock, to_km
 
 # Every session: skip the first 5 minutes (time HR needs to settle).
 PA_HR_SKIP_S = 300
-# No decoupling value for windows shorter than this (too noisy).
+# No decoupling value for steady session windows shorter than this (too noisy).
 MIN_DECOUPLING_WINDOW_S = 20 * 60
+# Per-block decoupling minimum for aligned structured work blocks.
+MIN_WORK_BLOCK_S = 8 * 60
 # Time-series points slower than this are stops/walks and are excluded (km/h).
 MIN_RUN_SPEED_KPH = 3.0
+
+# Neuromuscular strides block detection (excluded from aerobic decoupling blocks).
+_STRIDE_MAX_S, _STRIDE_MAX_M = 30.0, 150.0
+_STRIDE_MIN_PCT, _STRIDE_MIN_REPS = 100.0, 3
 
 # Lap <-> step matching tolerances.
 TIME_TOL_ABS_S, TIME_TOL_REL = 10.0, 0.10
@@ -19,7 +25,7 @@ DIST_TOL_ABS_M, DIST_TOL_REL = 50.0, 0.05
 
 _TIME_UNITS = {"second": 1.0, "minute": 60.0, "hour": 3600.0}
 _DIST_UNITS = {"meter": 1.0, "kilometer": 1000.0, "mile": 1609.344}
-WARMUP_INTENSITY, COOLDOWN_INTENSITY = "warmup", "cooldown"
+WARMUP_INTENSITY, COOLDOWN_INTENSITY, REST_INTENSITY = "warmup", "cooldown", "rest"
 
 
 @dataclass
@@ -56,6 +62,26 @@ class ExecutedStep:
 class Alignment:
     steps: list[ExecutedStep]
     extra_laps: list[dict] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class WorkBlockDecoupling:
+    block: int
+    steps: list[ExecutedStep]
+    t0: float
+    t1: float
+    duration_s: float
+    value: float
+    source: str
+
+
+@dataclass(frozen=True)
+class EffectiveDecoupling:
+    value: float
+    scope: str                 # "session" | "work_block" | "work_blocks"
+    sub: Optional[str]         # None | "work block" | "N work blocks"
+    label: str                 # formatted label for Totals:
+    blocks: tuple[WorkBlockDecoupling, ...] = ()
 
 
 def has_structure(structured_workout: Any) -> bool:
@@ -277,17 +303,139 @@ def decoupling_label(sport: Optional[str], t0: float, t1: float, source: str = "
     return f"{name} ({fmt_clock(t0)} → {fmt_clock(t1)}, {round((t1 - t0) / 60)} min{via})"
 
 
-def session_decoupling(
-    series: Optional[list[dict]], laps: Optional[list[dict]], sport: Optional[str],
+def _is_strides_execs(execs: list[ExecutedStep]) -> bool:
+    """True for neuromuscular stride blocks (named 'stride', or >= 3 short fast bursts)."""
+    if not execs:
+        return False
+    if any("stride" in e.step.name.lower() for e in execs):
+        return True
+    if execs[0].step.block_reps < _STRIDE_MIN_REPS:
+        return False
+    actives = [e.step for e in execs if e.step.intensity == "active"]
+    if not actives:
+        return False
+    return all(
+        ((s.length_s is not None and s.length_s <= _STRIDE_MAX_S)
+         or (s.length_m is not None and s.length_m <= _STRIDE_MAX_M))
+        and s.target_lo is not None and s.target_lo >= _STRIDE_MIN_PCT
+        for s in actives
+    )
+
+
+def work_block_decouplings(
+    series: Optional[list[dict]], alignment: Optional[Alignment], sport: Optional[str]
+) -> list[WorkBlockDecoupling]:
+    """Per-block decoupling for aligned work blocks >= MIN_WORK_BLOCK_S (excl. warmup/cooldown/rest/strides)."""
+    if alignment is None:
+        return []
+    blocks: dict[int, list[ExecutedStep]] = {}
+    for e in alignment.steps:
+        blocks.setdefault(e.step.block, []).append(e)
+    out: list[WorkBlockDecoupling] = []
+    for b, execs in blocks.items():
+        if all(e.step.intensity in (WARMUP_INTENSITY, COOLDOWN_INTENSITY, REST_INTENSITY) for e in execs):
+            continue
+        if _is_strides_execs(execs):
+            continue
+        t0, t1 = max(execs[0].start, float(PA_HR_SKIP_S)), execs[-1].end
+        if t1 - t0 < MIN_WORK_BLOCK_S:
+            continue
+        value, source = windowed_decoupling(series, [l for e in execs for l in e.laps], t0, t1, sport)
+        if value is not None:
+            out.append(
+                WorkBlockDecoupling(
+                    block=b, steps=execs, t0=t0, t1=t1, duration_s=t1 - t0, value=value, source=source
+                )
+            )
+    return out
+
+
+def is_steady_structure(structured_workout: Any) -> bool:
+    """True when there is no builder structure or it prescribes a single steady intensity without intervals/WU/CD."""
+    if not has_structure(structured_workout):
+        return True
+    steps = flatten_structure(structured_workout)
+    if not steps:
+        return True
+    if any(
+        s.intensity in (WARMUP_INTENSITY, COOLDOWN_INTENSITY, REST_INTENSITY) or s.block_reps > 1
+        for s in steps
+    ):
+        return False
+    targets = {(s.target_lo, s.target_hi) for s in steps if s.target_lo is not None or s.target_hi is not None}
+    return len(targets) <= 1
+
+
+def effective_decoupling(
+    series: Optional[list[dict]],
+    laps: Optional[list[dict]],
+    sport: Optional[str],
     alignment: Optional[Alignment] = None,
-) -> Optional[str]:
-    """'Pa:Hr (15:42 → 1:01:41, 46 min): 6.5%' or '' when not computable; None when no data at all."""
+    structured_workout: Any = None,
+) -> Optional[EffectiveDecoupling]:
+    """Unified headline Pa:Hr / Pw:Hr used by the web overview tile, LLM Totals:, and training_log."""
     if not series and not laps:
         return None
-    window = pa_hr_window(series_end(series, laps), alignment)
+    name = "Pw:Hr" if sport_family(sport) == "bike" else "Pa:Hr"
+
+    if alignment is not None:
+        only = alignment.steps[0] if len(alignment.steps) == 1 else None
+        if (
+            only is not None
+            and only.step.block_reps == 1
+            and only.step.intensity not in (WARMUP_INTENSITY, COOLDOWN_INTENSITY, REST_INTENSITY)
+        ):
+            t0, t1 = max(only.start, float(PA_HR_SKIP_S)), only.end
+            if t1 - t0 < MIN_DECOUPLING_WINDOW_S:
+                return None
+            val, source = windowed_decoupling(series, only.laps, t0, t1, sport)
+            if val is None:
+                return None
+            b0 = WorkBlockDecoupling(
+                block=only.step.block, steps=alignment.steps, t0=t0, t1=t1, duration_s=t1 - t0, value=val, source=source
+            )
+            return EffectiveDecoupling(
+                value=val, scope="session", sub=None, label=decoupling_label(sport, t0, t1, source), blocks=(b0,)
+            )
+
+        wblocks = work_block_decouplings(series, alignment, sport)
+        if not wblocks:
+            return None
+        if len(wblocks) == 1:
+            b0 = wblocks[0]
+            via = ", from laps" if b0.source == "laps" else ""
+            label = f"{name} (work block, {fmt_clock(b0.t0)} → {fmt_clock(b0.t1)}, {round(b0.duration_s / 60)} min{via})"
+            return EffectiveDecoupling(value=b0.value, scope="work_block", sub="work block", label=label, blocks=(b0,))
+
+        total_dur = sum(b.duration_s for b in wblocks)
+        weighted = round(sum(b.value * b.duration_s for b in wblocks) / total_dur, 1)
+        via = ", from laps" if any(b.source == "laps" for b in wblocks) else ""
+        sub = f"{len(wblocks)} work blocks"
+        label = f"{name} ({sub}, {round(total_dur / 60)} min weighted{via})"
+        return EffectiveDecoupling(value=weighted, scope="work_blocks", sub=sub, label=label, blocks=tuple(wblocks))
+
+    if not is_steady_structure(structured_workout):
+        return None
+    window = pa_hr_window(series_end(series, laps), None)
     if not window:
-        return ""
+        return None
     value, source = windowed_decoupling(series, laps, *window, sport)
     if value is None:
+        return None
+    return EffectiveDecoupling(value=value, scope="session", sub=None, label=decoupling_label(sport, *window, source))
+
+
+def session_decoupling(
+    series: Optional[list[dict]],
+    laps: Optional[list[dict]],
+    sport: Optional[str],
+    alignment: Optional[Alignment] = None,
+    structured_workout: Any = None,
+) -> Optional[str]:
+    """Formatted headline decoupling line for Totals:, '' when omitted, or None when no data at all."""
+    if not series and not laps:
+        return None
+    eff = effective_decoupling(series, laps, sport, alignment, structured_workout)
+    if eff is None:
         return ""
-    return f"{decoupling_label(sport, *window, source)}: {value}%"
+    return f"{eff.label}: {eff.value}%"

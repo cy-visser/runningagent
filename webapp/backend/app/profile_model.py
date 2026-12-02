@@ -12,8 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 _RACE_TIME_RE = re.compile(r"^(?:(\d{1,2}):)?(\d{1,3}):(\d{2})$")
 # Mirrors running_coach/shared/training_times.py: preferred part of the day to run / do strength.
 TimeOfDay = Literal["morning", "afternoon", "evening"]
-# Free-text profile field replaced by run_time_of_day / strength_time_of_day; deleted on every save.
-LEGACY_PROFILE_FIELDS = ("cross_training_strength",)
+# Legacy profile fields deleted on every save.
+LEGACY_PROFILE_FIELDS = ("cross_training_strength", "taper_weeks")
 
 
 def parse_race_time(raw: Optional[str]) -> tuple[str, int]:
@@ -56,7 +56,6 @@ class SubGoalInput(BaseModel):
     race_name: Optional[str] = Field(default=None, max_length=160)
     start_date: str
     race_date: str
-    taper_weeks: Optional[float] = Field(default=None, ge=0.5, le=6.0)
     planned: bool = False
 
     @model_validator(mode="after")
@@ -77,7 +76,6 @@ class NorthStarInput(BaseModel):
     race_name: Optional[str] = Field(default=None, max_length=160)
     start_date: Optional[str] = None
     race_date: str
-    taper_weeks: Optional[float] = Field(default=None, ge=0.5, le=6.0)
     planned: bool = False
 
     @model_validator(mode="after")
@@ -160,7 +158,6 @@ class ProfileUpdatePayload(BaseModel):
     goal_type: Literal["single", "plan", "none"]
     training_goal: Optional[str] = Field(default=None, max_length=160)
     timeline: Optional[str] = None
-    taper_weeks: Optional[float] = Field(default=None, ge=0.5, le=6.0)
     planned: bool = False  # single goal: its training plan is already in TrainingPeaks
     north_star: Optional[NorthStarInput] = None
     sub_goals: list[SubGoalInput] = Field(default_factory=list)
@@ -178,7 +175,6 @@ class ProfileUpdatePayload(BaseModel):
         if self.goal_type == "none":
             self.training_goal = None
             self.timeline = None
-            self.taper_weeks = None
             self.planned = False
             self.north_star = None
             self.sub_goals = []
@@ -278,7 +274,6 @@ def apply_profile_edit(
     if edit.goal_type == "none":
         updates["training_goal"] = None
         updates["timeline"] = None
-        updates["taper_weeks"] = None
         for cleared in ("north_star", "sub_goals", "planned", "goal_set_date"):
             if cleared in existing:
                 delete_fields.append(cleared)
@@ -290,7 +285,6 @@ def apply_profile_edit(
         )
         updates["training_goal"] = edit.training_goal
         updates["timeline"] = edit.timeline
-        updates["taper_weeks"] = edit.taper_weeks
         updates["planned"] = edit.planned
         if goal_changed or not existing.get("goal_set_date"):
             updates["goal_set_date"] = today_str
@@ -311,7 +305,6 @@ def apply_profile_edit(
                 "race_name": sg.race_name,
                 "start_date": sg.start_date,
                 "race_date": sg.race_date,
-                "taper_weeks": sg.taper_weeks,
                 "result": saved_results.get(_sub_goal_key(sg.goal, sg.race_date)),
                 "planned": sg.planned,
             }
@@ -322,13 +315,11 @@ def apply_profile_edit(
             "race_name": edit.north_star.race_name,
             "start_date": edit.north_star.start_date,
             "race_date": edit.north_star.race_date,
-            "taper_weeks": edit.north_star.taper_weeks if edit.north_star.taper_weeks is not None else edit.taper_weeks,
             "planned": edit.north_star.planned,
         }
         updates["sub_goals"] = sub_goal_docs
         updates["training_goal"] = None
         updates["timeline"] = None
-        updates["taper_weeks"] = None
         if "planned" in existing:
             delete_fields.append("planned")
         if not existing.get("goal_set_date"):
@@ -472,6 +463,7 @@ def summarize_profile(profile: Optional[dict[str, Any]], today: Optional[date] =
         "active_goal_planned": bool(active.get("planned")),
         "has_active_race_goal": resolved["status"] == "ok",
         "active_race_name": active.get("race_name"),
+        "active_start_date": active.get("start_date"),
         "active_date": active.get("race_date"),
         "weeks_remaining": active.get("weeks_remaining"),
         "north_star": resolved["north_star"],

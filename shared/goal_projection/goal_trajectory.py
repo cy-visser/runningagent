@@ -4,14 +4,13 @@ from typing import Any, Optional
 
 from ..dates import get_today_date, parse_date
 from ..goal_distance import goal_distance_key, resolve_target_peak_ctl
-from ..goal_plan import current_goal
+from ..goal_plan import KIND_SUB_GOAL, current_goal
 from ..tp_payloads import parse_mcp_response
 
 logger = logging.getLogger(__name__)
 
-# Pre-race taper excluded from the CTL build window. Distance defaults follow
-# common practice (Pfitzinger / Daniels / Hudson); TAPER_WEEKS is the fallback
-# when the goal distance is unknown. A profile `taper_weeks` overrides both.
+# Internal PMC taper window excluded from CTL build projections (Check-in / Race Predictor / Trend).
+# Stepping-stone `sub_goal` blocks halve the main-goal window so PMC build doesn't stop weeks early.
 TAPER_WEEKS = 2.0
 TAPER_WEEKS_BY_DISTANCE = {
     "ultra": 3.0,
@@ -46,17 +45,10 @@ def peak_ctl(daily_pmc: Optional[list[dict]], start: Any, end: Any) -> Optional[
     return best
 
 
-def resolve_taper_weeks(goal_text: Optional[str], override: Any = None) -> float:
-    """Taper length in weeks: a valid profile override, else the goal-distance default."""
-    if override not in (None, ""):
-        try:
-            value = float(override)
-            if value >= 0:
-                return value
-        except (TypeError, ValueError):
-            pass
-        logger.warning("Ignoring invalid taper_weeks '%s'", override)
-    return TAPER_WEEKS_BY_DISTANCE.get(goal_distance_key(goal_text or ""), TAPER_WEEKS)
+def resolve_taper_weeks(goal_text: Optional[str], kind: Optional[str] = None) -> float:
+    """Internal PMC taper window (weeks) excluded from CTL build projections."""
+    base = TAPER_WEEKS_BY_DISTANCE.get(goal_distance_key(goal_text or ""), TAPER_WEEKS)
+    return round(base * 0.5, 2) if kind == KIND_SUB_GOAL else base
 
 
 def evaluate_goal_trajectory(
@@ -75,7 +67,7 @@ def evaluate_goal_trajectory(
     timeline_str = profile.get("timeline")
 
     target_peak_ctl, ref_range = resolve_target_peak_ctl(profile.get("training_goal"))
-    taper_weeks = resolve_taper_weeks(profile.get("training_goal"), profile.get("taper_weeks"))
+    taper_weeks = resolve_taper_weeks(profile.get("training_goal"), profile.get("kind"))
 
     weeks_remaining = None
     build_weeks = None

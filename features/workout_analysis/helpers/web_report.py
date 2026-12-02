@@ -19,7 +19,7 @@ from ....shared.running_dynamics import (
 from ....shared.session_state import WORKOUT_REPORT_STATE_KEY
 from ....shared.units import as_float, pace_seconds, to_km
 from ....shared.web_report_payload import REPORT_DATA_VERSION, iso_or_none, round_or_none
-from ....shared.workout_structure import pa_hr_window, series_end, windowed_decoupling
+from ....shared.workout_structure import EffectiveDecoupling, effective_decoupling
 from .workout_summary_text import _clean, _get_metric_unit, _get_metric_val
 
 MAX_TILES = 6
@@ -72,7 +72,9 @@ def _tile(key: str, label: str, value: Optional[str], unit: str = "", sub: Optio
     return {"key": key, "label": label, "value": value, "unit": unit, "sub": sub}
 
 
-def _tiles(data: dict, meta_metrics: dict, sport: Optional[str], decoupling: Optional[float]) -> list[dict]:
+def _tiles(
+    data: dict, meta_metrics: dict, sport: Optional[str], decoupling: Optional[EffectiveDecoupling]
+) -> list[dict]:
     """Headline metrics, sport-aware, in display order; missing values are skipped."""
     totals = data.get("totals") or {}
     if not isinstance(totals, dict):
@@ -110,7 +112,8 @@ def _tiles(data: dict, meta_metrics: dict, sport: Optional[str], decoupling: Opt
     tss_tile = _tile("tss", tss_kind, _num(tss))
     dec_tile = _tile(
         "decoupling", "Pw:Hr" if family == "bike" else "Pa:Hr",
-        f"{decoupling:.1f}" if decoupling is not None else None, "%",
+        f"{decoupling.value:.1f}" if decoupling is not None else None, "%",
+        decoupling.sub if decoupling is not None else None,
     )
     cad_tile = _tile("cadence", "Cadence", _num(cadence), "rpm" if family == "bike" else "spm")
 
@@ -127,14 +130,6 @@ def _tiles(data: dict, meta_metrics: dict, sport: Optional[str], decoupling: Opt
         pace = _tile("pace", "NGP", ngp, "/km") or _tile("pace", "Avg pace", avg, "/km")
         ordered = [*common, pace, hr_tile, tss_tile, dec_tile, cad_tile]
     return [t for t in ordered if t][:MAX_TILES]
-
-
-def _decoupling(series: Optional[list[dict]], laps: list[dict], sport: Optional[str], alignment: Any) -> Optional[float]:
-    """The same windowed Pa:Hr / Pw:Hr value the coach sees (first minutes and warm-up/cool-down excluded)."""
-    if not series and not laps:
-        return None
-    window = pa_hr_window(series_end(series, laps), alignment)
-    return windowed_decoupling(series, laps, *window, sport)[0] if window else None
 
 
 def _elevation(data: dict, series: Optional[list[dict]]) -> Optional[dict]:
@@ -320,7 +315,10 @@ def workout_report_data(
         "start_time": _local_time(local_start),
         "location": _location(profile, start_position),
         "structured": bool(structured),
-        "tiles": _tiles(data, meta_metrics, sport, _decoupling(series, laps, sport, alignment)),
+        "tiles": _tiles(
+            data, meta_metrics, sport,
+            effective_decoupling(series, laps, sport, alignment, meta.get("structured_workout")),
+        ),
         "running_dynamics": _running_dynamics_payload(
             family, data, series, laps, alignment, running_dynamics, late_drift,
         ),

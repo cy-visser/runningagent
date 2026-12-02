@@ -7,7 +7,7 @@ description: 14d-back/7d-ahead execution, recovery, CTL/LT & readiness check-in.
 
 ## Protocol
 - Judge intensity discipline, weekly km ramp vs CTL/held volume (cutbacks/returns are normal; never flag `Partial week`), `TSB` + HRV/RHR/sleep (`5d vs 28d`) + weather/notes, and **Running Dynamics** (signal-only: mention only on meaningful GCT/VR shifts or `2+`/key-run fade).
-- Weigh **LT1/LT2 pace** (`extrapolated` = lower confidence), CTL build vs taper freshness, and **Projection** (`Today -> Race day`). If a finished sub-goal shows `missing`, ask how it went.
+- Weigh **LT1/LT2 pace** (`extrapolated` = lower confidence), CTL build vs taper freshness, and **Projection** (`Today -> Race day`, nominal km—weigh margin). If a finished sub-goal shows `missing`, ask how it went.
 
 ## Output (`<= 170 words`, no tables, cite numbers to back judgements)
 1. `### 🎯 Goal Trajectory Status`: 1-2 sentences with verdict (**On Track** / **Build Focus Needed** / **Adjustment Recommended**) + CTL, ramp/taper, and projection vs goal.

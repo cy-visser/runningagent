@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 from ....shared.calendar_notes import truncate_note
 from ....shared.dates import iso_date, monday_of, parse_date
-from ....shared.goal_plan import blocks, current_goal, race_day
+from ....shared.goal_plan import KIND_NORTH_STAR, KIND_SUB_GOAL, blocks, current_goal, north_star, race_day
 from ....shared.long_run_facts import (
     LONG_RUN_HISTORY_WEEKS,
     format_history,
@@ -26,13 +26,27 @@ NOTE_CHARS = 60
 _SPORT_SHORT = {"Run": "Run", "Bike": "Bike", "Strength": "Str"}
 
 
+def _goal_role_tag(profile: dict, goal: dict) -> str:
+    kind = goal.get("kind")
+    if kind == KIND_SUB_GOAL:
+        ns = north_star(profile)
+        if ns and ns.get("training_goal"):
+            ns_when = f" on {ns['timeline']}" if ns.get("timeline") else ""
+            return f" (stepping-stone sub-goal -> North Star {ns['training_goal']}{ns_when})"
+        return " (stepping-stone sub-goal)"
+    if kind == KIND_NORTH_STAR:
+        return " (North Star destination A-race)"
+    return " (main goal A-race)"
+
+
 def _goal_lines(profile: dict, start: date, end: date) -> list[str]:
     goal = current_goal(profile, end)
     lines = []
     if goal.get("training_goal"):
         race = race_day(goal)
         weeks = f", race in W{(monday_of(race) - monday_of(start)).days // 7 + 1}" if race else ""
-        lines.append(f"Target block: {goal['training_goal']} on {goal.get('timeline') or 'unset date'}{weeks}")
+        role = _goal_role_tag(profile, goal)
+        lines.append(f"Target block: {goal['training_goal']} on {goal.get('timeline') or 'unset date'}{role}{weeks}")
     races = [b for b in blocks(profile) if (d := race_day(b)) and start <= d <= end and d != race_day(goal)]
     if races:
         lines.append("Sub-races in window: " + " · ".join(f"{b['timeline']} {b['training_goal']}" for b in races))

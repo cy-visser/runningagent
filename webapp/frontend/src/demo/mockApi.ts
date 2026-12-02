@@ -75,7 +75,6 @@ export async function demoUpdateProfile(
   if (payload.goal_type === "none") {
     updated.profile.training_goal = null;
     updated.profile.timeline = null;
-    updated.profile.taper_weeks = null;
     updated.profile.planned = false;
     updated.profile.north_star = null;
     updated.profile.sub_goals = [];
@@ -102,7 +101,6 @@ export async function demoUpdateProfile(
   } else if (payload.goal_type === "single") {
     updated.profile.training_goal = payload.training_goal ?? null;
     updated.profile.timeline = payload.timeline ?? null;
-    updated.profile.taper_weeks = payload.taper_weeks ?? null;
     updated.profile.planned = payload.planned ?? false;
     updated.profile.north_star = null;
     updated.profile.sub_goals = [];

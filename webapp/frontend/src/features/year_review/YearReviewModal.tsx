@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { fetchYearReview, refreshYearReview } from "../../shared/api";
 import { formatDuration, formatShortDate } from "../../shared/format";
+import { LazyChartBoundary, lazyWithRetry } from "../../shared/LazyChartBoundary";
 import { StatusBadge, directionFromArrow } from "../../shared/RichMarkdown";
 import type {
   YearReviewData,
@@ -27,7 +28,7 @@ import type {
 } from "../../shared/types";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 
-const YearReviewChart = lazy(() => import("./YearReviewChart"));
+const YearReviewChart = lazyWithRetry(() => import("./YearReviewChart"));
 
 interface YearReviewModalProps {
   open: boolean;
@@ -695,13 +696,13 @@ export function YearReviewModal({
               </div>
 
               {/* 2. Flagship Calendar-Year Volume & CTL Chart */}
-              <Suspense
+              <LazyChartBoundary
                 fallback={
                   <div className="h-72 rounded-2xl border border-slate-200 animate-shimmer" />
                 }
               >
                 <YearReviewChart year={doc.year} monthly={doc.monthly} weekly={doc.weekly} />
-              </Suspense>
+              </LazyChartBoundary>
 
               {/* 3. Main Races */}
               <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-card space-y-3">

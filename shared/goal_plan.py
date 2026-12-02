@@ -48,7 +48,6 @@ def _block(kind: str, data: dict, index: Optional[int] = None, start: Optional[s
         "race_name": data.get("race_name"),
         "goal_set_date": start or data.get("start_date"),
         "timeline": data.get("race_date"),
-        "taper_weeks": data.get("taper_weeks"),
         "result": data.get("result"),
         "planned": bool(data.get("planned")),
     }
@@ -85,7 +84,6 @@ def _single_goal(profile: dict) -> dict:
             "race_name": None,
             "goal_set_date": None,
             "timeline": None,
-            "taper_weeks": None,
             "result": None,
             "planned": False,
         }
@@ -96,7 +94,6 @@ def _single_goal(profile: dict) -> dict:
         "race_name": profile.get("race_name"),
         "goal_set_date": profile.get("goal_set_date"),
         "timeline": profile.get("timeline"),
-        "taper_weeks": profile.get("taper_weeks"),
         "result": None,
         "planned": bool(profile.get("planned")),
     }

@@ -1,10 +1,8 @@
-import { Suspense, lazy } from "react";
 import { CalendarCheck, Scale } from "lucide-react";
 import { formatShortDate } from "../../shared/format";
 import type { AuditReportData } from "../../shared/types";
 import { RichMarkdown, StatusBadge } from "../../shared/RichMarkdown";
-
-const AuditCharts = lazy(() => import("./AuditCharts"));
+import AuditCharts from "./AuditCharts";
 
 interface AuditReportProps {
   data: AuditReportData;
@@ -61,13 +59,7 @@ export function AuditReport({ data, markdown }: AuditReportProps) {
       </div>
 
       {/* Weekly schedule calendar */}
-      <Suspense
-        fallback={
-          <div className="h-96 rounded-2xl border border-slate-200 animate-shimmer" />
-        }
-      >
-        <AuditCharts weeks={data.weeks} />
-      </Suspense>
+      <AuditCharts weeks={data.weeks} />
 
       {/* Coaching Evaluation */}
       {markdown && (

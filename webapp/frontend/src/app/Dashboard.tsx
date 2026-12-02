@@ -24,8 +24,10 @@ import type {
 } from "../shared/types";
 import { ChatFeed, type PlanApplying } from "./ChatFeed";
 
-/** Maximum audit horizon (in ISO weeks, starting Monday of the current week) when a goal race is set. */
+/** Default audit horizon (in ISO weeks) when a goal block is not yet planned in TrainingPeaks. */
 export const AUDIT_MAX_WEEKS = 4;
+/** Maximum horizon (in ISO weeks) audited in one click when the active goal block is already planned. */
+export const AUDIT_PLANNED_BLOCK_MAX_WEEKS = 24;
 
 export interface AuditAction {
   title: string;
@@ -45,13 +47,18 @@ function localIsoDate(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+function parseLocalIso(iso: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+
 function addDays(d: Date, days: number): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
 }
 
 /**
- * Audit card config. With an upcoming goal race the audit runs from Monday of the current week
- * until race day (capped at AUDIT_MAX_WEEKS weeks); otherwise it audits the current week.
+ * Audit card config. When the active goal block is planned (up to 24 weeks), audits the entire
+ * remaining block until race day via deterministic quick action; otherwise caps at 4 weeks.
  */
 export function auditPlanAction(
   summary: ProfileSummary | null | undefined,
@@ -69,12 +76,35 @@ export function auditPlanAction(
   }
 
   const monday = addDays(now, -((now.getDay() + 6) % 7));
-  const start = localIsoDate(monday);
+  const mondayIso = localIsoDate(monday);
+  const rawStart = summary?.active_start_date?.slice(0, 10);
+  const start =
+    summary?.active_goal_planned &&
+    rawStart &&
+    /^\d{4}-\d{2}-\d{2}$/.test(rawStart) &&
+    rawStart > mondayIso &&
+    rawStart <= race
+      ? rawStart
+      : mondayIso;
+  const startObj = parseLocalIso(start) ?? monday;
   const capEnd = localIsoDate(addDays(monday, AUDIT_MAX_WEEKS * 7 - 1));
-  const capped = race > capEnd;
-  const end = capped ? capEnd : race;
+  const plannedCapEnd = localIsoDate(
+    addDays(startObj, AUDIT_PLANNED_BLOCK_MAX_WEEKS * 7 - 1),
+  );
   const goal = summary?.active_goal?.trim();
   const goalText = goal ? ` (${goal})` : "";
+
+  if (summary?.active_goal_planned && race > capEnd && race <= plannedCapEnd) {
+    return {
+      title: "Audit Plan – Current Block",
+      subtitle: `${formatShortDate(start)} → ${formatShortDate(race)}${goal ? ` · ${goal}` : ""}`,
+      prompt: `Audit my planned block from ${start} until my race on ${race}${goalText}.`,
+      action: { skill: "plan-audit", start_date: start, end_date: race },
+    };
+  }
+
+  const capped = race > capEnd;
+  const end = capped ? capEnd : race;
   const action: QuickAction = { skill: "plan-audit", start_date: start, end_date: end };
 
   if (capped) {

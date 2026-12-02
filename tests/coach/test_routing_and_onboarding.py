@@ -3,6 +3,7 @@
 import asyncio
 
 from running_coach.coach.onboarding import profile_creation
+from running_coach.coach.onboarding.onboarding_agent import OnboardingAnswers
 from running_coach.coach import profile_router
 from running_coach.shared.session_state import AUTH_EMAIL_STATE_KEY
 from running_coach.tests.fakes import EMAIL, FakeContext
@@ -67,6 +68,9 @@ def test_router_outcomes_profile_guards_and_sub_goal_result_preservation(runner)
     )
     assert [s["goal"] for s in merged["sub_goals"]] == ["Sub-21 5K", "Sub-43 10K"]
     assert merged["sub_goals"][0]["result"] == saved
+    assert "taper_weeks" not in OnboardingAnswers.model_fields
+    assert "taper_weeks" not in merged and "taper_weeks" not in merged["north_star"]
+    assert all("taper_weeks" not in s for s in merged["sub_goals"])
 
 
 def test_re_onboarding_drops_legacy_key_events_and_router_uses_parallel_email_cache(runner, monkeypatch):

@@ -37,6 +37,7 @@ export interface ProfileSummary {
   active_goal_planned?: boolean;
   has_active_race_goal?: boolean;
   active_race_name?: string | null;
+  active_start_date?: string | null;
   active_date?: string | null;
   weeks_remaining?: number | null;
   north_star?: NorthStarSummary | null;
@@ -59,7 +60,6 @@ export interface SubGoal {
   race_name?: string | null;
   start_date: string;
   race_date: string;
-  taper_weeks?: number | null;
   result?: string | null;
   /** Its training plan is already in TrainingPeaks. */
   planned?: boolean | null;
@@ -70,7 +70,6 @@ export interface NorthStarGoal {
   race_name?: string | null;
   start_date?: string | null;
   race_date: string;
-  taper_weeks?: number | null;
   planned?: boolean | null;
 }
 
@@ -106,7 +105,6 @@ export interface RunnerProfile {
   goal_type?: GoalMode | null;
   training_goal?: string | null;
   timeline?: string | null;
-  taper_weeks?: number | null;
   goal_set_date?: string | null;
   /** Single goal: its training plan is already in TrainingPeaks. */
   planned?: boolean | null;
@@ -135,7 +133,6 @@ export interface ProfileUpdatePayload {
   goal_type: GoalMode;
   training_goal?: string | null;
   timeline?: string | null;
-  taper_weeks?: number | null;
   planned?: boolean;
   north_star?: NorthStarGoal | null;
   sub_goals: Array<{
@@ -143,7 +140,6 @@ export interface ProfileUpdatePayload {
     race_name?: string | null;
     start_date: string;
     race_date: string;
-    taper_weeks?: number | null;
     planned?: boolean;
   }>;
   personal_records?: PersonalRecords | null;

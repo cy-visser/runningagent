@@ -18,7 +18,7 @@ from running_coach.coach.coaching.instruction import (
     build_profile_context,
     format_profile_summary,
 )
-from running_coach.coach.coaching.model_callbacks import apply_thinking_policy
+from running_coach.coach.coaching.model_callbacks import apply_thinking_policy, get_skill_instructions
 from running_coach.coach.coaching.profile_context import inject_profile_context
 from running_coach.coach.coaching.quick_actions import PLAN_INTAKE_STATE_KEY
 from running_coach.tests.fakes import FakeContext, PLAN_PROFILE, SINGLE_PROFILE
@@ -45,6 +45,7 @@ def test_coaching_instruction_notices_and_uniform_medium_thinking(runner):
     assert "GOAL REASONING" in plan_ctx and "- North star: Sub-3:15 Marathon" in plan_ctx
     assert "BOTH current goal" in plan_ctx and "Never alter or invent tool numbers" in plan_ctx
     assert "judge CTL/LR/volume by time left" in plan_ctx and "never today's CTL" in plan_ctx
+    assert "sub-goal taper=brief freshening" in plan_ctx and "Taper override" not in plan_ctx
     assert "never flag both sides" in plan_ctx
     assert "SUB-GOAL RACE DONE: sub goal Sub-21 5K was raced on 2026-10-20" in plan_ctx
     assert "Do not offer onboarding." in plan_ctx
@@ -83,6 +84,13 @@ def test_coaching_instruction_notices_and_uniform_medium_thinking(runner):
     assert "never use one as a lookup or re-call in the same turn" in plan_instr
     assert "Keep non-report replies <= 160 words" in plan_instr
     assert "never re-call on a shown day" in plan_instr
+    assert "Goal margin & multi-pace" in plan_instr
+    assert "reason a buffer faster than cutoff for course/GPS distance & fade" in plan_instr
+    assert "never all at goal pace" in plan_instr
+    assert "judge sessions by role & projections with margin" in plan_instr
+    assert "80/20" not in plan_instr and "80%" not in plan_instr
+    assert "never write paces yourself" not in get_skill_instructions("plan-builder")
+    assert "@M:SS" in get_skill_instructions("plan-builder")
     assert "trend-analysis" not in plan_instr and "fetch_trend_data" not in plan_instr
     assert "⚠️ (caution/watch) or 🔴 (high risk/conflict)" in plan_instr
 
@@ -130,7 +138,6 @@ def test_profile_summary_shows_training_times_and_stays_compact():
                 "race_name": "5k Twiskemolenloop",
                 "start_date": "2026-11-30",
                 "race_date": "2027-02-07",
-                "taper_weeks": 1.0,
                 "planned": True,
             },
             {"goal": "Sub-43 10K", "start_date": "2027-02-08", "race_date": "2027-03-21", "planned": True},

@@ -96,6 +96,11 @@ def create_app(
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         response.headers.setdefault("X-Frame-Options", "DENY")
+        if request.url.path.startswith("/assets/"):
+            if response.status_code in (200, 304):
+                response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
+            else:
+                response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     def _store(request: Request) -> ProfileStore:
@@ -541,12 +546,12 @@ def create_app(
 
         @app.get("/{full_path:path}")
         async def serve_spa(full_path: str) -> Response:
-            if full_path.startswith("api/"):
+            if full_path.startswith(("api/", "assets/")):
                 raise HTTPException(status_code=404, detail="Not found")
             candidate = (static_root / full_path).resolve()
             if full_path and candidate.is_file() and static_root.resolve() in candidate.parents:
-                return FileResponse(str(candidate))
-            return FileResponse(str(static_root / "index.html"))
+                return FileResponse(str(candidate), headers={"Cache-Control": "no-cache"})
+            return FileResponse(str(static_root / "index.html"), headers={"Cache-Control": "no-cache"})
 
     return app
 
