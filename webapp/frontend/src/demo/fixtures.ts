@@ -368,16 +368,16 @@ export const DEMO_CHECKIN_DATA: CheckinReportData = {
   },
 };
 
-export const DEMO_CHECKIN_MARKDOWN = `### 🎯 Goal Trajectory Status
+export const DEMO_CHECKIN_MARKDOWN = `### Goal Trajectory Status
 
 **On Track** — Chronic Training Load has climbed to **61.4 CTL**, requiring only **+0.78 CTL/wk** over the next 18.4 weeks, well inside the safe ramp. The projected **1:25:24** leaves a 36 s buffer at target CTL.
 
-### 🔍 Training Load & Adaptation Analysis
+### Training Load & Adaptation Analysis
 
 - **Intensity & Load:** 80/20 split held at **4 easy / 2 quality** (**73.5 km**, TSB **-4.8**) with easy runs cleanly below LT1 (141 bpm).
 - **Recovery & Tendon Watch:** HRV (**68 ms** ↑) and RHR (**46 bpm** →) confirm absorption; keep Friday strides on flat tarmac while on eccentric calf work.
 
-### 🚀 Top 2 Priorities for the Upcoming Week
+### Top 2 Priorities for the Upcoming Week
 1. **Hold Sunday's progressive long run at 22 km** with the final 5 km at 4:08–4:12/km (marathon-to-HM bridge effort).
 2. **Protect recovery ceiling:** keep easy days below 141 bpm so HRV stays at or above 66 ms.`;
 
@@ -568,7 +568,7 @@ export const DEMO_TREND_DATA: TrendReportData = {
   },
 };
 
-export const DEMO_TREND_MARKDOWN = `### 🎯 Next Block: Top 3
+export const DEMO_TREND_MARKDOWN = `### Next Block: Top 3
 1. **Progress steady build weeks from 73 to 80–85 km/wk (+2–3 km/wk with a down week every 4th week).**
    Why: 70+ km/wk held 3 consecutive weeks (4 weeks total) with HRV (+0.8%) and RHR (0.0 bpm) steady; 80 km/wk is +6.5 km/wk above current.
 2. **Step the long run from 24 to 26 km over the next 3 weeks and put 2×5 km at 4:05/km inside it every 10 days.**
@@ -576,7 +576,7 @@ export const DEMO_TREND_MARKDOWN = `### 🎯 Next Block: Top 3
 3. **Run threshold reps at 4:05/km instead of 4:08/km.**
    Why: The last threshold sessions hit the 4:08/km target on 100% of reps at 89% of LTHR with 2.5% Pa:Hr, so there is about 3 s/km of headroom.
 
-### 🧭 North Star
+### North Star
 1. **Keep one 26–28 km easy long run every third week from January.**
    Why: Current projection's north-star equivalent 3:01:33 (gap +3:33 slower) requires building aerobic durability beyond HM race distance.
 2. **Arrive at the north-star block start (2027-01-04) with CTL ≥ 65.**
@@ -760,7 +760,7 @@ export const DEMO_WORKOUT_MARKDOWN = `## Tempo 3x10' @ Threshold
 
 ---
 
-### 🎯 Execution & Physiological Assessment
+### Execution & Physiological Assessment
 
 #### Pacing & Quality Execution
 * **Threshold blocks:** All three 10' reps landed cleanly at **4:12, 4:14, and 4:15/km** (3 s/km spread, 3/3 inside the 4:10–4:20/km target) with crisp 178 spm cadence over +86 m rolling park terrain.
@@ -772,7 +772,7 @@ export const DEMO_WORKOUT_MARKDOWN = `## Tempo 3x10' @ Threshold
 
 ---
 
-### 🚀 Key Takeaways & Adjustments
+### Key Takeaways & Adjustments
 1. **Sub goal (Sub-1:26 HM):** Progress to **3x12' @ 4:10–4:18/km** next week, slowing the 2' float recoveries to **5:55–6:10/km** so HR drops below 140 bpm between reps.
 2. **North star (Sub-2:58 Marathon):** Keep Saturday's 24 km long run strictly Zone 2 (< 141 bpm) on flat tarmac to protect left Achilles recovery after today's 92 rTSS load.`;
 

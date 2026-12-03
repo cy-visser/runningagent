@@ -7,6 +7,7 @@ stores the set in session state; the web app shows it with an "Update TrainingPe
 """
 
 from datetime import date
+import re
 from typing import Any, Optional
 
 from ....shared.athlete_settings import sport_family, sport_thresholds
@@ -27,7 +28,8 @@ from ....shared.session_codes.session_codes import (
     code_sport,
     normalize as normalize_code,
 )
-from ....shared.strides import ensure_strides
+from ....shared.sports import RUN_SPORTS
+from ....shared.strides import ADDED, build_strides, ensure_strides, is_quality_run, strides_index
 from ....shared.units import as_float
 from ....shared.workout_builder import (
     builder_summary,
@@ -406,6 +408,8 @@ def resolve_changes(
             change["builder"] = BUILDER_MISSING
         if raw.get("strides") is False:
             change["strides"] = False  # the runner asked to drop strides: never keep or add them
+        elif raw.get("strides"):
+            change["strides"] = raw["strides"]
 
         workout_id = str(raw.get("workout_id") or "").strip()
         from_raw = str(raw.get("from_date_str") or "").strip()
@@ -585,6 +589,114 @@ def _show_current_builder(change: dict, detail: Optional[dict], thr: dict) -> No
         change.setdefault("structure_summary", summary)
 
 
+_HR_OR_ZONE_NOTE_RE = re.compile(
+    r"\s*\((?:HR\s*[<≤>≥=]?\s*\d+[^)]*|Z[1-5](?:\s*[-–]\s*Z?[1-5])?)\)",
+    re.IGNORECASE,
+)
+_STRIDE_SUFFIX_RE = re.compile(
+    r"\s*\+\s*(?:\d+\s*[x×]\s*\d+(?:\.\d+)?(?:\"|'|s|secs?|seconds?|m|meters?)?\s*)?strides\b.*$",
+    re.IGNORECASE,
+)
+_DIST_FIRST_STEADY_RE = re.compile(
+    r"^(?P<num>\d+(?:\.\d+)?)\s*(?P<u_km>k|kms?|kilometers?|kilometres?|mi|miles?)\s+"
+    r"(?:aerobic\s+)?(?P<kind>easy|recovery|long)\s+run$",
+    re.IGNORECASE,
+)
+_KIND_FIRST_STEADY_RE = re.compile(
+    r"^(?:aerobic\s+)?(?P<kind>easy|recovery|long)\s+run\s+"
+    r"(?P<num>\d+(?:\.\d+)?)\s*(?P<u_km>k|kms?|kilometers?|kilometres?|mi|miles?)$",
+    re.IGNORECASE,
+)
+_STEADY_TITLES = {"easy": "Easy Run", "recovery": "Recovery Run", "long": "Long Run"}
+
+
+def normalize_run_title(title: Any, *, force_steady_strides_suffix: bool = False) -> str:
+    """Normalizes Run titles ('10km Easy Run (HR <135) + 6x20s Strides' -> 'Easy Run 10 km + strides')
+    while leaving custom interval/workout names ('Pyramid Ladder', '2x(4x400m) Track Sets') untouched."""
+    raw = " ".join(str(title or "").split())
+    if not raw:
+        return raw
+    cleaned = _HR_OR_ZONE_NOTE_RE.sub("", raw).strip()
+    has_stride_suffix = bool(_STRIDE_SUFFIX_RE.search(cleaned))
+    base = _STRIDE_SUFFIX_RE.sub("", cleaned).strip()
+
+    m = _DIST_FIRST_STEADY_RE.match(base) or _KIND_FIRST_STEADY_RE.match(base)
+    is_steady = m is not None or base.lower() in ("easy run", "recovery run", "long run")
+    if m:
+        unit = "mi" if m.group("u_km").lower().startswith("mi") else "km"
+        val = float(m.group("num"))
+        base = f"{_STEADY_TITLES[m.group('kind').lower()]} {val:g} {unit}"
+
+    if has_stride_suffix or (force_steady_strides_suffix and is_steady):
+        return f"{base} + strides"
+    return base
+
+
+def _is_unapplied_revert(change: dict, prev: dict) -> bool:
+    """True when `change` merely restores a previously-staged unapplied workout back to TrainingPeaks."""
+    if change.get("kind") != KIND_WORKOUT or change.get("action") != ACTION_UPDATE:
+        return False
+    replaces = change.get("replaces") or {}
+    if not replaces or str(change.get("date") or "")[:10] != replaces.get("date") or "T" in str(change.get("date") or ""):
+        return False
+    native = change.get("structured_workout")
+    if not native or is_quality_run(native, change.get("title")) or strides_index(native) is not None or change.get("strides_added"):
+        return False
+    if replaces.get("main_pace") and change.get("main_pace") and replaces["main_pace"] != change["main_pace"]:
+        return False
+
+    rep_km, new_km = as_float(replaces.get("distance_km")), as_float(change.get("distance_km"))
+    rep_min, new_min = as_float(replaces.get("duration_minutes")), as_float(change.get("duration_minutes"))
+    if rep_km is not None and new_km is not None:
+        if abs(new_km - rep_km) > 0.25:
+            return False
+    elif rep_min is not None and new_min is not None:
+        if abs(new_min - rep_min) > 2.0:
+            return False
+    else:
+        return False
+
+    norm_rep = normalize_run_title(replaces.get("title") or "").casefold()
+    norm_new = normalize_run_title(change.get("title") or "").casefold()
+    if norm_rep != norm_new and norm_rep not in ("easy run", "recovery run", "long run"):
+        return False
+
+    prev_native = prev.get("structured_workout")
+    prev_had_strides = bool(prev.get("strides_added")) or (strides_index(prev_native) is not None if prev_native else False)
+    prev_km = as_float(prev.get("distance_km"))
+    changed_vs_prev = (
+        prev.get("action") != ACTION_UPDATE
+        or prev_had_strides
+        or (prev_km is not None and new_km is not None and abs(prev_km - new_km) > 0.25)
+        or normalize_run_title(prev.get("title") or "").casefold() != norm_new
+    )
+    return changed_vs_prev
+
+
+def drop_reverted_staged_updates(staged: list[dict], prev_staged: Optional[dict]) -> tuple[list[dict], list[str]]:
+    """Strips redundant updates that only undo an unapplied edit from `prev_staged` back to TrainingPeaks."""
+    prev_items = (prev_staged or {}).get("changes") if isinstance(prev_staged, dict) else None
+    if not prev_items:
+        return staged, []
+    prev_by_wid = {
+        str(c["workout_id"]): c
+        for c in prev_items
+        if isinstance(c, dict) and c.get("kind") == KIND_WORKOUT and c.get("workout_id")
+    }
+    if not prev_by_wid:
+        return staged, []
+    kept: list[dict] = []
+    reverted_dates: list[str] = []
+    for change in staged:
+        wid = str(change.get("workout_id") or "")
+        prev = prev_by_wid.get(wid)
+        if prev is not None and _is_unapplied_revert(change, prev):
+            reverted_dates.append(str(change.get("date") or "")[:10])
+        else:
+            kept.append(change)
+    return kept, reverted_dates
+
+
 def finalize_builders(
     staged: list[dict],
     settings_raw: Any,
@@ -627,13 +739,16 @@ def finalize_builders(
                 zones = resolve_zones(settings_raw, profile, today_d, target_date=target_day)
                 zones_by_date[target_day] = zones
             current = (details_by_id.get(str(change.get("workout_id"))) or {}).get("structured_workout")
+            raw_strides_opt = change.get("strides")
+            forced_strides = raw_strides_opt if raw_strides_opt not in (None, False) else None
             try:
                 built = build_session(
                     raw_code,
                     zones,
                     day=target_day,
                     current_builder=current if has_builder(current) else None,
-                    allow_strides=change.get("strides") is not False,
+                    allow_strides=raw_strides_opt is not False,
+                    forced_strides=forced_strides,
                     include_code_footer=False,
                 )
             except CodeError as exc:
@@ -643,7 +758,7 @@ def finalize_builders(
             change["sport"] = built["sport"]
             if built.get("time") and "T" not in str(change.get("date") or ""):
                 change["date"] = f"{change['date'][:10]}T{built['time']}:00"
-            if not coach_titled:
+            if not coach_titled or str(built.get("kind") or "").upper() not in ("RACE", "EVENT"):
                 change["title"] = built["title"]
                 inherited.discard("title")
             if not change.get("description") and built.get("description"):
@@ -672,6 +787,18 @@ def finalize_builders(
                 continue
             current = (details_by_id.get(str(change.get("workout_id"))) or {}).get("structured_workout")
             final, strides = ensure_strides(change, native, current if has_builder(current) else None, thr)
+            raw_strides_opt = change.get("strides")
+            if (
+                raw_strides_opt not in (None, False)
+                and strides_index(final) is None
+                and str(change.get("sport") or "Run").strip().lower() in RUN_SPORTS
+            ):
+                s_reps = int(raw_strides_opt) if isinstance(raw_strides_opt, int) and not isinstance(raw_strides_opt, bool) else 4
+                coach_copy = coach_structure_from(final, thr)
+                coach_copy["steps"].append(build_strides(reps=max(s_reps, 1)))
+                with_strides, s_err = parse_coach_structure(coach_copy, change.get("sport"), thr)
+                if not s_err and with_strides is not None:
+                    final, strides = with_strides, ADDED
             native_totals = builder_totals(native, thr)
             mismatch = _totals_mismatch(change, native_totals)
             if mismatch and final is not native:
@@ -682,6 +809,16 @@ def finalize_builders(
                 continue
             if strides:
                 change["strides_added"] = strides  # "kept" (from the current builder) or "added" (default)
+            if str(change.get("sport") or "Run").strip().lower() in RUN_SPORTS and change.get("title"):
+                norm_title = normalize_run_title(
+                    change["title"],
+                    force_steady_strides_suffix=strides_index(final) is not None,
+                )
+                if norm_title != change["title"]:
+                    change["title"] = norm_title
+                    inherited_now = set(change.get("inherited") or ())
+                    inherited_now.discard("title")
+                    _set_inherited(change, inherited_now)
             _apply_builder(change, final, thr, notes, note_totals=native_totals)
         elif marker == BUILDER_MISSING:
             needs.append(_needs_structure(change, "missing"))

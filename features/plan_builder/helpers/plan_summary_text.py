@@ -37,7 +37,7 @@ def week_line(week: dict) -> str:
 
 
 ERRORS_MESSAGE = (
-    "Nothing was staged: fix every listed code (session-code language in the plan-builder skill) and call "
+    "Nothing was staged: fix every listed code using its `why` hint and call "
     "stage_training_plan again with the full plan (or only the fixed weeks with base_staged_id). Do not ask the "
     "runner."
 )

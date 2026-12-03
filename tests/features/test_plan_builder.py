@@ -295,6 +295,94 @@ def test_compound_walk_plus_jog_recovery_chain_builds_multi_step_repetition():
     assert "walk + jog the recoveries" in built["description"]
 
 
+def test_unified_run_clauses_across_steady_long_quality_ladders_nested_sets_and_strides():
+    # 1. Steady runs + strides (canonical, unprefixed, parameterized, forced_strides) and bare pace range.
+    for code in ("E 7 +strides", "E 7k strides", "E 7k + 6 strides", "E 7k + 6x20s strides"):
+        built_s = build_session(code, ZONES)
+        assert built_s["title"] == "Easy Run 7 km + strides" and built_s["strides_added"] == "added"
+        assert _block_names(built_s["structured_workout"]) == ["Easy", "Stride"]
+    six_strides = build_session("E 8 + 6x20s strides", ZONES)["structured_workout"]["structure"][1]
+    assert six_strides["length"] == {"value": 6, "unit": "repetition"}
+    assert six_strides["steps"][0]["length"] == {"value": 20, "unit": "second"}
+    assert six_strides["steps"][1]["length"] == {"value": 60, "unit": "second"}
+    forced = build_session("E 7", ZONES, forced_strides=6)
+    assert forced["title"] == "Easy Run 7 km + strides"
+    assert forced["structured_workout"]["structure"][1]["length"] == {"value": 6, "unit": "repetition"}
+    dist_strides = build_session('E 8 + 6x100m strides r45"', ZONES)["structured_workout"]["structure"][1]
+    assert dist_strides["steps"][0]["length"] == {"value": 100, "unit": "meter"}
+    assert dist_strides["steps"][1]["length"] == {"value": 45, "unit": "second"}
+    bare_range_easy = build_session("E 8 5:31-5:52", ZONES)
+    assert _work_targets(bare_range_easy["structured_workout"]) == [(81, 86)]
+
+    # 2. Steady run-walk intervals (previously dropped 4x and w2' silently!).
+    run_walk = build_session("E 4x8' w2'", ZONES)
+    assert run_walk["title"] == "Easy Run 4x8'"
+    rw_block = run_walk["structured_workout"]["structure"][0]
+    assert rw_block["length"] == {"value": 4, "unit": "repetition"}
+    assert [(s["name"], s["length"]["value"]) for s in rw_block["steps"]] == [("Easy", 480), ("Walk", 120)]
+
+    # 3. Long run order-free +segments (`r2'` before `@HM`) and +strides.
+    lr_order_free = build_session("L 24 + 4x2k r2' @HM", ZONES)
+    assert lr_order_free["title"] == "Long Run 24 km (4x2km @HM)" and len(lr_order_free["structured_workout"]["structure"]) == 2
+    lr_strides = build_session("L 18 +strides", ZONES)
+    assert lr_strides["title"] == "Long Run 18 km + strides" and _block_names(lr_strides["structured_workout"]) == ["Long run", "Stride"]
+
+    # 4. Multi-block quality combos (previously dropped `+ 4x200@Rp` silently!).
+    tempo_plus_speed = build_session("T 20' + 4x200@Rp r200", ZONES)
+    assert tempo_plus_speed["title"] == "Tempo 20' + 4x200m @Rp"
+    assert _block_names(tempo_plus_speed["structured_workout"]) == [
+        "Warm up", "Stride", "Threshold", "Jog", "Speed", "Cool down",
+    ]
+    iv_plus_speed = build_session("I 4x1k@I r2' + 4x200@Rp r200", ZONES)
+    assert iv_plus_speed["title"] == "Intervals 4x1km + 4x200m @Rp"
+    assert _block_names(iv_plus_speed["structured_workout"]) == ["Warm up", "Stride", "VO2max", "Speed", "Cool down"]
+
+    # 5. Cutdown ladders & nested track sets directly in compact codes.
+    ladder = build_session("I 1.2k + 1k + 800m + 400m @5K r2'", ZONES)
+    assert ladder["title"] == "Intervals 1.2km-1km-800m-400m"
+    active_m = [
+        s["length"]["value"]
+        for b in ladder["structured_workout"]["structure"]
+        for s in b["steps"]
+        if s["intensityClass"] == "active" and s["name"] != "Stride"
+    ]
+    assert active_m == [1200, 1000, 800, 400]
+
+    nested = build_session('I 2x(4x400 @4:10 w60") r3\'', ZONES)
+    assert nested["title"] == "Intervals 2x(4x400m)"
+    assert '1\' walk' in nested["summary"] and "3' jog" in nested["summary"]
+
+    # 6. Bare clock-pace range + bare explicit-unit recovery, Fartlek, Hills+strides, custom WU/CD.
+    bare_iv = build_session('I 5x1k 4:08-4:12 90"', ZONES)
+    assert set(_work_targets(bare_iv["structured_workout"])) == {(113, 115)}
+    assert bare_iv["structured_workout"]["structure"][2]["steps"][1]["length"] == {"value": 90, "unit": "second"}
+
+    fartlek = build_session("F 8x1' r1'", ZONES)
+    assert fartlek["title"] == "Fartlek 8x1'" and _block_names(fartlek["structured_workout"])[2] == "Fartlek"
+    hills_strides = build_session('H 8x60" r90" +strides', ZONES)
+    assert _block_names(hills_strides["structured_workout"]) == ["Warm up", "Stride", "Hill", "Cool down"]
+    custom_wucd = build_session("T 3x2k r2' wu20' cd15'", ZONES)["structured_workout"]["structure"]
+    assert custom_wucd[0]["steps"][0]["length"] == {"value": 1200, "unit": "second"}
+    assert custom_wucd[-1]["steps"][0]["length"] == {"value": 900, "unit": "second"}
+
+
+@pytest.mark.parametrize(
+    "bad_code",
+    [
+        'E 7k 6xst20"',
+        'E 7k +6xst20"',
+        "E 7k s6x20s",
+        "I 5x1k 4:10",
+        "T 3x2k bogus",
+        "B 60' Z2 bogus",
+    ],
+)
+def test_structured_run_and_bike_never_silently_drop_unrecognized_or_ambiguous_tokens(bad_code):
+    with pytest.raises(CodeError) as err:
+        build_session(bad_code, ZONES)
+    assert str(err.value)
+
+
 def test_clock_pace_without_threshold_is_rejected():
     no_thr = {**ZONES, "thr": {**ZONES["thr"], "run": {}}}
     with pytest.raises(CodeError, match="threshold"):

@@ -11,9 +11,9 @@ description: Power & physiological analysis of one completed ride.
 
 ## Output (no intro/outro; cite stats only to back judgements)
 - **Structured & Long Rides (`<= 180 words`)**:
-  1. `### ⚡ Power & Physiological Profile`: 3-4 concise bullets (`⚠️`/`🔴` on issues only) on `NP`/`IF`/`Work kJ`/`TSS`, step execution, `EF`/`Pw:Hr` drift, and cadence/terrain.
-  2. `### 🧠 Recovery & Readiness Synthesis`: 1-2 bullets on Sleep/HRV/RHR, glycogen load, and running carryover.
-  3. `### 🚀 Key Takeaways & Adjustments`: 2 numbered directives (`1.`, `2.`).
+  1. `### Power & Physiological Profile`: 3-4 concise bullets on `NP`/`IF`/`Work kJ`/`TSS`, step execution, `EF`/`Pw:Hr` drift, and cadence/terrain.
+  2. `### Recovery & Readiness Synthesis`: 1-2 bullets on Sleep/HRV/RHR, glycogen load, and running carryover.
+  3. `### Key Takeaways & Adjustments`: 2 numbered directives (`1.`, `2.`).
 - **Easy & Recovery Rides (`<= 120 words`)**:
-  1. `### 🎯 Execution`: 3 concise bullets: **Intensity**, **Aerobic Stability**, **Readiness & Running Carryover**.
-  2. `### 🚀 Key Takeaways`: 1-2 numbered directives.
+  1. `### Execution`: 3 concise bullets: **Intensity**, **Aerobic Stability**, **Readiness & Running Carryover**.
+  2. `### Key Takeaways`: 1-2 numbered directives.

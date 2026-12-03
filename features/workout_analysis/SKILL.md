@@ -12,8 +12,8 @@ description: Telemetry & physiological analysis of one completed run.
 
 ## Output (no intro/outro; cite stats only to back judgements)
 - **Structured & Long Runs (`<= 190 words`)**:
-  1. `### 🎯 Execution & Physiological Assessment`: 4-5 concise bullets (`⚠️`/`🔴` on genuine issues only): **Pacing & Target Discipline**, **Interval & Recovery Dynamics**, **Aerobic Stability & Conditions**, **Readiness & Load Absorption**, **Goal & North-Star Impact**.
-  2. `### 🚀 Key Takeaways & Adjustments`: 2 numbered directives (`1.`, `2.`) with concrete targets.
+  1. `### Execution & Physiological Assessment`: 4-5 concise bullets: **Pacing & Target Discipline**, **Interval & Recovery Dynamics**, **Aerobic Stability & Conditions**, **Readiness & Load Absorption**, **Goal & North-Star Impact**.
+  2. `### Key Takeaways & Adjustments`: 2 numbered directives (`1.`, `2.`) with concrete targets.
 - **Easy & Recovery Runs (`<= 120 words`)**:
-  1. `### 🎯 Execution`: 3 concise bullets: **Intensity & Pacing**, **Aerobic Stability**, **Readiness** (add **Mechanics / Terrain** only if notable).
-  2. `### 🚀 Key Takeaways`: 1-2 numbered directives.
+  1. `### Execution`: 3 concise bullets: **Intensity & Pacing**, **Aerobic Stability**, **Readiness** (add **Mechanics / Terrain** only if notable).
+  2. `### Key Takeaways`: 1-2 numbered directives.

@@ -91,7 +91,7 @@ def test_quick_action_dispatches_without_routing_and_preserves_exact_prefix_for_
     declared = {d.name for t in report_req.config.tools for d in getattr(t, "function_declarations", None) or []}
     assert "fetch_trend_data" not in declared
     assert '<skill_protocol name="trend-analysis">' in (report_req.contents[-1].parts[0].text or "")
-    assert "### 🎯 Next Block: Top 3" in (report_req.contents[-1].parts[0].text or "")
+    assert "### Next Block: Top 3" in (report_req.contents[-1].parts[0].text or "")
 
     # Exact prefix-cache invariant across Turn 0 -> Turn 1:
     assert report_req.config.thinking_config == chat_req.config.thinking_config

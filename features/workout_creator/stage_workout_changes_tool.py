@@ -28,6 +28,7 @@ from .helpers.staged_changes import (
     STAGED_CHANGES_STATE_KEY,
     change_label,
     compact_staged_line,
+    drop_reverted_staged_updates,
     finalize_builders,
     is_edit_only,
     resolve_changes,
@@ -48,7 +49,7 @@ _NOT_FOUND_MESSAGE = (
 _REFUSED_MESSAGE = "Completed workouts are never deleted: tell the runner which `refused` entries stay."
 _NEEDS_STRUCTURE_MESSAGE = (
     "Nothing was staged: every Run/Bike workout you create, or whose distance/duration you change, needs a session "
-    "`code` (e.g. 'E 8', 'T 2x15\\' r2\\'', 'L 22 +6@M', 'RACE 15k @4:35 Name', 'B 60\\' Z2') or complete `structure` "
+    "`code` (e.g. 'E 8 +strides', 'T 2x15\\' r2\\'', 'L 22 +6@M', 'RACE 15k @4:35 Name', 'B 60\\' Z2') or complete `structure` "
     "(when `current_structure` is given and only one step changes, copy untouched blocks verbatim). "
     'Fallback `structure` schema (only for custom WU/CD, ladders, or `current_structure` edits): '
     '{"steps":[step|{"type":"repetition","reps":N,"steps":[work,rest]}]} '
@@ -231,9 +232,9 @@ def _preview_staged_lines(staged: list[dict]) -> list[str]:
 async def stage_workout_changes(
     tool_context: ToolContext, changes: list[Union[str, dict[str, Any]]], message: str = ""
 ) -> str:
-    """Stages workout/note/event edits; rationale in `message` (omit on move/rename).
-`changes`: '2026-12-01: I 6x400 @4:10-4:15 w90"; delete strength' | '2026-12-25 -> 2026-12-26: run' | 'delete id=<wid>' | '2026-12-19: note Title | Text' | '2026-10-31: event B RunningRoad 15k Name | goal=1:08:45' (or dict {"date_str","title","structure"}).
-Codes: E,R,L (+6@M),T,I,Rp,M,P,H,RACE,REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|full|core-hips|plyo|mobility),X (swim|walk); r2'|w90"|f200m|st60"; am|mid|pm; +create,-strides."""
+    """Stages workout/note/event edits; why in `message` (omit on move/rename).
+`changes`: '2026-12-01: I 6x400 @4:10-4:15 w90"; delete strength' | '2026-12-25 -> 2026-12-26: run' | 'delete id=<wid>' | '2026-12-19: note Title | Text' | '2026-10-31: event B RunningRoad 10k Name | goal=42:30' (or {"date_str","title","structure"}).
+Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|full|core-hips|plyo|mobility),X (swim|walk); r2'|w90"; am|mid|pm; +create,-strides."""
     invocation = getattr(tool_context, "invocation_id", None)
     saved_cache = tool_context.state.get(_TP_CACHE_STATE_KEY)
     tp_cache: dict[str, Any] = (
@@ -333,6 +334,10 @@ Codes: E,R,L (+6@M),T,I,Rp,M,P,H,RACE,REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|ful
     else:
         tool_context.state[_TP_CACHE_STATE_KEY] = tp_cache if problems else None
         tool_context.state[_READY_DRAFT_STATE_KEY] = None
+        prev_staged = tool_context.state.get(STAGED_CHANGES_STATE_KEY)
+        staged, reverted_dates = drop_reverted_staged_updates(staged, prev_staged)
+        if reverted_dates:
+            result["reverted_untouched"] = reverted_dates
         if staged:
             staged_id = str(uuid.uuid4())
             tool_context.state[STAGED_CHANGES_STATE_KEY] = {"staged_id": staged_id, "changes": staged}
@@ -340,7 +345,7 @@ Codes: E,R,L (+6@M),T,I,Rp,M,P,H,RACE,REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|ful
                 "staged": len(staged),
                 "staged_id": staged_id,
                 "changes": _preview_staged_lines(staged),
-                "message": "Staged. The runner sees the changes with an Update TrainingPeaks button.",
+                "message": "Staged (unapplied; re-staging replaces this card—omit untouched TP dates).",
             })
             if totals_notes:
                 result["totals_from_builder"] = totals_notes
@@ -350,6 +355,9 @@ Codes: E,R,L (+6@M),T,I,Rp,M,P,H,RACE,REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|ful
             if not problems:
                 # One model call: the coach's message (unless already written as text) + the coded line end the turn.
                 reply(tool_context, staged_reply(tool_context, message, staged))
+        elif reverted_dates and not problems:
+            tool_context.state[STAGED_CHANGES_STATE_KEY] = None
+            result["message"] = "Cleared unapplied staged edits; workouts remain as currently planned in TrainingPeaks."
     messages = [result["message"]] if needs_structure else []
     if ambiguous:
         result["ambiguous"] = ambiguous
@@ -362,7 +370,7 @@ Codes: E,R,L (+6@M),T,I,Rp,M,P,H,RACE,REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|ful
         messages.append(_REFUSED_MESSAGE)
     if messages:
         result["message"] = " ".join(messages)
-    if not staged and not problems and not needs_structure:
+    if not staged and not problems and not needs_structure and not result.get("reverted_untouched"):
         result["message"] = "No changes given; nothing staged."
     all_window_days = sorted({*days, *event_days})
     if all_window_days:

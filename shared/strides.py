@@ -39,6 +39,28 @@ def default_strides() -> dict:
     ]}
 
 
+def build_strides(
+    reps: int = 4,
+    length: tuple[str, float] = ("s", 20.0),
+    rest_steps: Optional[list[dict]] = None,
+) -> dict:
+    """Coach-format strides repetition block (defaults to `default_strides()` when unparameterized)."""
+    if reps == 4 and length == ("s", 20.0) and not rest_steps:
+        return default_strides()
+    work: dict[str, Any] = {
+        "name": "Stride",
+        "intensityClass": "active",
+        "intensity_min": 105,
+        "intensity_max": 115,
+    }
+    work["distance_m" if length[0] == "m" else "duration_seconds"] = round(length[1], 1)
+    default_rest_s = 40 if (reps <= 4 and length == ("s", 20.0)) else 60
+    rests = rest_steps or [
+        {"name": "Jog", "intensityClass": "rest", "duration_seconds": default_rest_s, "intensity_min": 75, "intensity_max": 80}
+    ]
+    return {"type": "repetition", "reps": int(reps), "steps": [work, *rests]}
+
+
 def _length(step: dict) -> tuple[Optional[float], Optional[float]]:
     """(seconds, metres) of a native step as written (only one is set)."""
     length = step.get("length") or {}

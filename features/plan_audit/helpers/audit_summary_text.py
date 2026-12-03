@@ -143,7 +143,7 @@ def format_plan_audit_summary(
 
     for w in weeks_data:
         lines.append(format_audit_week_header(w))
-        sessions_line = format_week_sessions(w.get("session_items") or [])
+        sessions_line = format_week_sessions(w.get("session_items") or [], show_prescriptions=True)
         if sessions_line:
             lines.append(f"  Sessions: {sessions_line}")
         if w.get("notes"):

@@ -164,3 +164,47 @@ def test_plan_audit_midweek_sunday_start_uses_full_iso_week_for_week2_vs_prior(r
     assert "+1092%" not in out and "vs prior 5.0 km" not in out
     assert "**2027-02-08 – Feb 14**" in out and "+103% vs prior 29.4 km" in out
 
+
+def test_plan_audit_surfaces_workout_prescriptions_for_single_pass_evaluation(runner):
+    """Regression: Plan Audit must surface session `(prescription)` details (paces, recoveries, embedded strides,
+    and S&C load) so the coach sees structured steps and strides in Pass 1 instead of guessing from titles."""
+    runner.workouts.extend([
+        {
+            "id": "w_iv_built",
+            "date": "2027-01-12",
+            "sport": "Run",
+            "title": "Intervals 6x800m",
+            "type": "planned",
+            "distance_planned_km": 10.9,
+            "duration_planned": 1.0,
+            "tss_planned": 88.0,
+            "description": "15' WU · 4× (20\" @ 4:08–4:31/km / 40\" jog) · 6× (800 m @ 3:56–3:59/km / 2' jog) · 10' CD\n\nPlan code: I 6x800 @3:56-3:59 r2' +strides",
+        },
+        {
+            "id": "w_tempo_unbuilt",
+            "date": "2027-01-15",
+            "sport": "Run",
+            "title": "Tempo 15 mins @4:25/km",
+            "type": "planned",
+            "distance_planned_km": 9.4,
+            "duration_planned": 0.8,
+            "tss_planned": 68.0,
+            "description": "",
+        },
+        {
+            "id": "w_sc_mod",
+            "date": "2027-01-15",
+            "sport": "Strength",
+            "title": "Moderate S&C",
+            "type": "planned",
+            "duration_planned": 0.5,
+            "tss_planned": 25.0,
+            "description": "Main: Goblet squat 3x12 · Single-leg RDL 3x10/leg · Plank 3x40\" (2-3 RIR)",
+        },
+    ])
+    out = asyncio.run(fetch_plan_audit_data(runner.ctx(), start_date="2027-01-11", end_date="2027-01-17"))
+    assert "'Intervals 6x800m' 10.9km (15' WU · 4× (20\" @ 4:08–4:31/km / 40\" jog) · 6× (800 m @ 3:56–3:59/km / 2' jog) · 10' CD)" in out
+    assert "'Tempo 15 mins @4:25/km' 9.4km (" not in out and "'Tempo 15 mins @4:25/km' 9.4km" in out
+    assert "Str 'Moderate S&C' 30' (Goblet squat 3x12 · Single-leg RDL 3x10/leg · Plank 3x40\" (2-3 RIR))" in out
+
+

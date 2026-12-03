@@ -133,7 +133,8 @@ class AgentRuntimeClient:
             json=payload,
         ) as resp:
             if resp.status_code >= 400:
-                body = (await resp.aread()).decode("utf-8", errors="replace")[:500]
+                raw_body = (await resp.aread()).decode("utf-8", errors="replace")
+                body = " ".join(raw_body.split())[:500]
                 raise RuntimeError(f"Agent Runtime returned HTTP {resp.status_code}: {body}")
 
             data_lines: list[str] = []

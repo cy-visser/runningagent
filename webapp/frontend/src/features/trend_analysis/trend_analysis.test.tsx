@@ -70,8 +70,8 @@ describe("trend analysis feature", () => {
     expect(screen.getByText("Running Mechanics & Late-Run Durability")).toBeInTheDocument();
     expect(screen.getByText(/Speed modulation \(Easy → Threshold/i)).toBeInTheDocument();
     expect(screen.getByText("4:08/km")).toBeInTheDocument();
-    expect(screen.getByText("🎯 Next Block: Top 3")).toBeInTheDocument();
-    expect(screen.getByText("🧭 North Star")).toBeInTheDocument();
+    expect(screen.getByText("Next Block: Top 3")).toBeInTheDocument();
+    expect(screen.getByText("North Star")).toBeInTheDocument();
     expect(await screen.findByTestId("goal-charts")).toBeInTheDocument();
     expect(await screen.findByTestId("dynamics-charts")).toBeInTheDocument();
   });

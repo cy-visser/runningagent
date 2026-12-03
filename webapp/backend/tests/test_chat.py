@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
+import asyncio
 
+from fastapi.testclient import TestClient
+import httpx
+import pytest
+
+from app.agent_client import AgentRuntimeClient
 from app.events import TurnEventTranslator
-from conftest import EMAIL, build_test_app
+from app.settings import Settings
+from conftest import AUDIENCE, EMAIL, build_test_app
 
 
 def test_event_translator_and_connect_onboarding_chat_sse_flow():
@@ -317,3 +323,37 @@ def test_turn_event_translator_accumulates_token_usage_without_double_counting_p
             },
         ),
     ]
+
+
+def test_agent_runtime_client_collapses_multiline_http_500_body_onto_single_line():
+    multiline_500 = '{\n  "detail": "Fail to load \'running_coach\' module. SyntaxError: unmatched \'[\'"\n}\n'
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, content=multiline_500.encode("utf-8"))
+
+    settings = Settings(
+        auth_mode="iap",
+        iap_audience=AUDIENCE,
+        dev_user_email=None,
+        project_id="firestore-cyvisser",
+        firestore_database="running-coach",
+        tp_cookie_kms_key="projects/p/locations/europe-west4/keyRings/r/cryptoKeys/k",
+        agent_runtime_resource=None,
+        agent_base_url="http://agent.local",
+        agent_app_name="running_coach",
+        static_dir="/tmp/nonexistent-static",
+        k_service=None,
+    )
+
+    async def consume() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            client = AgentRuntimeClient(settings, http_client=http)
+            async for _ in client.stream_run_sse(f"web_{EMAIL}", "sess-1", EMAIL, "Hello"):
+                pass
+
+    with pytest.raises(RuntimeError) as exc_info:
+        asyncio.run(consume())
+    msg = str(exc_info.value)
+    assert "\n" not in msg
+    assert 'Agent Runtime returned HTTP 500: { "detail": "Fail to load \'running_coach\' module.' in msg
+

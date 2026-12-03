@@ -108,6 +108,74 @@ then
     exit 1
 fi
 
+# Preflight: verify all shipped agent .py files conform to Dockerfile's Python version (e.g. Python 3.11 pre-PEP-701 f-strings).
+if ! python3 - <<'PY'
+import ast, io, pathlib, re, sys, tokenize
+
+dockerfile = pathlib.Path("Dockerfile").read_text(encoding="utf-8")
+m = re.findall(r"^FROM\s+python:(\d+)\.(\d+)", dockerfile, re.MULTILINE)
+target = (int(m[-1][0]), int(m[-1][1])) if m else (3, 11)
+files = [pathlib.Path("__init__.py"), pathlib.Path("agent.py"), pathlib.Path("agents_dir_services.py")]
+for sub in ("coach", "features", "shared", "integrations"):
+    files.extend(sorted(pathlib.Path(sub).rglob("*.py")))
+
+errors = []
+for p in files:
+    src = p.read_text(encoding="utf-8")
+    try:
+        tree = ast.parse(src, filename=str(p), feature_version=target)
+    except SyntaxError as exc:
+        errors.append(f"{p}:{exc.lineno}: SyntaxError for Python {target[0]}.{target[1]}: {exc.msg}")
+        continue
+    if target >= (3, 12):
+        continue
+    def walk(node, quotes):
+        if hasattr(ast, "TypeAlias") and isinstance(node, ast.TypeAlias):
+            errors.append(f"{p}:{node.lineno}: PEP 695 'type' statement requires Python 3.12+")
+        if getattr(node, "type_params", None):
+            errors.append(f"{p}:{node.lineno}: PEP 695 generic type parameters require Python 3.12+")
+        if isinstance(node, ast.JoinedStr):
+            seg = ast.get_source_segment(src, node) or ""
+            i = 0
+            while i < len(seg) and seg[i] in "fFrRuUbB":
+                i += 1
+            q = seg[i:i+3] if seg[i:i+3] in ('"""', "'''") else seg[i:i+1]
+            enc = [*quotes, *([q] if q else [])]
+            for val in node.values:
+                if isinstance(val, ast.FormattedValue):
+                    fseg = ast.get_source_segment(src, val) or ""
+                    vseg = ast.get_source_segment(src, val.value) or ""
+                    for eq in enc:
+                        if eq and eq in vseg:
+                            errors.append(f"{p}:{val.lineno}: PEP 701 quote reuse ({eq!r}) in f-string requires Python 3.12+")
+                    if "\\" in fseg:
+                        errors.append(f"{p}:{val.lineno}: backslash in f-string expression requires Python 3.12+")
+                    if "#" in fseg:
+                        try:
+                            if any(t.type == tokenize.COMMENT for t in tokenize.generate_tokens(io.StringIO(vseg).readline)):
+                                errors.append(f"{p}:{val.lineno}: '#' comment in f-string requires Python 3.12+")
+                        except tokenize.TokenError:
+                            pass
+                    if q in ("'", '"') and "\n" in fseg:
+                        errors.append(f"{p}:{val.lineno}: newline in single-quoted f-string requires Python 3.12+")
+                    walk(val.value, enc)
+                    if val.format_spec:
+                        walk(val.format_spec, enc)
+            return
+        for ch in ast.iter_child_nodes(node):
+            walk(ch, quotes)
+    walk(tree, [])
+
+if errors:
+    for err in errors:
+        print(err, file=sys.stderr)
+    sys.exit(1)
+PY
+then
+    echo "Error: Agent Python source is incompatible with Dockerfile's Python runtime." >&2
+    exit 1
+fi
+
 PROJECT_NUMBER=$(gcloud projects describe "${PROJECT_ID}" --format="value(projectNumber)" --quiet)
 if [ -z "$PROJECT_NUMBER" ]; then
     echo "Error: Could not resolve project number for project '${PROJECT_ID}'." >&2

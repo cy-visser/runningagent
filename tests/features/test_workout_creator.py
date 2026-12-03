@@ -769,3 +769,97 @@ def test_localized_step_names_in_any_language_preserve_exact_walk_float_and_stan
     assert "1' walk" in summary and "100 m float" in summary and "1:30 stand" in summary
     assert staged["distance_km"] is not None and staged["tss_planned"] is not None
 
+
+def test_trace_07b91b2e_stride_staging_unapplied_revert_drop_and_canonical_titles(runner):
+    from running_coach.features.workout_creator.stage_workout_changes_tool import stage_workout_changes_tool
+
+    # Docstring advertises canonical `E (+strides)` upfront without cryptic `st60"` and stays lean.
+    doc = stage_workout_changes_tool.description or ""
+    assert "E (+strides)" in doc and 'st60"' not in doc and len(doc) <= 509
+
+    # Seed the exact January 2027 calendar from trace 07b91b2e.
+    runner.workouts.extend([
+        {"id": "thu-1231", "date": "2026-12-31", "sport": "Run", "title": "Easy Run 8 km", "type": "planned", "distance_planned_km": 8.0, "duration_planned": 0.85, "tss_planned": 52.0},
+        {"id": "sat-0102", "date": "2027-01-02", "sport": "Run", "title": "7k Easy Run", "type": "planned", "distance_planned_km": 7.0, "duration_planned": 0.73, "tss_planned": 46.0},
+        {"id": "thu-0107", "date": "2027-01-07", "sport": "Run", "title": "10km Easy Run (HR <135)", "type": "planned", "distance_planned_km": 10.0, "duration_planned": 1.05, "tss_planned": 65.0},
+        {"id": "sat-0109", "date": "2027-01-09", "sport": "Run", "title": "7k Easy Run", "type": "planned", "distance_planned_km": 7.0, "duration_planned": 0.73, "tss_planned": 46.0},
+        {"id": "thu-0114", "date": "2027-01-14", "sport": "Run", "title": "10km Easy Run (HR <135)", "type": "planned", "distance_planned_km": 10.0, "duration_planned": 1.05, "tss_planned": 65.0},
+        {"id": "sat-0116", "date": "2027-01-16", "sport": "Run", "title": "8k Easy Run", "type": "planned", "distance_planned_km": 8.0, "duration_planned": 0.85, "tss_planned": 52.0},
+        {"id": "thu-0121", "date": "2027-01-21", "sport": "Run", "title": "10km Easy Run (HR <135)", "type": "planned", "distance_planned_km": 10.0, "duration_planned": 1.05, "tss_planned": 65.0},
+        {"id": "sat-0123", "date": "2027-01-23", "sport": "Run", "title": "8k Easy Run", "type": "planned", "distance_planned_km": 8.0, "duration_planned": 0.85, "tss_planned": 52.0},
+        {"id": "thu-0128", "date": "2027-01-28", "sport": "Run", "title": "10km Easy Run (HR <135)", "type": "planned", "distance_planned_km": 10.0, "duration_planned": 1.05, "tss_planned": 65.0},
+        {"id": "fri-0129-str", "date": "2027-01-29", "sport": "Strength", "title": "Strength: full body", "type": "planned", "duration_planned": 0.5, "tss_planned": 21.0},
+    ])
+    ctx = runner.ctx()
+
+    # Turn A: Stage Saturday strides + delete Friday strength in 1 call (zero tp_get_workout fetches).
+    runner.tp_calls.clear()
+    first = _stage_with(
+        _fresh(ctx),
+        [
+            "2027-01-02: E 7 +strides",
+            "2027-01-09: E 7k + 6x20s strides",
+            {"date_str": "2027-01-16", "code": "E 8", "strides": 6},
+            "2027-01-23: E 8 +strides",
+            "2027-01-29: delete strength",
+        ],
+        "Added strides to January Saturday easy runs and dropped Jan 29 strength.",
+    )
+    assert first["staged"] == 5 and ctx.actions.skip_summarization is True
+    assert "tp_get_workout" not in [n for n, _ in runner.tp_calls]
+    sat_staged = [c for c in ctx.state[STAGED_CHANGES_STATE_KEY]["changes"] if c.get("sport") == "Run"]
+    assert [c["title"] for c in sat_staged] == [
+        "Easy Run 7 km + strides",
+        "Easy Run 7 km + strides",
+        "Easy Run 8 km + strides",
+        "Easy Run 8 km + strides",
+    ]
+    assert all(c.get("strides_added") == "added" for c in sat_staged)
+
+    # Turn B: Runner says "Thursday is better" -> even if coach passes mixed raw `structure` titles AND
+    # explicit Saturday "E 7k"/"E 8k" reverts, Saturdays are stripped and Thursday titles are canonical!
+    stride_structure_10k = {
+        "steps": [
+            {"name": "Easy Run (HR <135)", "intensityClass": "active", "distance_m": 10000, "pace": "5:48-6:20"},
+            {
+                "type": "repetition",
+                "reps": 6,
+                "steps": [
+                    {"name": "Stride", "intensityClass": "active", "duration_seconds": 20, "pace": "3:45-4:00"},
+                    {"name": "Recovery jog/walk", "intensityClass": "rest", "duration_seconds": 60, "pace": "6:00-7:00"},
+                ],
+            },
+        ]
+    }
+    second = _stage_with(
+        _fresh(ctx),
+        [
+            "2026-12-31: E 8 + 6x20s strides",
+            {"date_str": "2027-01-07", "title": "10km Easy Run (HR <135) + 6x20s Strides", "structure": stride_structure_10k},
+            {"date_str": "2027-01-14", "title": "Easy Run 10 km + 6x20s Strides", "structure": stride_structure_10k},
+            "2027-01-21: E 10 +strides",
+            "2027-01-28: E 10 +strides",
+            "2027-01-02: E 7k",
+            "2027-01-09: E 7k",
+            "2027-01-16: E 8k",
+            "2027-01-23: E 8k",
+            "2027-01-29: delete strength",
+        ],
+        "Moved strides to Thursday easy runs on fresher legs.",
+    )
+    assert second["reverted_untouched"] == ["2027-01-02", "2027-01-09", "2027-01-16", "2027-01-23"]
+    assert second["staged"] == 6
+    revised = ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]
+    assert [c["date"][:10] for c in revised] == [
+        "2026-12-31", "2027-01-07", "2027-01-14", "2027-01-21", "2027-01-28", "2027-01-29",
+    ]
+    thu_runs = [c for c in revised if c.get("sport") == "Run"]
+    assert [c["title"] for c in thu_runs] == [
+        "Easy Run 8 km + strides",
+        "Easy Run 10 km + strides",
+        "Easy Run 10 km + strides",
+        "Easy Run 10 km + strides",
+        "Easy Run 10 km + strides",
+    ]
+
+

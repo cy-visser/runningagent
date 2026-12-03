@@ -74,15 +74,15 @@ describe("workout analysis feature", () => {
     expect(screen.queryByText(/Physiological Load/)).not.toBeInTheDocument();
     // The title heading duplicated by the banner is dropped too.
     expect(screen.getAllByRole("heading", { name: "Tempo 3x10' @ Threshold" })).toHaveLength(1);
-    // Regression: "### 🎯 Execution…" directly followed by a "####" subsection must survive.
+    // Regression: "### Execution…" directly followed by a "####" subsection must survive.
     expect(
-      screen.getByRole("heading", { level: 3, name: "🎯 Execution & Physiological Assessment" }),
+      screen.getByRole("heading", { level: 3, name: "Execution & Physiological Assessment" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 4, name: "Pacing & Quality Execution" })).toHaveClass("font-semibold");
     expect(
       screen.getByRole("heading", { level: 4, name: "Heart Rate Dynamics & Aerobic Stability" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 3, name: "🚀 Key Takeaways & Adjustments" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "Key Takeaways & Adjustments" })).toBeInTheDocument();
     // The "---" rules sit at the edges of the assessment / takeaways parts, so they are trimmed.
     expect(container.querySelectorAll("hr")).toHaveLength(0);
     // Normal execution bullets get gradient sparkles, ⚠️ recovery issue gets an amber callout, and Key Takeaways get number badges.
