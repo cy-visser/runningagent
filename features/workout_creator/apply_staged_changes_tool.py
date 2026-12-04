@@ -9,7 +9,12 @@ from google.adk.tools import FunctionTool, ToolContext
 from ...shared.session_state import PLAN_CONTEXT_STATE_KEY
 from ...shared.ui_channel import reply
 from ...shared.workout_upsert import write_changes_throttled
-from .helpers.staged_changes import APPLIED_CHANGES_STATE_KEY, STAGED_CHANGES_STATE_KEY, confirmation_text
+from .helpers.staged_changes import (
+    APPLIED_CHANGES_STATE_KEY,
+    STAGED_CHANGES_STATE_KEY,
+    compact_applied_payload,
+    confirmation_text,
+)
 
 NOTHING_STAGED_TEXT = "There are no staged changes to apply. Ask me to plan the changes first."
 REPLACED_TEXT = (
@@ -44,12 +49,7 @@ async def apply_staged_changes(tool_context: ToolContext, staged_id: Optional[st
     if any(r.get("ok") for r in results):
         tool_context.state[PLAN_CONTEXT_STATE_KEY] = None
     reply(tool_context, confirmation_text(results))
-    return json.dumps({
-        "success": not remaining and any(r.get("ok") for r in results),
-        "partial": bool(remaining and any(r.get("ok") for r in results)),
-        "remaining": len(remaining),
-        "results": results,
-    })
+    return json.dumps(compact_applied_payload(results, len(remaining)))
 
 
 apply_staged_changes_tool = FunctionTool(apply_staged_changes)

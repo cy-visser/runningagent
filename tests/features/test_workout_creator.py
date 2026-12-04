@@ -103,13 +103,16 @@ def test_apply_writes_every_staged_change_clears_staging_and_handles_stale_butto
     assert stale == {"success": False, "reason": "replaced"} and _writes(runner) == []
 
     applied = json.loads(asyncio.run(apply_staged_changes(ctx, staged_id=staged_id)))
-    assert applied["success"] is True and all(r["ok"] for r in applied["results"])
+    assert applied["success"] is True and applied["applied"] == 4 and len(applied["results"]) == 4
+    assert all(r["ok"] and r.get("id") for r in applied["results"])
     assert sorted(_writes(runner)) == ["tp_create_note", "tp_create_workout", "tp_create_workout", "tp_update_workout"]
     update_kw = next(kw for name, kw in runner.tp_calls if name == "tp_update_workout")
     assert update_kw["title"] == "Threshold 4x2km" and update_kw["duration_minutes"] == 76
     assert update_kw["distance_km"] == 13.78 and update_kw["tss_planned"] == 104
     assert "structure" not in update_kw and update_kw["structured_workout"]["primaryLengthMetric"] == "distance"
-    assert all("structured_workout" not in r for r in applied["results"])  # bulky builder kept out of the result
+    bulky_keys = {"structured_workout", "replaces", "replaces_title", "description", "description_summary", "structure_summary", "main_pace"}
+    assert all(not (bulky_keys & r.keys()) for r in applied["results"])
+    assert any(r.get("kind") == "note" and r["title"] == "Travel: Milan" for r in applied["results"])
     assert ctx.state[STAGED_CHANGES_STATE_KEY] is None
     assert ctx.state["applied_workout_changes"] == {"staged_id": staged_id, "applied": 4, "failed": 0}
 
@@ -363,7 +366,8 @@ def test_from_date_str_moves_and_swaps_preserve_workouts_in_one_call_with_compac
     # Applying writes 4 clean tp_update_workout moves (zero deletes, zero creates!).
     runner.tp_calls.clear()
     applied = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx))))
-    assert applied["success"] is True
+    assert applied["success"] is True and applied["applied"] == 4
+    assert all("from_date" in r and r["from_date"] != r["date"] for r in applied["results"])
     assert [name for name, _ in runner.tp_calls] == ["tp_update_workout"] * 4
     assert ctx.reply_text().count("| Moved |") == 4
 
@@ -507,7 +511,10 @@ def test_apply_staged_changes_throttles_100_workouts_handles_429_and_retries_fai
     runner.tp_calls.clear()
     runner.write_429s = 2
     applied_100 = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx))))
-    assert applied_100["success"] is True and applied_100["remaining"] == 0 and len(applied_100["results"]) == 100
+    assert applied_100["success"] is True and applied_100["remaining"] == 0 and applied_100["applied"] == 100
+    assert len(applied_100["results"]) == 12 and applied_100["truncated"] == 88
+    assert applied_100["counts"] == {"create": 100} and applied_100["window"].startswith("2027-01-")
+    assert len(json.dumps(applied_100)) < 2500
     assert max_in_flight <= WRITE_CONCURRENCY
     assert sleeps and all(d == 2 for d in sleeps)
     assert ctx.state[STAGED_CHANGES_STATE_KEY] is None
@@ -522,7 +529,8 @@ def test_apply_staged_changes_throttles_100_workouts_handles_429_and_retries_fai
     runner.tp_calls.clear()
     runner.failing_tools = {"tp_update_workout"}
     partial = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx2))))
-    assert partial["success"] is False and partial["partial"] is True and partial["remaining"] == 1
+    assert partial["success"] is False and partial["partial"] is True and partial["applied"] == 1 and partial["remaining"] == 1
+    assert any(not r["ok"] and r.get("error") for r in partial["results"])
     assert APPLIED_CHANGES_STATE_KEY not in ctx2.state
     remaining = ctx2.state[STAGED_CHANGES_STATE_KEY]["changes"]
     assert len(remaining) == 1 and remaining[0]["action"] == "update"

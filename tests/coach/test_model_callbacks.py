@@ -77,6 +77,42 @@ def test_strip_stale_thoughts_drops_thought_and_empty_parts_while_preserving_sig
     assert active_model.parts[0].thought_signature == SIG
 
 
+def test_strip_stale_thoughts_drops_completed_terminal_staging_signatures_only():
+    req = LlmRequest(contents=[
+        _user("adjust my next 2 weeks"),
+        _model(
+            types.Part(text="routing thought", thought=True),
+            _call("get_schedule", sig=b"routing-sig"),
+            _call("analyze_workout", sig=None),
+        ),
+        types.Content(
+            role="user",
+            parts=[
+                types.Part(function_response=types.FunctionResponse(name="get_schedule", response={"result": "ok"})),
+                types.Part(function_response=types.FunctionResponse(name="analyze_workout", response={"result": "ok"})),
+            ],
+        ),
+        _model(
+            types.Part(text="long synthesis thought", thought=True),
+            _call("stage_workout_changes", sig=b"huge-stage-sig"),
+            types.Part(text=""),
+        ),
+        _resp("stage_workout_changes", '{"staged": 6}'),
+        _user("what about building a new block?"),
+        _model(_call("stage_training_plan", sig=b"huge-plan-sig")),
+        _resp("stage_training_plan", '{"staged": 1}'),
+        _user("so no threshold this week"),
+    ])
+    strip_stale_thoughts(None, req)
+    # Intermediate routing call keeps its signature verbatim (preserves prefix cache).
+    assert req.contents[1].parts[0].thought_signature == b"routing-sig"
+    # Completed-turn terminal staging calls drop their signatures (never in prior prefix; saves decrypted tokens).
+    assert req.contents[3].parts[0].function_call.name == "stage_workout_changes"
+    assert req.contents[3].parts[0].thought_signature is None
+    assert req.contents[6].parts[0].function_call.name == "stage_training_plan"
+    assert req.contents[6].parts[0].thought_signature is None
+
+
 def test_internal_tool_emits_zero_declarations_and_clean_tool_declarations_strips_noise():
     async def secret_op() -> str:
         return "done"
@@ -155,6 +191,21 @@ def test_inject_active_skill_protocol_attaches_transiently_only_when_needed():
     ])
     inject_active_skill_protocol(SimpleNamespace(state={"workout_report_data": {"sport_family": "run"}}), run_req)
     assert '<skill_protocol name="workout-analysis">' in (run_req.contents[-1].parts[0].text or "")
+
+    # Multi-tool coaching/edit turns (get_schedule + analyze_workout) do NOT inject the standalone report rubric.
+    multi_req = LlmRequest(contents=[
+        _user("My calf hurts after yesterday's run, adjust next 2 weeks"),
+        _model(_call("get_schedule"), _call("analyze_workout", sig=None)),
+        types.Content(
+            role="user",
+            parts=[
+                types.Part(function_response=types.FunctionResponse(name="get_schedule", response={"result": "### Schedule"})),
+                types.Part(function_response=types.FunctionResponse(name="analyze_workout", response={"result": "### Workout Analysis — Easy"})),
+            ],
+        ),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={"workout_report_data": {"sport_family": "run"}}), multi_req)
+    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in multi_req.contents for p in c.parts or [])
 
     intake_req = LlmRequest(contents=[
         _user("Build a plan"),

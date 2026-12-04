@@ -5,13 +5,17 @@ Invariants for zero-config Vertex AI Implicit Prefix Caching:
 2. Static `config.tools` across every call: UI-only tools use `InternalTool` (executable in `tools_dict`,
    0 LLM schema tokens), and ADK schema noise (`response_json_schema`, Pydantic `title`, internal kwargs)
    is stripped identically on every call.
-3. `strip_stale_thoughts` drops `part.thought=True` text and empty SSE parts on all turns while keeping
-   `thought_signature` bytes verbatim.
+3. `strip_stale_thoughts` drops `part.thought=True` text and empty SSE parts on all turns. On Gemini 4,
+   decrypted `thought_signature` tokens are billed in `prompt_token_count` (even though `count_tokens`
+   reports 0); active-turn and intermediate routing signatures stay verbatim for validation and prefix
+   caching, while completed-turn terminal staging calls (`stage_workout_changes`, `stage_training_plan`)
+   drop their signatures (never part of the prior turn's cached prefix; rationale is in `args["message"]`).
 4. Feature `SKILL.md` / `PROMPT.md` rubrics attach transiently at the tail of `contents` (`_append_transient`)
    only on the active step—never persisted to `session.events` and never mutating `system_instruction`.
-   Note: `gemini-4-argon` implicit caching enforces `input_tokens - cached_tokens >= 2049` (checkpoint
-   `C_1 = L_1 - 2049`, requiring `L_2 >= L_1`); if dropping a transient rubric leaves a very short Turn 2
-   with `L_2 < L_1`, Turn 2 logs `cached_tokens=0` and `C_1` unlocks automatically once `L_k >= L_1`.
+   Note: `gemini-4-argon` implicit caching enforces `input_tokens - cached_tokens >= 2049` (host DRAM
+   activates at 2,048 tokens; durable SSD activates at 6,144 tokens with 8K-chunk alignment); if dropping
+   a transient rubric leaves a very short Turn 2 with `L_2 < L_1`, Turn 2 logs `cached_tokens=0` and
+   caching unlocks once `L_k >= L_1`.
 """
 
 import os
@@ -220,11 +224,31 @@ def _has_payload(part: types.Part) -> bool:
 def strip_stale_thoughts(
     callback_context: Optional[CallbackContext], llm_request: LlmRequest
 ) -> Optional[LlmResponse]:
-    """Drops `part.thought=True` reasoning text and empty SSE parts while preserving `thought_signature` bytes."""
+    """Drops `part.thought=True` text and empty SSE parts on all turns, plus completed-turn terminal staging signatures.
+
+    On Gemini 4, `thought_signature` bytes are decrypted and billed in `prompt_token_count`.
+    Active-turn signatures (`ci >= turn_start`) and intermediate routing signatures stay verbatim
+    for API validation and prefix-cache stability; completed-turn terminal staging calls
+    (`stage_workout_changes`, `stage_training_plan`) drop their signatures because they were never
+    part of the preceding turn's cached prefix and carry their rationale in `args["message"]`.
+    """
+    contents = llm_request.contents or []
+    turn_start = max((i for i, c in enumerate(contents) if _is_runner_message(c)), default=0)
     kept = []
-    for content in llm_request.contents or []:
+    for ci, content in enumerate(contents):
         if content.role == "model":
-            parts = [p for p in content.parts or [] if not p.thought and _has_payload(p)]
+            parts = []
+            for p in content.parts or []:
+                if p.thought or not _has_payload(p):
+                    continue
+                if (
+                    ci < turn_start
+                    and p.thought_signature is not None
+                    and p.function_call is not None
+                    and p.function_call.name in _TERMINAL_STAGE_TOOLS
+                ):
+                    p = p.model_copy(update={"thought_signature": None})
+                parts.append(p)
             if not parts:
                 continue
             content = content.model_copy(update={"parts": parts})
@@ -310,6 +334,9 @@ def inject_active_skill_protocol(
     if any(r.name in _TERMINAL_STAGE_TOOLS for r in active_resps):
         return None
 
+    data_tools = {
+        r.name for r in active_resps if r.name and _response_text(r) and not _response_text(r).startswith("Error")
+    }
     skill_name: Optional[str] = None
     body: Optional[str] = None
     for resp in reversed(active_resps):
@@ -317,6 +344,9 @@ def inject_active_skill_protocol(
         if not text or text.startswith("Error"):
             continue
         if resp.name == "analyze_workout" and "### Workout Analysis" in text:
+            # Standalone workout analysis gets the report rubric; multi-tool schedule/edit turns do not.
+            if data_tools - {"analyze_workout", "get_weather"}:
+                continue
             report = state.get(WORKOUT_REPORT_STATE_KEY) if state else None
             skill_name = (
                 BIKE_WORKOUT_SKILL

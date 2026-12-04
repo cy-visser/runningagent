@@ -919,6 +919,64 @@ def compact_staged_line(change: dict) -> str:
     return f'{label} {when} {sport} "{title}"{metrics_part}{wid}'
 
 
+MAX_APPLIED_PREVIEW_ITEMS = 12
+
+
+def compact_applied_item(item: dict) -> dict[str, Any]:
+    """Minimal structured outcome dict for LLM history (UI table uses `confirmation_text`)."""
+    day = str(item.get("date") or "")[:10]
+    out: dict[str, Any] = {
+        "action": item.get("action"),
+        "date": day,
+        "title": item.get("title") or item.get("name"),
+        "ok": bool(item.get("ok")),
+    }
+    kind = item.get("kind")
+    if kind in (KIND_NOTE, KIND_EVENT):
+        out["kind"] = kind
+    elif item.get("sport"):
+        out["sport"] = item["sport"]
+    before_date = (item.get("replaces") or {}).get("date")
+    if item.get("action") == ACTION_UPDATE and before_date and str(before_date)[:10] != day:
+        out["from_date"] = str(before_date)[:10]
+    item_id = item.get("id") or item.get("workout_id") or item.get("note_id") or item.get("event_id")
+    if item_id:
+        out["id"] = str(item_id)
+    if not item.get("ok") and item.get("error"):
+        out["error"] = str(item["error"])
+    return out
+
+
+def compact_applied_payload(results: list[dict], remaining: int) -> dict[str, Any]:
+    """Structured `apply_staged_changes` tool return, bounded to `MAX_APPLIED_PREVIEW_ITEMS` per ok/failed bucket."""
+    ok_items = [r for r in results if r.get("ok")]
+    failed_items = [r for r in results if not r.get("ok")]
+    shown = [
+        *(compact_applied_item(r) for r in ok_items[:MAX_APPLIED_PREVIEW_ITEMS]),
+        *(compact_applied_item(r) for r in failed_items[:MAX_APPLIED_PREVIEW_ITEMS]),
+    ]
+    payload: dict[str, Any] = {
+        "success": not remaining and bool(ok_items),
+        "partial": bool(remaining and ok_items),
+        "applied": len(ok_items),
+        "remaining": remaining,
+        "results": shown,
+    }
+    truncated_ok = max(0, len(ok_items) - MAX_APPLIED_PREVIEW_ITEMS)
+    truncated_failed = max(0, len(failed_items) - MAX_APPLIED_PREVIEW_ITEMS)
+    if truncated_ok or truncated_failed:
+        counts: dict[str, int] = {}
+        for r in ok_items:
+            act = str(r.get("action") or "update")
+            counts[act] = counts.get(act, 0) + 1
+        dates = sorted(str(r.get("date") or "")[:10] for r in results if str(r.get("date") or "")[:10])
+        payload["truncated"] = truncated_ok + truncated_failed
+        payload["counts"] = counts
+        if dates:
+            payload["window"] = f"{dates[0]}..{dates[-1]}"
+    return payload
+
+
 def _workout_cell(title: Any, values: dict) -> str:
     sport = str(values.get("sport") or "")
     metrics = workout_metrics(values, show_sport=sport.lower() != "run")
