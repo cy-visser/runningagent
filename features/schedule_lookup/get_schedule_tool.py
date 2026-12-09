@@ -53,9 +53,9 @@ def _is_single_day_lookup(
     return False
 
 
-def _format_schedule_week_header(w: dict) -> str:
-    start: date = w["start_date"]
-    end: date = w["end_date"]
+def _format_schedule_week_header(w: dict, q_start: date, q_end: date) -> str:
+    start: date = max(w["start_date"], q_start)
+    end: date = min(w["end_date"], q_end)
     km = round(w.get("total_distance_km") or 0.0, 1)
     tss = round(w.get("total_tss") or 0.0)
     splits = [f"{w.get('easy_count', 0)}E/{w.get('quality_count', 0)}Q"]
@@ -114,7 +114,7 @@ async def get_schedule(
 
     lines = [f"### Schedule ({start_str} – {end_str})", ""]
     for w in weeks.values():
-        lines.append(_format_schedule_week_header(w))
+        lines.append(_format_schedule_week_header(w, q_start, q_end))
         sessions_line = format_week_sessions(
             w.get("session_items") or [],
             show_prescriptions=True,

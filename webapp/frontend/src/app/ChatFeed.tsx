@@ -150,6 +150,7 @@ export function ChatFeed({
             {msg.schedule && !auditData && (
               <AuditCharts
                 weeks={msg.schedule.weeks}
+                window={msg.schedule.window}
                 subtitle={
                   msg.schedule.window.start && msg.schedule.window.end
                     ? `${formatShortDate(msg.schedule.window.start)} – ${formatShortDate(msg.schedule.window.end)}`

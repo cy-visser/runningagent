@@ -174,6 +174,18 @@ def _executed(step: PlannedStep, laps: list[dict]) -> ExecutedStep:
     )
 
 
+def is_short_step(executed: ExecutedStep) -> bool:
+    """True when an aligned step finished below its planned length tolerance (e.g. shortened cool-down)."""
+    step = executed.step
+    if step.open_duration:
+        return False
+    if step.length_m is not None:
+        return _within((executed.dist_km or 0.0) * 1000.0, step.length_m, DIST_TOL_ABS_M, DIST_TOL_REL) < 0
+    if step.length_s is not None:
+        return _within(executed.dur_s, step.length_s, TIME_TOL_ABS_S, TIME_TOL_REL) < 0
+    return False
+
+
 def align_laps(steps: list[PlannedStep], laps: list[dict]) -> Optional[Alignment]:
     """Maps consecutive device laps onto planned steps; None when they don't line up."""
     laps = [l for l in (laps or []) if isinstance(l, dict)]
@@ -181,10 +193,13 @@ def align_laps(steps: list[PlannedStep], laps: list[dict]) -> Optional[Alignment
         return None
     executed: list[ExecutedStep] = []
     i = 0
-    for step in steps:
+    for s_idx, step in enumerate(steps):
+        is_final_cooldown = s_idx == len(steps) - 1 and step.intensity == COOLDOWN_INTENSITY
         taken: list[dict] = []
         while True:
             if i >= len(laps):
+                if is_final_cooldown and taken:
+                    break
                 return None
             taken.append(laps[i])
             i += 1

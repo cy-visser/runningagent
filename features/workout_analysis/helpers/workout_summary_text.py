@@ -3,6 +3,7 @@ from typing import Any, Optional
 from ....shared.running_dynamics import extract_lap_dynamics
 from ....shared.sports import BIKE_SPORTS
 from ....shared.units import as_float, pace_seconds, to_km
+from ....shared.workout_structure import MIN_WORK_BLOCK_S
 
 # Lap NGP is only shown next to raw pace when they differ by at least this much.
 NGP_MIN_DIFF_S = 3.0
@@ -233,79 +234,136 @@ def format_workout_analysis(
             lines.append("Channels: " + " | ".join(ch_items))
 
     if include_laps and isinstance(laps, list) and laps:
-        is_bike = (sport or "").strip().lower() in BIKE_SPORTS
-        lines.append("Laps Breakdown:")
-        for idx, lap in enumerate(laps, start=1):
-            if not isinstance(lap, dict):
-                continue
-            l_num = lap.get("Name") or lap.get("lapNumber") or lap.get("lapIndex") or f"Lap {idx}"
-            if not str(l_num).lower().startswith("lap"):
-                l_num = f"Lap {l_num}"
+        lines.extend(_format_laps_table(laps, is_bike=(sport or "").strip().lower() in BIKE_SPORTS))
 
-            dur_s = as_float(lap.get("TotalTimerTime", lap.get("TotalMovingTime", lap.get("TotalElapsedTime", lap.get("duration_seconds", lap.get("duration", 0))))))
-            dur_str = f"{round(dur_s / 60.0, 1)}m" if dur_s else ""
+    return "\n".join(lines)
 
-            lap_km = to_km(lap.get("TotalDistance", lap.get("distance_km", lap.get("Distance", lap.get("distance")))))
-            dist_str = f"{round(lap_km, 2)}km" if lap_km else ""
 
-            avg_hr = _clean(lap.get("AverageHeartRate"))
-            max_hr = _clean(lap.get("MaximumHeartRate"))
-            hr_str = f"HR {avg_hr}/{max_hr}bpm" if (avg_hr and max_hr) else f"HR {avg_hr}bpm" if avg_hr else ""
+def _format_laps_table(laps: list[Any], *, is_bike: bool) -> list[str]:
+    """Formats unaligned device laps as a compact Markdown table, omitting empty columns and short-lap decoupling."""
+    rows: list[dict[str, Any]] = []
+    saw_pa_hr = False
+    saw_pw_hr = False
+    for idx, lap in enumerate(laps, start=1):
+        if not isinstance(lap, dict):
+            continue
+        raw_label = str(lap.get("Name") or lap.get("lapNumber") or lap.get("lapIndex") or idx).strip()
+        label = raw_label[4:].strip() if raw_label.lower().startswith("lap ") else raw_label
 
-            # NGP is shown only when it differs noticeably from the raw pace.
-            raw_s = pace_seconds(lap.get("AveragePace"))
-            ngp_s = pace_seconds(lap.get("NormalizedGradedPace"))
-            pace_str = ""
-            if raw_s is not None:
-                pace_str = f"Pace {_format_pace(raw_s)}"
-                if ngp_s is not None and abs(raw_s - ngp_s) >= NGP_MIN_DIFF_S:
-                    pace_str += f" (NGP {_format_pace(ngp_s)})"
-            elif ngp_s is not None:
-                pace_str = f"NGP {_format_pace(ngp_s)}"
+        dur_s = as_float(lap.get("TotalTimerTime", lap.get("TotalMovingTime", lap.get("TotalElapsedTime", lap.get("duration_seconds", lap.get("duration", 0))))))
+        dur_str = f"{round(dur_s / 60.0, 1)}m" if dur_s else ""
 
-            ascent = lap.get("TotalAscent")
-            descent = lap.get("TotalDescent")
-            ascent_n = as_float(ascent) or 0.0
-            descent_n = as_float(descent) or 0.0
-            lap_el_str = ""
-            if ascent_n > 0 or descent_n > 0:
-                g_str = f"+{ascent}m" if ascent_n else "+0m"
-                d_str = f"-{descent}m" if descent_n else "-0m"
-                lap_el_str = f"Elev {g_str}/{d_str}"
+        lap_km = to_km(lap.get("TotalDistance", lap.get("distance_km", lap.get("Distance", lap.get("distance")))))
+        dist_str = f"{round(lap_km, 2)}km" if lap_km else ""
 
-            lap_grade = lap.get("AverageGrade")
-            lap_grade_n = as_float(lap_grade)
-            grade_str = f"Grade {lap_grade}%" if (lap_grade_n is not None and lap_grade_n != 0) else ""
+        raw_s = pace_seconds(lap.get("AveragePace"))
+        ngp_s = pace_seconds(lap.get("NormalizedGradedPace"))
+        pace_str = ""
+        if raw_s is not None:
+            pace_str = _format_pace(raw_s).removesuffix("/km")
+            if ngp_s is not None and abs(raw_s - ngp_s) >= NGP_MIN_DIFF_S:
+                pace_str += f" (NGP {_format_pace(ngp_s).removesuffix('/km')})"
+        elif ngp_s is not None:
+            pace_str = f"NGP {_format_pace(ngp_s).removesuffix('/km')}"
 
-            lap_vam = as_float(lap.get("AverageVam"))
-            lap_vam_str = f"VAM {int(round(lap_vam))}m/h" if (lap_vam is not None and lap_vam >= 50) else ""
+        ascent = lap.get("TotalAscent")
+        descent = lap.get("TotalDescent")
+        ascent_n = as_float(ascent) or 0.0
+        descent_n = as_float(descent) or 0.0
+        elev_str = f"+{ascent if ascent_n else 0}/-{descent if descent_n else 0}m" if (ascent_n > 0 or descent_n > 0) else ""
 
-            pwr = _clean(lap.get("AveragePower")) or _clean(lap.get("NormalizedPower"))
-            pwr_str = f"Pwr {pwr}W" if pwr else ""
+        lap_grade = lap.get("AverageGrade")
+        lap_grade_n = as_float(lap_grade)
+        grade_str = f"{lap_grade}%" if (lap_grade_n is not None and lap_grade_n != 0) else ""
 
-            cad = _clean(lap.get("AverageCadence"))
-            cad_str = f"Cad {cad}{'rpm' if is_bike else 'spm'}" if cad else ""
+        lap_vam = as_float(lap.get("AverageVam"))
+        vam_str = f"{int(round(lap_vam))}" if (lap_vam is not None and lap_vam >= 50) else ""
 
+        avg_hr = _clean(lap.get("AverageHeartRate"))
+        max_hr = _clean(lap.get("MaximumHeartRate"))
+        hr_str = f"{avg_hr}/{max_hr}" if (avg_hr and max_hr) else f"{avg_hr}" if avg_hr else ""
+
+        pwr = _clean(lap.get("AveragePower")) or _clean(lap.get("NormalizedPower"))
+        pwr_str = f"{pwr}" if pwr else ""
+
+        cad = _clean(lap.get("AverageCadence"))
+        cad_str = f"{cad}" if cad else ""
+
+        decoup_str = ""
+        if dur_s is not None and dur_s >= MIN_WORK_BLOCK_S:
             pw_hr = _clean(lap.get("PowerPulseDecoupling"))
             pa_hr = _clean(lap.get("PacePulseDecoupling"))
             if is_bike and pw_hr is not None:
-                decoup_str = f"Pw:Hr {pw_hr}%"
+                decoup_str, saw_pw_hr = f"{pw_hr}%", True
             elif pa_hr is not None:
-                decoup_str = f"Pa:Hr {pa_hr}%"
+                decoup_str, saw_pa_hr = f"{pa_hr}%", True
             elif pw_hr is not None:
-                decoup_str = f"Pw:Hr {pw_hr}%"
-            else:
-                decoup_str = ""
+                decoup_str, saw_pw_hr = f"{pw_hr}%", True
 
-            # Running Dynamics (normalized + derived 0.1% Vertical Ratio)
-            lap_dyn = {} if is_bike else extract_lap_dynamics(lap)
-            gct_str = f"GCT {lap_dyn['gct_ms']:.0f}ms" if lap_dyn.get("gct_ms") is not None else ""
-            bal_str = f"Bal {lap_dyn['gct_balance']:.1f}%" if lap_dyn.get("gct_balance") is not None else ""
-            vert_str = f"Vert {lap_dyn['vert_osc_cm']:.1f}cm" if lap_dyn.get("vert_osc_cm") is not None else ""
-            stride_str = f"Stride {lap_dyn['stride_m']:.2f}m" if lap_dyn.get("stride_m") is not None else ""
-            vr_str = f"VR {lap_dyn['vert_ratio_pct']:.1f}%" if lap_dyn.get("vert_ratio_pct") is not None else ""
+        lap_dyn = {} if is_bike else extract_lap_dynamics(lap)
+        gct_str = f"{lap_dyn['gct_ms']:.0f}ms" if lap_dyn.get("gct_ms") is not None else ""
+        bal_str = f"{lap_dyn['gct_balance']:.1f}%" if lap_dyn.get("gct_balance") is not None else ""
+        stride_str = f"{lap_dyn['stride_m']:.2f}m" if lap_dyn.get("stride_m") is not None else ""
+        vr_str = f"{lap_dyn['vert_ratio_pct']:.1f}%" if lap_dyn.get("vert_ratio_pct") is not None else ""
+        has_rd = bool(gct_str or bal_str or stride_str or vr_str)
 
-            lap_parts = [p for p in [dist_str, dur_str, pace_str, lap_el_str, grade_str, lap_vam_str, hr_str, pwr_str, cad_str, decoup_str, gct_str, bal_str, vert_str, stride_str, vr_str] if p]
-            lines.append(f"- {l_num}: " + " | ".join(lap_parts))
+        rows.append({
+            "lap": label,
+            "dist": dist_str,
+            "dur": dur_str,
+            "pace": pace_str,
+            "elev": elev_str,
+            "grade": grade_str,
+            "vam": vam_str,
+            "hr": hr_str,
+            "pwr": pwr_str,
+            "cad": cad_str,
+            "sl": stride_str,
+            "gct": gct_str,
+            "vr": vr_str,
+            "bal": bal_str,
+            "has_rd": has_rd,
+            "decoup": decoup_str,
+        })
 
-    return "\n".join(lines)
+    if not rows:
+        return []
+
+    show_rd = not is_bike and any(r["has_rd"] for r in rows)
+    show_bal = show_rd and any(r["bal"] for r in rows)
+    for r in rows:
+        if show_rd and r["has_rd"]:
+            parts = [r["cad"] or "-", r["sl"] or "-", r["gct"] or "-", r["vr"] or "-"]
+            if show_bal:
+                parts.append(r["bal"] or "-")
+            r["form"] = "·".join(parts)
+        else:
+            r["form"] = r["cad"]
+
+    form_header = (
+        "Form (Cad · SL · GCT · VR · Bal)" if show_bal
+        else "Form (Cad · SL · GCT · VR)" if show_rd
+        else ("Cad (rpm)" if is_bike else "Cad (spm)")
+    )
+    decoup_header = "Pw:Hr" if (saw_pw_hr and not saw_pa_hr) else "Pa:Hr"
+    candidates = [
+        ("dist", "Dist"),
+        ("dur", "Dur"),
+        ("pace", "Pace (/km)"),
+        ("elev", "Elev"),
+        ("grade", "Grade"),
+        ("vam", "VAM (m/h)"),
+        ("hr", "HR (bpm)"),
+        ("pwr", "Pwr (W)"),
+        ("form", form_header),
+        ("decoup", decoup_header),
+    ]
+    cols = [("lap", "Lap"), *((key, header) for key, header in candidates if any(r[key] for r in rows))]
+    out = [
+        "Laps Breakdown:",
+        "| " + " | ".join(header for _, header in cols) + " |",
+        "|" + "|".join("---" for _ in cols) + "|",
+    ]
+    for r in rows:
+        out.append("| " + " | ".join(r[key] or "-" for key, _ in cols) + " |")
+    return out

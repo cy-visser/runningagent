@@ -288,3 +288,58 @@ def test_multilingual_schedule_stage_and_explicit_refresh_keep_append_only_prefi
     assert llm.requests[0].config.system_instruction == llm.requests[3].config.system_instruction
     assert llm.requests[0].config.tools == llm.requests[3].config.tools
     assert llm.requests[1].contents[:1] == llm.requests[0].contents
+
+
+def test_get_schedule_clamps_partial_week_header_and_keeps_completed_in_full_week(runner):
+    runner.workouts.extend([
+        {
+            "id": "w_tue_done",
+            "date": "2026-12-08",
+            "sport": "Run",
+            "title": "Intervals 6x600m",
+            "distance_actual_km": 9.0,
+            "duration_actual": 0.84,
+            "tss_actual": 72,
+            "completed": True,
+        },
+        {
+            "id": "w_wed_done",
+            "date": "2026-12-09",
+            "sport": "Run",
+            "title": "Easy Run 6 km",
+            "distance_actual_km": 6.3,
+            "duration_actual": 0.67,
+            "tss_actual": 38,
+            "completed": True,
+        },
+        {
+            "id": "w_thu_plan",
+            "date": "2026-12-10",
+            "sport": "Run",
+            "title": "Easy Run 6 km",
+            "distance_planned_km": 6.0,
+            "duration_planned": 0.6,
+            "tss_planned": 40,
+            "completed": False,
+        },
+    ])
+
+    partial_ctx = runner.ctx()
+    partial_out = asyncio.run(get_schedule(partial_ctx, start_date="2026-12-10", end_date="2026-12-13"))
+    assert "**2026-12-10 – Dec 13**" in partial_out
+    assert "2026-12-07" not in partial_out
+    partial_sched = partial_ctx.state[SCHEDULE_DATA_STATE_KEY]
+    assert partial_sched["window"] == {"start": "2026-12-10", "end": "2026-12-13"}
+    assert [s["date"] for s in partial_sched["weeks"][0]["sessions"]] == ["2026-12-10"]
+
+    full_ctx = runner.ctx()
+    full_out = asyncio.run(get_schedule(full_ctx, start_date="2026-12-07", end_date="2026-12-13"))
+    assert "**2026-12-07 – Dec 13**" in full_out
+    full_sched = full_ctx.state[SCHEDULE_DATA_STATE_KEY]
+    assert full_sched["window"] == {"start": "2026-12-07", "end": "2026-12-13"}
+    assert [(s["date"], s["completed"]) for s in full_sched["weeks"][0]["sessions"]] == [
+        ("2026-12-08", True),
+        ("2026-12-09", True),
+        ("2026-12-10", False),
+    ]
+

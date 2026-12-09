@@ -381,6 +381,22 @@ def test_fallback_gemini_ttfc_timeout_429_and_signature_normalization(monkeypatc
     assert calls == ["gemini-4-argon"] and span_attrs == {}
     assert synth_out[0].content.parts[0].text == "Primary synthesis"
 
+    # 2b. Synthesis call followed by a transient <skill_protocol> message still uses synthesis_ttfc_timeout_s (0.15s)
+    calls.clear()
+    span_attrs.clear()
+    rubric_req = LlmRequest(
+        model="gemini-4-argon",
+        contents=[
+            _user("Analyze yesterday's run"),
+            _model(_call("analyze_workout")),
+            _resp("analyze_workout"),
+            _user('<skill_protocol name="workout-analysis">\n# Rubric\n</skill_protocol>'),
+        ],
+    )
+    rubric_out = asyncio.run(_collect(llm.generate_content_async(rubric_req, stream=True)))
+    assert calls == ["gemini-4-argon"] and span_attrs == {}
+    assert rubric_out[0].content.parts[0].text == "Primary synthesis"
+
     # 3. HTTP 429 fails over to gemini-4-hydrogen; HTTP 400 re-raises
     calls.clear()
     mode = "http_429"

@@ -442,4 +442,89 @@ def test_workout_analysis_work_block_decoupling_variants(runner, tmp_path):
     assert "work block" not in out4 and f"{tiles4['decoupling']['value']}%" in out4
 
 
+def test_align_laps_accepts_shortened_trailing_cooldown():
+    from running_coach.features.workout_analysis.helpers.planned_vs_executed import format_structured_execution
+    from running_coach.shared.workout_structure import align_laps, flatten_structure, is_short_step
+
+    structure = {
+        "primaryIntensityMetric": "percentOfThresholdPace",
+        "structure": [
+            {"type": "step", "length": {"value": 1, "unit": "repetition"},
+             "steps": [{"name": "Warm up", "intensityClass": "warmUp", "length": {"value": 900, "unit": "second"}}]},
+            {"type": "step", "length": {"value": 1, "unit": "repetition"},
+             "steps": [{"name": "VO2max", "intensityClass": "active", "length": {"value": 600, "unit": "meter"}}]},
+            {"type": "step", "length": {"value": 1, "unit": "repetition"},
+             "steps": [{"name": "Cool down", "intensityClass": "coolDown", "length": {"value": 600, "unit": "second"}}]},
+        ],
+    }
+    steps = flatten_structure(structure)
+    base = [
+        {"Name": "Lap 1", "TotalTimerTime": 900, "TotalDistance": 2500, "AveragePace": 360, "AverageHeartRate": 128},
+        {"Name": "Lap 2", "TotalTimerTime": 150, "TotalDistance": 600, "AveragePace": 250, "AverageHeartRate": 162},
+    ]
+
+    # Single-lap shortened cool-down (8:00 of 10:00) aligns and annotates actual time done.
+    short_laps = [*base, {"Name": "Lap 3", "TotalTimerTime": 480, "TotalDistance": 1440, "AveragePace": 333, "AverageHeartRate": 150}]
+    al = align_laps(steps, short_laps)
+    assert al is not None and len(al.steps) == 3
+    assert not is_short_step(al.steps[0]) and not is_short_step(al.steps[1]) and is_short_step(al.steps[2])
+    rendered = format_structured_execution(structure, short_laps, {}, None, "Run", al)
+    assert "10:00 (8:00 done)" in rendered
+
+    # Multi-lap shortened cool-down (5:30 + 2:30 of 10:00) also aligns.
+    split_cd = [
+        *base,
+        {"Name": "Lap 3", "TotalTimerTime": 330, "TotalDistance": 1000, "AveragePace": 330},
+        {"Name": "Lap 4", "TotalTimerTime": 150, "TotalDistance": 440, "AveragePace": 340},
+    ]
+    assert align_laps(steps, split_cd) is not None
+
+    # Missing cool-down (0 trailing laps) and overshot cool-down (13:00 of 10:00) still fail alignment.
+    assert align_laps(steps, base) is None
+    overshot = [*base, {"Name": "Lap 3", "TotalTimerTime": 780, "TotalDistance": 2300, "AveragePace": 339}]
+    assert align_laps(steps, overshot) is None
+
+
+def test_format_workout_analysis_compact_unaligned_laps_table():
+    from running_coach.features.workout_analysis.helpers.workout_summary_text import format_workout_analysis
+
+    data = {
+        "workoutId": "w_unaligned",
+        "lapData": [
+            {
+                "Name": "Lap 1",
+                "TotalTimerTime": 900,
+                "TotalDistance": 2490,
+                "AveragePace": 362,
+                "NormalizedGradedPace": 380,
+                "AverageHeartRate": 125,
+                "MaximumHeartRate": 136,
+                "AverageCadence": 174,
+                "PacePulseDecoupling": 3.4,
+                "AverageGroundContactTime": 271,
+                "AverageStrideLength": 0.95,
+                "AverageVerticalOscillation": 8.7,
+            },
+            {
+                "Name": "Lap 2",
+                "TotalTimerTime": 90,
+                "TotalDistance": 140,
+                "AveragePace": 624,
+                "AverageHeartRate": 147,
+                "MaximumHeartRate": 169,
+                "AverageCadence": 112,
+                "PacePulseDecoupling": -41.35,
+            },
+        ],
+    }
+    out = format_workout_analysis(data, title="Intervals", sport="Run", include_laps=True)
+    assert "| Lap | Dist | Dur | Pace (/km) | HR (bpm) | Form (Cad · SL · GCT · VR) | Pa:Hr |" in out
+    assert "3.4%" in out
+    assert "-41.35%" not in out
+    assert "Elev" not in out and "Pwr" not in out and "Grade" not in out and "VAM" not in out
+    assert "| 1 | 2.49km | 15.0m | 6:02 (NGP 6:20) | 125/136 | 174·0.95m·271ms·9.2% | 3.4% |" in out
+    assert "| 2 | 0.14km | 1.5m | 10:24 | 147/169 | 112 | - |" in out
+
+
+
 

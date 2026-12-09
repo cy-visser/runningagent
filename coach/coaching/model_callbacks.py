@@ -36,7 +36,7 @@ from ...shared.session_state import (
     STAGED_PLAN_STATE_KEY,
     WORKOUT_REPORT_STATE_KEY,
 )
-from ..model_config import COACH_THINKING_LEVEL
+from ..model_config import COACH_THINKING_LEVEL, SKILL_PROTOCOL_START
 from .quick_actions import (
     BIKE_WORKOUT_SKILL,
     RUN_WORKOUT_SKILL,
@@ -55,7 +55,6 @@ SKILL_FEATURES = (
 )
 
 PLAN_BUILDER_SKILL = "plan-builder"
-SKILL_PROTOCOL_START = "<skill_protocol"
 SKILL_PROTOCOL_END = "</skill_protocol>"
 SPAN_USAGE_STATE_KEY = "temp:span_usage"
 

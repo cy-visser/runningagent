@@ -59,7 +59,7 @@ export function AuditReport({ data, markdown }: AuditReportProps) {
       </div>
 
       {/* Weekly schedule calendar */}
-      <AuditCharts weeks={data.weeks} />
+      <AuditCharts weeks={data.weeks} window={data.window} />
 
       {/* Coaching Evaluation */}
       {markdown && (

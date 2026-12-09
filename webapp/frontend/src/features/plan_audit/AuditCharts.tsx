@@ -13,12 +13,15 @@ import {
 } from "../../shared/agenda";
 import { formatChartTickDate } from "../../shared/format";
 import type {
+  AuditReportData,
   AuditSession,
   AuditWeek,
 } from "../../shared/types";
 
 interface AuditChartsProps {
   weeks: AuditWeek[];
+  /** Fetched inclusive date window; single partial weeks drop outside columns and multi-week boundary cells stay blank. */
+  window?: AuditReportData["window"];
   /** ISO date (YYYY-MM-DD) treated as "today"; defaults to the local date. */
   today?: string;
   /** Subtitle under "Weekly Schedule"; defaults to the Plan Audit caption. */
@@ -29,8 +32,33 @@ function signedPct(value?: number | null): string | null {
   return value == null ? null : `${value > 0 ? "+" : ""}${Math.round(value)}%`;
 }
 
-const GRID_COLS =
-  "grid grid-cols-[3.75rem_repeat(7,minmax(5.5rem,1fr))_6rem] gap-1.5";
+const GRID_BASE = "grid gap-1.5";
+
+function normalizeIso(iso: string | null | undefined): string | null {
+  const dt = parseIso(iso);
+  return dt ? toIso(dt) : null;
+}
+
+function visibleDayIndices(
+  weeks: AuditWeek[],
+  winStart: string | null,
+  winEnd: string | null,
+): number[] {
+  const all = [0, 1, 2, 3, 4, 5, 6];
+  if (!winStart || !winEnd || winStart > winEnd || weeks.length !== 1) {
+    return all;
+  }
+  const mon = weekStart(weeks[0]);
+  if (!mon) return all;
+  const indices: number[] = [];
+  for (let dIdx = 0; dIdx < 7; dIdx++) {
+    const iso = toIso(new Date(mon.getTime() + dIdx * 86_400_000));
+    if (iso >= winStart && iso <= winEnd) {
+      indices.push(dIdx);
+    }
+  }
+  return indices.length > 0 ? indices : all;
+}
 
 function localTodayIso(): string {
   const now = new Date();
@@ -63,11 +91,21 @@ function measureFor(s: AuditSession): string {
 
 export default function AuditCharts({
   weeks,
+  window: dateWindow,
   today,
   subtitle = "Every scheduled session for the audit period",
 }: AuditChartsProps) {
   const [start, setStart] = useState(0);
   if (weeks.length === 0) return null;
+
+  const winStart = normalizeIso(dateWindow?.start);
+  const winEnd = normalizeIso(dateWindow?.end);
+  const visibleDays = visibleDayIndices(weeks, winStart, winEnd);
+  const isPartialSingleWeek = visibleDays.length < WEEKDAYS.length;
+  const gridStyle = {
+    gridTemplateColumns: `3.75rem repeat(${visibleDays.length}, minmax(5.5rem, 1fr)) 6rem`,
+  };
+  const tableMinWidth = `${3.75 + visibleDays.length * 5.5 + 6}rem`;
 
   const total = weeks.length;
   const paged = total > AGENDA_WINDOW_WEEKS;
@@ -104,7 +142,7 @@ export default function AuditCharts({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-xl">
           <h4 className="font-display text-base font-bold text-slate-900">
-            Weekly Schedule
+            {isPartialSingleWeek ? "Schedule" : "Weekly Schedule"}
           </h4>
           <p className="text-xs text-slate-500">
             {subtitle}
@@ -128,22 +166,27 @@ export default function AuditCharts({
       )}
 
       <div className="overflow-x-auto -mx-1 px-1">
-        <div className="min-w-[48.75rem] space-y-1.5" role="table" aria-label="Weekly schedule">
+        <div
+          className="space-y-1.5"
+          style={{ minWidth: tableMinWidth }}
+          role="table"
+          aria-label={isPartialSingleWeek ? "Schedule" : "Weekly schedule"}
+        >
           {/* Header */}
-          <div className={GRID_COLS} role="row">
+          <div className={GRID_BASE} style={gridStyle} role="row">
             <div
               role="columnheader"
               className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-400"
             >
-              Week
+              {isPartialSingleWeek ? "From" : "Week"}
             </div>
-            {WEEKDAYS.map((d) => (
+            {visibleDays.map((dIdx) => (
               <div
-                key={d}
+                key={WEEKDAYS[dIdx]}
                 role="columnheader"
                 className="text-center text-xs font-semibold uppercase tracking-wide text-slate-400"
               >
-                {d}
+                {WEEKDAYS[dIdx]}
               </div>
             ))}
             <div
@@ -158,6 +201,10 @@ export default function AuditCharts({
             <WeekRow
               key={w.week ?? pageStart + wIdx}
               week={w}
+              visibleDays={visibleDays}
+              gridStyle={gridStyle}
+              winStart={winStart}
+              winEnd={winEnd}
               todayIso={todayIso}
               maxKm={maxKm}
             />
@@ -170,14 +217,28 @@ export default function AuditCharts({
 
 function WeekRow({
   week,
+  visibleDays,
+  gridStyle,
+  winStart,
+  winEnd,
   todayIso,
   maxKm,
 }: {
   week: AuditWeek;
+  visibleDays: number[];
+  gridStyle: { gridTemplateColumns: string };
+  winStart: string | null;
+  winEnd: string | null;
   todayIso: string;
   maxKm: number;
 }) {
   const start = weekStart(week);
+  const startIso = start ? toIso(start) : null;
+  const endIso = start ? toIso(new Date(start.getTime() + 6 * 86_400_000)) : null;
+  const rowStartIso =
+    startIso && endIso && winStart && winStart > startIso && winStart <= endIso
+      ? winStart
+      : (week.week ?? startIso);
   const byDay: AuditSession[][] = WEEKDAYS.map(() => []);
   for (const s of week.sessions) {
     const dt = parseIso(s.date);
@@ -195,18 +256,28 @@ function WeekRow({
   const vsPrior = signedPct(week.vs_prior_pct);
 
   return (
-    <div className={GRID_COLS} role="row">
+    <div className={GRID_BASE} style={gridStyle} role="row">
       <div
         role="rowheader"
         className="flex items-center px-1 font-display text-sm font-bold text-slate-800"
       >
-        {formatChartTickDate(week.week) || week.date_range || ""}
+        {formatChartTickDate(rowStartIso) || week.date_range || ""}
       </div>
 
-      {WEEKDAYS.map((_, dIdx) => {
+      {visibleDays.map((dIdx) => {
         const dayIso = start
           ? toIso(new Date(start.getTime() + dIdx * 86_400_000))
           : null;
+        if (dayIso && ((winStart && dayIso < winStart) || (winEnd && dayIso > winEnd))) {
+          return (
+            <div
+              key={dIdx}
+              role="cell"
+              data-outside-window="true"
+              className="min-h-16 rounded-xl"
+            />
+          );
+        }
         const isToday = dayIso === todayIso;
         const sessions = byDay[dIdx];
         return (

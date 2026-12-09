@@ -194,6 +194,104 @@ describe("AuditCharts calendar", () => {
     expect(scPopover).toHaveTextContent("RPE 7-8 (2-3 RIR) · rest 2'");
   });
 
+  it("omits out-of-window weekday columns for a single partial week", async () => {
+    const { default: AuditCharts } =
+      await vi.importActual<typeof import("./AuditCharts")>("./AuditCharts");
+
+    render(
+      <AuditCharts
+        weeks={[
+          {
+            week: "2026-12-07",
+            date_range: "Dec 07 - Dec 13, 2026",
+            km: 35,
+            tss: 270,
+            easy: 3,
+            quality: 1,
+            bike: 0,
+            strength: 0,
+            notes: [],
+            sessions: [
+              { date: "2026-12-10", sport: "Run", title: "Easy Run 6 km", category: "easy", km: 6, minutes: 36, tss: 40, completed: false },
+              { date: "2026-12-11", sport: "Run", title: "Threshold 2x2km", category: "quality", km: 9, minutes: 50, tss: 70, completed: false },
+              { date: "2026-12-12", sport: "Run", title: "6k Easy Run", category: "easy", km: 6, minutes: 36, tss: 40, completed: false },
+              { date: "2026-12-13", sport: "Run", title: "Long Run 14 km", category: "easy", km: 14, minutes: 85, tss: 120, completed: false },
+            ],
+          },
+        ]}
+        window={{ start: "2026-12-10", end: "2026-12-13" }}
+        today="2026-12-09"
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Schedule" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "From" })).toBeInTheDocument();
+    for (const d of ["Thu", "Fri", "Sat", "Sun"]) {
+      expect(screen.getByRole("columnheader", { name: d })).toBeInTheDocument();
+    }
+    for (const d of ["Mon", "Tue", "Wed"]) {
+      expect(screen.queryByRole("columnheader", { name: d })).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole("rowheader", { name: "Dec 10" })).toBeInTheDocument();
+    expect(screen.queryByText("Rest")).not.toBeInTheDocument();
+    expect(document.querySelector('[data-today="true"]')).toBeNull();
+  });
+
+  it("leaves out-of-window leading cells blank (not Rest) on multi-week partial windows", async () => {
+    const { default: AuditCharts } =
+      await vi.importActual<typeof import("./AuditCharts")>("./AuditCharts");
+
+    render(
+      <AuditCharts
+        weeks={[
+          {
+            week: "2026-12-07",
+            date_range: "Dec 07 - Dec 13, 2026",
+            km: 6,
+            tss: 40,
+            easy: 1,
+            quality: 0,
+            bike: 0,
+            strength: 0,
+            notes: [],
+            sessions: [
+              { date: "2026-12-10", sport: "Run", title: "Easy Run 6 km", category: "easy", km: 6, minutes: 36, tss: 40, completed: false },
+            ],
+          },
+          {
+            week: "2026-12-14",
+            date_range: "Dec 14 - Dec 20, 2026",
+            km: 10,
+            tss: 65,
+            easy: 1,
+            quality: 0,
+            bike: 0,
+            strength: 0,
+            notes: [],
+            sessions: [
+              { date: "2026-12-15", sport: "Run", title: "Easy Run 10 km", category: "easy", km: 10, minutes: 58, tss: 65, completed: false },
+            ],
+          },
+        ]}
+        window={{ start: "2026-12-10", end: "2026-12-20" }}
+        today="2026-12-09"
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Weekly Schedule" })).toBeInTheDocument();
+    for (const d of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
+      expect(screen.getByRole("columnheader", { name: d })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("rowheader", { name: "Dec 10" })).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: "Dec 14" })).toBeInTheDocument();
+    const outside = Array.from(document.querySelectorAll('[data-outside-window="true"]'));
+    expect(outside).toHaveLength(3);
+    for (const cell of outside) {
+      expect(cell).toHaveTextContent("");
+    }
+    expect(document.querySelector('[data-today="true"]')).toBeNull();
+  });
+
   it("isolates stale dynamic-import 404 errors inside LazyChartBoundary without white-screening surrounding report UI", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});

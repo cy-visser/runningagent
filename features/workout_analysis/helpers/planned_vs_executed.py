@@ -10,6 +10,7 @@ from ....shared.workout_structure import (
     align_laps,
     decoupling_label,
     flatten_structure,
+    is_short_step,
     lap_km,
     lap_time,
     work_block_decouplings,
@@ -24,6 +25,17 @@ def _fmt_length(step: PlannedStep) -> str:
     if step.length_s is not None:
         return f"{int(step.length_s)}s" if step.length_s < 60 else fmt_clock(step.length_s)
     return "-"
+
+
+def _fmt_planned_length(ex: ExecutedStep) -> str:
+    planned = _fmt_length(ex.step)
+    if not is_short_step(ex):
+        return planned
+    if ex.step.length_m is not None and ex.dist_km is not None:
+        done = f"{ex.dist_km:.2f} km" if ex.dist_km >= 1.0 else f"{round(ex.dist_km * 1000)} m"
+    else:
+        done = f"{int(round(ex.dur_s))}s" if ex.dur_s < 60 else fmt_clock(ex.dur_s)
+    return f"{planned} ({done} done)"
 
 
 def target_range(step: PlannedStep, metric: Optional[str], thr: dict) -> Optional[tuple[str, float, float]]:
@@ -165,7 +177,7 @@ def format_structured_execution(
             mech = f"{cad_s} · {sl_s} · {gct_s} · {vr_s}" if has_running_dynamics(d) else cad_s
         else:
             mech = f"{round(e.cadence)}" if e.cadence else "-"
-        lines.append(f"| {_step_label(e.step)} | {_fmt_length(e.step)} | {format_target(e.step, metric, thr)} "
+        lines.append(f"| {_step_label(e.step)} | {_fmt_planned_length(e)} | {format_target(e.step, metric, thr)} "
                      f"| {actual} | {hr} | {mech} | {format_target_delta(target_delta(e, metric, thr))} |")
     for lap in alignment.extra_laps:
         lines.append(f"Extra lap (not in plan): {lap.get('Name') or 'lap'} {fmt_clock(lap_time(lap))}, {lap_km(lap):.2f} km")

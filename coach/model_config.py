@@ -29,13 +29,26 @@ MODEL_RETRY_OPTIONS = types.HttpRetryOptions(
 )
 # Documented Gemini escape hatch: cross-model history cannot validate another model's signatures.
 SKIP_SIGNATURE = b"skip_thought_signature_validator"
+# Shared prefix for transient skill rubrics attached after tool responses (`coach/coaching/model_callbacks.py`).
+SKILL_PROTOCOL_START = "<skill_protocol"
+
+
+def _is_transient_skill_message(content: types.Content) -> bool:
+    parts = content.parts or []
+    return (
+        content.role == "user"
+        and bool(parts)
+        and all(p.function_response is None for p in parts)
+        and any((p.text or "").lstrip().startswith(SKILL_PROTOCOL_START) for p in parts)
+    )
 
 
 def _has_function_response(llm_request: LlmRequest) -> bool:
-    if not llm_request.contents:
-        return False
-    last = llm_request.contents[-1]
-    return any(p.function_response is not None for p in (last.parts or []))
+    for content in reversed(llm_request.contents or []):
+        if _is_transient_skill_message(content):
+            continue
+        return any(p.function_response is not None for p in (content.parts or []))
+    return False
 
 
 def _normalize_fallback_response(response: LlmResponse) -> LlmResponse:
