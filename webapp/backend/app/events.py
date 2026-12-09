@@ -17,11 +17,12 @@ WHITELISTED_REPORT_KEYS: dict[str, Literal["checkin", "trend", "audit", "workout
 # Staged workout changes (web card with the "Update TrainingPeaks" button) and their application.
 # Separate from reports so one coach message can carry both a report and a staged-changes card.
 # A staged training plan (plan-builder card, applied week by week) follows the same pattern.
-CHANGE_EVENT_KEYS: dict[str, Literal["staged", "applied", "plan_staged", "plan_applied"]] = {
+CHANGE_EVENT_KEYS: dict[str, Literal["staged", "applied", "plan_staged", "plan_applied", "schedule"]] = {
     "staged_workout_changes": "staged",
     "applied_workout_changes": "applied",
     "staged_training_plan": "plan_staged",
     "applied_training_plan": "plan_applied",
+    "schedule_data": "schedule",
 }
 PLAN_BACKEND_ONLY_KEYS = ("spec", "zones")
 

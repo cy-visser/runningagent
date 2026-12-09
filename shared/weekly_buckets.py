@@ -12,6 +12,20 @@ from .workout_status import is_workout_completed
 PRESCRIPTION_MAX_CHARS = 120
 _MAIN_LINE_RE = re.compile(r"^main(?:\s+set)?\s*:\s*(.+)$", re.IGNORECASE)
 _SKIP_DESC_RE = re.compile(r"^(?:plan\s+code\s*:|warm[- ]?up\b|cool[- ]?down\b)", re.IGNORECASE)
+_PLAN_CODE_LINE_RE = re.compile(r"^plan\s+code\s*:", re.IGNORECASE)
+
+
+def clean_description_lines(raw_desc: Any, summary_line: Optional[str] = None) -> list[str]:
+    """Non-empty workout description lines with internal `Plan code:` footers (and duplicate `summary_line`) removed."""
+    lines = [ln.strip() for ln in str(raw_desc or "").splitlines() if ln.strip()]
+    kept: list[str] = []
+    for idx, ln in enumerate(lines):
+        if _PLAN_CODE_LINE_RE.match(ln):
+            continue
+        if idx == 0 and summary_line and ln.casefold() == summary_line.strip().casefold():
+            continue
+        kept.append(ln)
+    return kept
 
 
 def compact_prescription(description: Any) -> Optional[str]:
@@ -140,6 +154,7 @@ def tally_workout(bucket: dict, workout: dict, w_date: date) -> None:
         "tss": tss,
         "completed": completed,
         "prescription": compact_prescription(workout.get("description")),
+        "description": "\n".join(clean_description_lines(workout.get("description"))) or None,
     })
 
 

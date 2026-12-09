@@ -19,6 +19,7 @@ import {
   AGENDA_WINDOW_WEEKS,
   AgendaPager,
   CATEGORY_META,
+  SessionHoverPopover,
   VolumeBar,
   WEEKDAYS,
   parseIso,
@@ -160,45 +161,62 @@ function PlanSessionCard({
     .join(" · ");
 
   return (
-    <div
-      data-testid="plan-session"
-      data-category={cat}
-      title={tooltip || undefined}
-      className={`rounded-lg border px-1.5 py-1 shadow-2xs ${
-        isDeleted ? "bg-rose-50/70 border-rose-200 text-rose-900" : meta.planned
-      }`}
+    <SessionHoverPopover
+      title={row.title}
+      sport={row.sport}
+      category={cat}
+      date={row.date}
+      time={row.time}
+      km={row.distance_km}
+      minutes={row.duration_minutes}
+      tss={row.tss_planned}
+      statusLabel={badge.label}
+      statusTone={row.action}
+      isLongRun={isLongRun}
+      summary={row.summary}
+      exercises={row.exercises}
+      load={row.load}
+      ariaLabel={tooltip || row.title}
     >
-      <div className="flex items-start gap-1">
-        <SportIcon sport={row.sport} category={cat} />
-        <span
-          className={`line-clamp-3 text-xs font-semibold leading-tight ${
-            isDeleted ? "line-through text-slate-500" : ""
-          }`}
-        >
-          {row.title}
-        </span>
-      </div>
-
-      <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] tabular-nums">
-        <span className="inline-flex flex-wrap items-center gap-1 opacity-90">
-          {row.time && <span className="text-slate-500">{row.time}</span>}
-          {size && <span>{size}</span>}
-        </span>
-
-        <span className="inline-flex items-center gap-1">
-          {isLongRun && (
-            <span className="rounded bg-white px-1 text-[0.65rem] font-bold text-sky-700 border border-sky-200">
-              LR
-            </span>
-          )}
+      <div
+        data-testid="plan-session"
+        data-category={cat}
+        className={`rounded-lg border px-1.5 py-1 shadow-2xs ${
+          isDeleted ? "bg-rose-50/70 border-rose-200 text-rose-900" : meta.planned
+        }`}
+      >
+        <div className="flex items-start gap-1">
+          <SportIcon sport={row.sport} category={cat} />
           <span
-            className={`rounded-full border px-1.5 py-px text-[10px] font-semibold leading-tight ${badge.className}`}
+            className={`line-clamp-3 text-xs font-semibold leading-tight ${
+              isDeleted ? "line-through text-slate-500" : ""
+            }`}
           >
-            {badge.label}
+            {row.title}
           </span>
-        </span>
+        </div>
+
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[11px] tabular-nums">
+          <span className="inline-flex flex-wrap items-center gap-1 opacity-90">
+            {row.time && <span className="text-slate-500">{row.time}</span>}
+            {size && <span>{size}</span>}
+          </span>
+
+          <span className="inline-flex items-center gap-1">
+            {isLongRun && (
+              <span className="rounded bg-white px-1 text-[0.65rem] font-bold text-sky-700 border border-sky-200">
+                LR
+              </span>
+            )}
+            <span
+              className={`rounded-full border px-1.5 py-px text-[10px] font-semibold leading-tight ${badge.className}`}
+            >
+              {badge.label}
+            </span>
+          </span>
+        </div>
       </div>
-    </div>
+    </SessionHoverPopover>
   );
 }
 

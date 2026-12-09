@@ -1,6 +1,17 @@
 import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import {
   Activity,
   Bike,
+  Check,
   ChevronLeft,
   ChevronRight,
   Dumbbell,
@@ -137,4 +148,291 @@ export function toIso(dt: Date): string {
 /** 0 = Monday … 6 = Sunday. */
 export function weekdayIndex(dt: Date): number {
   return (dt.getUTCDay() + 6) % 7;
+}
+
+/* ---------- Session Hover Popover ---------- */
+
+function formatSessionDate(iso: string | null | undefined): string | null {
+  const dt = parseIso(iso);
+  if (!dt) return null;
+  return dt.toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "2-digit",
+    month: "short",
+    timeZone: "UTC",
+  });
+}
+
+export interface SessionHoverPopoverProps {
+  title: string;
+  sport: string;
+  category: AuditSessionCategory;
+  date?: string | null;
+  time?: string | null;
+  km?: number | null;
+  minutes?: number | null;
+  tss?: number | null;
+  statusLabel: string;
+  statusTone?: "completed" | "planned" | "create" | "update" | "delete" | "keep";
+  isLongRun?: boolean;
+  description?: string | null;
+  summary?: string | null;
+  exercises?: string[] | null;
+  load?: string | null;
+  ariaLabel?: string;
+  children: ReactNode;
+}
+
+const STATUS_CHIP_STYLE: Record<NonNullable<SessionHoverPopoverProps["statusTone"]>, string> = {
+  completed: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  planned: "bg-slate-100 text-slate-700 border-slate-200",
+  create: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  update: "bg-sky-50 text-sky-800 border-sky-200",
+  delete: "bg-rose-50 text-rose-800 border-rose-200",
+  keep: "bg-slate-100 text-slate-600 border-slate-200",
+};
+
+/**
+ * Portal-backed hover / focus / tap session detail card shared by Plan Audit, `get_schedule`, and `PlanStagedCard`.
+ * Renders outside `overflow-x-auto` agenda containers so edge weekday columns never clip, displaying the
+ * backend's pre-formatted workout summary/description or strength exercise list directly.
+ */
+export function SessionHoverPopover({
+  title,
+  sport,
+  category,
+  date,
+  time,
+  km,
+  minutes,
+  tss,
+  statusLabel,
+  statusTone = "planned",
+  isLongRun = false,
+  description,
+  summary,
+  exercises,
+  load,
+  ariaLabel,
+  children,
+}: SessionHoverPopoverProps) {
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; placeAbove: boolean }>({
+    top: 0,
+    left: 0,
+    placeAbove: true,
+  });
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const tooltipId = useId();
+
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const updatePosition = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el || typeof window === "undefined") return;
+    const rect = el.getBoundingClientRect();
+    const popWidth = popoverRef.current?.offsetWidth || 304;
+    const popHeight = popoverRef.current?.offsetHeight || 160;
+    const margin = 12;
+    const centeredLeft = rect.left + rect.width / 2 - popWidth / 2;
+    const clampedLeft = Math.max(
+      margin,
+      Math.min(centeredLeft, Math.max(margin, window.innerWidth - popWidth - margin)),
+    );
+    const placeAbove = rect.top >= popHeight + 16 || rect.top > window.innerHeight - rect.bottom;
+    const top = placeAbove ? Math.max(margin, rect.top - 8) : rect.bottom + 8;
+    setCoords({ top, left: clampedLeft, placeAbove });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+  }, [open, updatePosition, description, summary, exercises, load]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleDismiss = () => setOpen(false);
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setOpen(false);
+    };
+    const handlePointerDown = (ev: PointerEvent) => {
+      const target = ev.target as Node | null;
+      if (
+        target &&
+        !triggerRef.current?.contains(target) &&
+        !popoverRef.current?.contains(target)
+      ) {
+        setOpen(false);
+      }
+    };
+    window.addEventListener("scroll", handleDismiss, true);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      window.removeEventListener("scroll", handleDismiss, true);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [open, updatePosition]);
+
+  useEffect(() => () => clearCloseTimer(), []);
+
+  const openPopover = () => {
+    clearCloseTimer();
+    setOpen(true);
+  };
+
+  const scheduleClose = () => {
+    clearCloseTimer();
+    closeTimerRef.current = window.setTimeout(() => {
+      setOpen(false);
+    }, 60);
+  };
+
+  const meta = CATEGORY_META[category] ?? CATEGORY_META.other;
+  const Icon = meta.icon;
+  const dateLabel = formatSessionDate(date);
+  const metricParts: string[] = [];
+  if (sport && sport.toLowerCase() !== "run" && category === "other") {
+    metricParts.push(sport);
+  }
+  if (km && km > 0) {
+    metricParts.push(`${Number(km.toFixed(1))} km`);
+  }
+  if (minutes && minutes > 0) {
+    metricParts.push(`${Math.round(minutes)} min`);
+  }
+  if (tss && tss > 0) {
+    metricParts.push(`TSS ${Math.round(tss)}`);
+  }
+
+  const exerciseList = exercises?.filter(Boolean) ?? [];
+  const detailLines =
+    exerciseList.length > 0
+      ? []
+      : (description || summary || "")
+          .split(/\r?\n/)
+          .map((ln) => ln.trim())
+          .filter((ln) => ln.length > 0 && ln.toLowerCase() !== title.trim().toLowerCase());
+
+  return (
+    <div
+      ref={triggerRef}
+      tabIndex={0}
+      aria-label={ariaLabel}
+      aria-describedby={open ? tooltipId : undefined}
+      onMouseEnter={openPopover}
+      onMouseOver={openPopover}
+      onMouseLeave={scheduleClose}
+      onFocus={openPopover}
+      onBlur={() => setOpen(false)}
+      onClick={() => setOpen((prev) => !prev)}
+      className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 rounded-lg"
+    >
+      {children}
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            id={tooltipId}
+            role="tooltip"
+            data-testid="session-hover-popover"
+            onMouseEnter={openPopover}
+            onMouseLeave={scheduleClose}
+            style={{
+              position: "fixed",
+              top: `${coords.top}px`,
+              left: `${coords.left}px`,
+              transform: coords.placeAbove ? "translateY(-100%)" : undefined,
+            }}
+            className="z-50 w-76 sm:w-80 rounded-xl border border-slate-200 bg-white p-3.5 text-left text-slate-800 shadow-xl space-y-2"
+          >
+            <div className="space-y-1">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-1.5 min-w-0">
+                  <span
+                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-white ${meta.swatch}`}
+                  >
+                    <Icon className="h-3 w-3" />
+                  </span>
+                  <span className="font-display text-sm font-bold leading-snug text-slate-900">
+                    {title}
+                  </span>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  {isLongRun && (
+                    <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 border border-sky-200">
+                      LR
+                    </span>
+                  )}
+                  <span
+                    className={`inline-flex items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold leading-tight ${STATUS_CHIP_STYLE[statusTone]}`}
+                  >
+                    {statusTone === "completed" && <Check className="h-2.5 w-2.5" />}
+                    {statusLabel}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 tabular-nums">
+                {dateLabel && <span className="font-medium text-slate-600">{dateLabel}</span>}
+                {time && (
+                  <>
+                    {dateLabel && <span>·</span>}
+                    <span>{time}</span>
+                  </>
+                )}
+                {metricParts.length > 0 && (
+                  <>
+                    {(dateLabel || time) && <span>·</span>}
+                    <span className="font-semibold text-slate-700">{metricParts.join(" · ")}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {exerciseList.length > 0 && (
+              <div className="space-y-1 border-t border-slate-100 pt-2 text-xs">
+                <ul className="list-disc space-y-0.5 pl-4 font-medium text-slate-900">
+                  {exerciseList.map((ex, i) => (
+                    <li key={`${ex}-${i}`}>{ex}</li>
+                  ))}
+                </ul>
+                {load && <p className="text-slate-500">{load}</p>}
+              </div>
+            )}
+
+            {detailLines.length > 0 && (
+              <div className="space-y-1 border-t border-slate-100 pt-2 text-xs leading-relaxed">
+                {detailLines.map((line, idx) => (
+                  <p
+                    key={idx}
+                    className={
+                      idx === 0
+                        ? "font-medium text-slate-900 tabular-nums"
+                        : "text-slate-600"
+                    }
+                  >
+                    {line}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
 }

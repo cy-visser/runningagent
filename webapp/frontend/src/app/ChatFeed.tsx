@@ -1,8 +1,10 @@
 import { useEffect, useRef } from "react";
 import { Activity, AlertCircle } from "lucide-react";
 import type { AppliedTrainingPlan, ChatMessage } from "../shared/types";
+import AuditCharts from "../features/plan_audit/AuditCharts";
 import { AuditReport } from "../features/plan_audit/AuditReport";
 import { CheckinReport } from "../features/check_in_report/CheckinReport";
+import { formatShortDate } from "../shared/format";
 import {
   PlanStagedCard,
   type PlanStatus,
@@ -143,6 +145,17 @@ export function ChatFeed({
                 <AlertCircle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
                 <span>{msg.error}</span>
               </div>
+            )}
+
+            {msg.schedule && !auditData && (
+              <AuditCharts
+                weeks={msg.schedule.weeks}
+                subtitle={
+                  msg.schedule.window.start && msg.schedule.window.end
+                    ? `${formatShortDate(msg.schedule.window.start)} – ${formatShortDate(msg.schedule.window.end)}`
+                    : "Scheduled sessions"
+                }
+              />
             )}
 
             {checkinData ? (

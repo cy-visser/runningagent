@@ -486,6 +486,27 @@ export async function demoStreamChat(
         { input_tokens: 6210, cached_tokens: 3910, output_tokens: 369 },
       ],
     });
+  } else if (lower.includes("schedule") || lower.includes("calendar") || lower.includes("this week")) {
+    handlers.onTool?.({
+      name: "get_schedule",
+      label: "Checking your TrainingPeaks calendar",
+      state: "start",
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    handlers.onTool?.({
+      name: "get_schedule",
+      label: "Checking your TrainingPeaks calendar",
+      state: "done",
+    });
+    handlers.onSchedule?.({
+      version: 1,
+      window: { start: "2026-11-02", end: "2026-11-08" },
+      weeks: [DEMO_AUDIT_DATA.weeks[1]],
+    });
+    handlers.onMessage?.({
+      kind: "chat",
+      text: "Here's your schedule for **Nov 2 – Nov 8** (**71.5 km**, TSS **458**). Keep Saturday's 6×20s strides strictly on flat tarmac ahead of Sunday's **22 km** progressive long run.",
+    });
   } else if (lower.includes("analy") || lower.includes("workout") || lower.includes("run today")) {
     handlers.onTool?.({
       name: "analyze_workout",

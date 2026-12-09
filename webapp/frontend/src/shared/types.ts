@@ -451,6 +451,7 @@ export type AuditSessionCategory =
 
 export interface AuditSession {
   date: string | null;
+  time?: string | null;
   sport: string;
   title: string;
   category: AuditSessionCategory;
@@ -458,6 +459,7 @@ export interface AuditSession {
   minutes: number;
   tss: number;
   completed: boolean;
+  description?: string | null;
 }
 
 export interface AuditWeek {
@@ -737,6 +739,7 @@ export interface ChatMessage {
   thinking?: boolean;
   tools?: ToolChip[];
   report?: ReportEnvelope | null;
+  schedule?: AuditReportData | null;
   staged?: StagedChanges | null;
   plan?: StagedTrainingPlan | null;
   usage?: TokenUsage | null;
@@ -764,6 +767,7 @@ export interface ChatStreamHandlers {
   onTool?: (chip: ToolChip) => void;
   onDelta?: (text: string) => void;
   onReport?: (report: ReportEnvelope) => void;
+  onSchedule?: (schedule: AuditReportData) => void;
   onStaged?: (staged: StagedChanges) => void;
   onApplied?: (applied: AppliedChanges) => void;
   onPlanStaged?: (plan: StagedTrainingPlan) => void;

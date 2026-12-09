@@ -121,6 +121,26 @@ def test_event_translator_and_connect_onboarding_chat_sse_flow():
         ("message", {"text": "### Recommendations\n\n📋 1 change staged.", "kind": "chat"})
     ]
 
+    # Schedule payload (`get_schedule`) emits a "schedule" SSE event, including alongside "staged" in edit turns.
+    sched_payload = {"version": 1, "window": {"start": "2026-11-02", "end": "2026-11-08"}, "weeks": []}
+    tr_sched = TurnEventTranslator()
+    assert tr_sched.feed({
+        "author": "coaching_agent",
+        "actions": {"stateDelta": {"schedule_data": sched_payload}},
+        "content": {"parts": [{"functionResponse": {"name": "get_schedule", "response": {"result": "### Schedule"}}}]},
+    }) == [
+        ("schedule", sched_payload),
+        ("tool", {"name": "get_schedule", "label": "Checking your TrainingPeaks calendar", "state": "done"}),
+    ]
+    assert tr_sched.feed({
+        "author": "coaching_agent",
+        "actions": {"stateDelta": {"staged_workout_changes": staged}},
+        "content": {"parts": [{"functionResponse": {"name": "stage_workout_changes", "response": {"result": "{}"}}}]},
+    }) == [
+        ("staged", staged),
+        ("tool", {"name": "stage_workout_changes", "label": "Staging plan changes", "state": "done"}),
+    ]
+
     # Applying: staged key cleared (None, ignored) and an "applied" event marks the card.
     tr_apply = TurnEventTranslator()
     assert tr_apply.feed({

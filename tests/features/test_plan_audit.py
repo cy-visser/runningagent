@@ -202,9 +202,20 @@ def test_plan_audit_surfaces_workout_prescriptions_for_single_pass_evaluation(ru
             "description": "Main: Goblet squat 3x12 · Single-leg RDL 3x10/leg · Plank 3x40\" (2-3 RIR)",
         },
     ])
-    out = asyncio.run(fetch_plan_audit_data(runner.ctx(), start_date="2027-01-11", end_date="2027-01-17"))
+    ctx = runner.ctx()
+    out = asyncio.run(fetch_plan_audit_data(ctx, start_date="2027-01-11", end_date="2027-01-17"))
     assert "'Intervals 6x800m' 10.9km (15' WU · 4× (20\" @ 4:08–4:31/km / 40\" jog) · 6× (800 m @ 3:56–3:59/km / 2' jog) · 10' CD)" in out
     assert "'Tempo 15 mins @4:25/km' 9.4km (" not in out and "'Tempo 15 mins @4:25/km' 9.4km" in out
     assert "Str 'Moderate S&C' 30' (Goblet squat 3x12 · Single-leg RDL 3x10/leg · Plank 3x40\" (2-3 RIR))" in out
+
+    # Web payload sessions carry the full cleaned description (Plan code stripped) for hover breakdowns.
+    web_sessions = {s["title"]: s for s in ctx.state["audit_report_data"]["weeks"][0]["sessions"]}
+    assert web_sessions["Intervals 6x800m"]["description"] == (
+        '15\' WU · 4× (20" @ 4:08–4:31/km / 40" jog) · 6× (800 m @ 3:56–3:59/km / 2\' jog) · 10\' CD'
+    )
+    assert web_sessions["Tempo 15 mins @4:25/km"]["description"] is None
+    assert web_sessions["Moderate S&C"]["description"] == (
+        'Main: Goblet squat 3x12 · Single-leg RDL 3x10/leg · Plank 3x40" (2-3 RIR)'
+    )
 
 

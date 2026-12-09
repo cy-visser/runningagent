@@ -1,7 +1,6 @@
 """Single-day workout detail formatter: pulls structured steps, paces, rest modes, and same-day sessions."""
 
 from datetime import date, timedelta
-import re
 from typing import Any, Optional
 
 from google.adk.tools import ToolContext
@@ -14,11 +13,10 @@ from ....shared.parallel_fetch import gather_labeled
 from ....shared.sports import BIKE_SPORTS, NON_TRAINING_SPORTS, RUN_SPORTS, STRENGTH_SPORTS
 from ....shared.tp_payloads import coerce_mcp_payload
 from ....shared.units import as_float
-from ....shared.weekly_buckets import compact_prescription
+from ....shared.weekly_buckets import clean_description_lines, compact_prescription
 from ....shared.workout_builder import builder_summary, format_builder_steps, has_builder
 from ....shared.workout_status import is_workout_completed
 
-_PLAN_CODE_LINE_RE = re.compile(r"^plan\s+code\s*:", re.IGNORECASE)
 _SPORT_TIERS = ((RUN_SPORTS, 0), (BIKE_SPORTS, 1), (STRENGTH_SPORTS, 3))
 _SPORT_FAMILIES = {"run": RUN_SPORTS, "bike": BIKE_SPORTS, "strength": STRENGTH_SPORTS}
 _NON_TRAINING = {s.lower() for s in NON_TRAINING_SPORTS}
@@ -127,18 +125,6 @@ def _format_metrics(workout: dict, *, completed: bool) -> str:
     return " · ".join(parts)
 
 
-def _clean_description_lines(raw_desc: Any, summary_line: Optional[str]) -> list[str]:
-    lines = [ln.strip() for ln in str(raw_desc or "").splitlines() if ln.strip()]
-    kept: list[str] = []
-    for idx, ln in enumerate(lines):
-        if _PLAN_CODE_LINE_RE.match(ln):
-            continue
-        if idx == 0 and summary_line and ln.casefold() == summary_line.strip().casefold():
-            continue
-        kept.append(ln)
-    return kept
-
-
 def _format_secondary(w: dict) -> str:
     sport = (w.get("sport") or "Run").strip()
     title = str(w.get("title") or sport).strip()
@@ -238,7 +224,7 @@ async def fetch_day_workout(
             lines.append("  Steps:")
             lines.extend(f"  {sl}" for sl in step_lines)
 
-    desc_lines = _clean_description_lines(merged.get("description"), summary_line)
+    desc_lines = clean_description_lines(merged.get("description"), summary_line)
     if desc_lines:
         lines.append(f"  Description: {' | '.join(desc_lines)}")
 

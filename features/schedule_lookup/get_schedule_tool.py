@@ -10,6 +10,8 @@ from ...integrations.trainingpeaks import tp_calls
 from ...shared.calendar_notes import add_notes_to_weeks
 from ...shared.dates import get_today_date, iso_date, monday_of, parse_date
 from ...shared.parallel_fetch import gather_labeled
+from ...shared.session_state import SCHEDULE_DATA_STATE_KEY
+from ...shared.web_report_payload import schedule_report_payload
 from ...shared.weekly_buckets import build_week_buckets, format_week_sessions
 from .helpers.day_detail import fetch_day_workout, resolve_workout_date
 
@@ -108,6 +110,7 @@ async def get_schedule(
 
     weeks = build_week_buckets(raw["workouts"], q_start, q_end)
     add_notes_to_weeks(weeks, raw["calendar notes"] or [])
+    tool_context.state[SCHEDULE_DATA_STATE_KEY] = schedule_report_payload(q_start, q_end, list(weeks.values()))
 
     lines = [f"### Schedule ({start_str} – {end_str})", ""]
     for w in weeks.values():

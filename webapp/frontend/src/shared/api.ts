@@ -1,6 +1,7 @@
 import type {
   AppliedChanges,
   AppliedTrainingPlan,
+  AuditReportData,
   ChatStreamHandlers,
   ConnectTpResponse,
   MeResponse,
@@ -340,6 +341,11 @@ function dispatchSseEvent(
         typeof obj.data === "object"
       ) {
         handlers.onReport?.(obj as unknown as ReportEnvelope);
+      }
+      break;
+    case "schedule":
+      if (Array.isArray(obj.weeks)) {
+        handlers.onSchedule?.(obj as unknown as AuditReportData);
       }
       break;
     case "staged":

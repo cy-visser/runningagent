@@ -31,7 +31,7 @@ from running_coach.features.trend_analysis.helpers.web_report import (
 from running_coach.features.workout_analysis.helpers.web_report import (
     WORKOUT_REPORT_STATE_KEY,
 )
-from running_coach.shared.session_state import AUTH_EMAIL_STATE_KEY
+from running_coach.shared.session_state import AUTH_EMAIL_STATE_KEY, SCHEDULE_DATA_STATE_KEY
 
 PACKAGE_ROOT = pathlib.Path(__file__).resolve().parents[1]
 FEATURES_DIR = PACKAGE_ROOT / "features"
@@ -281,6 +281,8 @@ def test_architecture_rules_and_cross_stack_contract():
         AUDIT_REPORT_STATE_KEY: "audit",
         WORKOUT_REPORT_STATE_KEY: "workout",
     }
+    change_keys = _eval_dict_literal(events_py, "CHANGE_EVENT_KEYS")
+    assert change_keys.get(SCHEDULE_DATA_STATE_KEY) == "schedule"
 
     tool_labels = _eval_dict_literal(events_py, "TOOL_LABELS")
     expected_tool_names = {t.name for t in registered_tools.values()}

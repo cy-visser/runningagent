@@ -4,6 +4,7 @@ import {
   AGENDA_WINDOW_WEEKS,
   AgendaPager,
   CATEGORY_META,
+  SessionHoverPopover,
   VolumeBar,
   WEEKDAYS,
   parseIso,
@@ -20,6 +21,8 @@ interface AuditChartsProps {
   weeks: AuditWeek[];
   /** ISO date (YYYY-MM-DD) treated as "today"; defaults to the local date. */
   today?: string;
+  /** Subtitle under "Weekly Schedule"; defaults to the Plan Audit caption. */
+  subtitle?: string;
 }
 
 function signedPct(value?: number | null): string | null {
@@ -58,7 +61,11 @@ function measureFor(s: AuditSession): string {
   return s.sport;
 }
 
-export default function AuditCharts({ weeks, today }: AuditChartsProps) {
+export default function AuditCharts({
+  weeks,
+  today,
+  subtitle = "Every scheduled session for the audit period",
+}: AuditChartsProps) {
   const [start, setStart] = useState(0);
   if (weeks.length === 0) return null;
 
@@ -100,7 +107,7 @@ export default function AuditCharts({ weeks, today }: AuditChartsProps) {
             Weekly Schedule
           </h4>
           <p className="text-xs text-slate-500">
-            Every scheduled session for the audit period
+            {subtitle}
           </p>
         </div>
 
@@ -228,6 +235,7 @@ function WeekRow({
                     key={sIdx}
                     session={s}
                     isLongRun={s === longRun}
+                    showTime={sessions.length > 1}
                   />
                 ))
               )}
@@ -262,9 +270,11 @@ function WeekRow({
 function SessionCard({
   session,
   isLongRun,
+  showTime = false,
 }: {
   session: AuditSession;
   isLongRun: boolean;
+  showTime?: boolean;
 }) {
   const meta = CATEGORY_META[session.category] || CATEGORY_META.other;
   const Icon = meta.icon;
@@ -274,36 +284,55 @@ function SessionCard({
   } · ${status}`;
 
   return (
-    <div
-      title={tooltip}
-      aria-label={tooltip}
-      className={`rounded-lg border px-1.5 py-1 shadow-2xs ${
-        session.completed ? meta.solid : meta.planned
-      }`}
+    <SessionHoverPopover
+      title={session.title}
+      sport={session.sport}
+      category={session.category}
+      date={session.date}
+      time={session.time}
+      km={session.km}
+      minutes={session.minutes}
+      tss={session.tss}
+      statusLabel={status}
+      statusTone={session.completed ? "completed" : "planned"}
+      isLongRun={isLongRun}
+      description={session.description}
+      ariaLabel={tooltip}
     >
-      <div className="flex items-start gap-1">
-        <Icon className="mt-[1px] h-3 w-3 shrink-0 opacity-80" />
-        <span className="line-clamp-3 text-xs font-semibold leading-tight">
-          {session.title}
-        </span>
-      </div>
-      <div className="mt-0.5 flex items-center justify-between gap-1 text-xs tabular-nums">
-        <span className="inline-flex items-center gap-0.5 opacity-90">
-          {measureFor(session)}
-          {session.completed && <Check className="h-2.5 w-2.5" />}
-        </span>
-        {isLongRun && (
-          <span
-            className={`rounded px-1 text-[0.6875rem] font-bold ${
-              session.completed
-                ? "bg-white/25 text-white"
-                : "bg-white text-sky-700 border border-sky-200"
-            }`}
-          >
-            LR
+      <div
+        className={`rounded-lg border px-1.5 py-1 shadow-2xs ${
+          session.completed ? meta.solid : meta.planned
+        }`}
+      >
+        <div className="flex items-start gap-1">
+          <Icon className="mt-[1px] h-3 w-3 shrink-0 opacity-80" />
+          <span className="line-clamp-3 text-xs font-semibold leading-tight">
+            {session.title}
           </span>
-        )}
+        </div>
+        <div className="mt-0.5 flex items-center justify-between gap-1 text-xs tabular-nums">
+          <span className="inline-flex flex-wrap items-center gap-1 opacity-90">
+            {showTime && session.time && (
+              <span className="text-[11px] opacity-80">{session.time}</span>
+            )}
+            <span className="inline-flex items-center gap-0.5">
+              {measureFor(session)}
+              {session.completed && <Check className="h-2.5 w-2.5" />}
+            </span>
+          </span>
+          {isLongRun && (
+            <span
+              className={`rounded px-1 text-[0.6875rem] font-bold ${
+                session.completed
+                  ? "bg-white/25 text-white"
+                  : "bg-white text-sky-700 border border-sky-200"
+              }`}
+            >
+              LR
+            </span>
+          )}
+        </div>
       </div>
-    </div>
+    </SessionHoverPopover>
   );
 }

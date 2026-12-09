@@ -521,4 +521,96 @@ describe("plan builder: Build Plan card and week-by-week apply loop", () => {
     expect(tooltip).toHaveTextContent("Call 2: 6,550 in · 4,284 cached · 369 out");
     expect(tooltip).toHaveTextContent("Total: 11,409 in · 4,284 cached · 445 out");
   });
+
+  it("renders the Weekly Schedule calendar with hover breakdowns on SSE schedule events alongside staged changes", async () => {
+    vi.spyOn(api, "fetchMe").mockResolvedValue(DEMO_ME_READY);
+    vi.spyOn(api, "fetchRacePredictor").mockResolvedValue(DEMO_RACE_PREDICTOR_RESPONSE);
+
+    const schedulePayload = {
+      version: 1,
+      window: { start: "2026-12-07", end: "2026-12-13" },
+      weeks: [
+        {
+          week: "2026-12-07",
+          date_range: "Dec 07 - Dec 13, 2026",
+          km: 42.2,
+          tss: 268,
+          easy: 3,
+          quality: 1,
+          bike: 0,
+          strength: 0,
+          notes: [],
+          sessions: [
+            {
+              date: "2026-12-08",
+              time: "07:00",
+              sport: "Run",
+              title: "Intervals 6x600m",
+              category: "quality",
+              km: 10.2,
+              minutes: 54,
+              tss: 78,
+              completed: false,
+              description:
+                '15\' WU · 4× (20" @ 4:08–4:31/km / 40" jog) · 6× (600 m @ 3:52–3:56/km / 90" jog) · 10\' CD\nHard but even reps; jog the recoveries.',
+            },
+          ],
+        },
+      ],
+    };
+    const stagedPayload = {
+      staged_id: "0f8fad5b-d9cb-469f-a165-70867728950e",
+      changes: [
+        {
+          kind: "workout",
+          action: "update",
+          date: "2026-12-12",
+          title: "Easy Run 8 km",
+          sport: "Run",
+          distance_km: 8,
+          replaces: { title: "Easy Run 8 km", date: "2026-12-11", sport: "Run", distance_km: 8 },
+        },
+      ],
+    };
+
+    const sseBody = [
+      'event: session\ndata: {"session_id":"sess-sched-1"}\n\n',
+      `event: schedule\ndata: ${JSON.stringify(schedulePayload)}\n\n`,
+      `event: staged\ndata: ${JSON.stringify(stagedPayload)}\n\n`,
+      'event: message\ndata: {"text":"Moved Friday\'s easy run to Saturday.","kind":"chat"}\n\n',
+      'event: done\ndata: {"session_id":"sess-sched-1"}\n\n',
+    ].join("");
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(sseBody));
+        controller.close();
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("Check-In Report")).toBeInTheDocument());
+
+    const textarea = screen.getByPlaceholderText(/Ask your running coach anything/i);
+    fireEvent.change(textarea, { target: { value: "Show my schedule and move Friday's run to Saturday" } });
+    fireEvent.submit(textarea.closest("form")!);
+
+    await waitFor(() => expect(screen.getByText("Weekly Schedule")).toBeInTheDocument());
+    expect(screen.getByText("Intervals 6x600m")).toBeInTheDocument();
+    expect(screen.getByTestId("staged-changes")).toBeInTheDocument();
+
+    fireEvent.mouseOver(screen.getByText("Intervals 6x600m"));
+    const popover = await screen.findByTestId("session-hover-popover");
+    expect(popover).toHaveTextContent(
+      '15\' WU · 4× (20" @ 4:08–4:31/km / 40" jog) · 6× (600 m @ 3:52–3:56/km / 90" jog) · 10\' CD',
+    );
+    expect(popover).toHaveTextContent("Hard but even reps; jog the recoveries.");
+  });
 });

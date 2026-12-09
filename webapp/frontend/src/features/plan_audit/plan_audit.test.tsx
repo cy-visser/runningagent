@@ -163,6 +163,37 @@ describe("AuditCharts calendar", () => {
     expect(screen.getByText("Weeks 5–8 of 10")).toBeInTheDocument();
   });
 
+  it("renders full session breakdown in the hover popover across run and strength sessions", async () => {
+    const { default: AuditCharts } =
+      await vi.importActual<typeof import("./AuditCharts")>("./AuditCharts");
+
+    render(<AuditCharts weeks={DEMO_AUDIT_DATA.weeks} today="2026-11-06" />);
+    expect(screen.queryByTestId("session-hover-popover")).not.toBeInTheDocument();
+
+    const intervalCard = screen.getByText("12 km w/ 6×1 km @ 3:46/km");
+    fireEvent.mouseOver(intervalCard);
+
+    const popover = await screen.findByTestId("session-hover-popover");
+    expect(popover).toHaveTextContent("12 km w/ 6×1 km @ 3:46/km");
+    expect(popover).toHaveTextContent("Completed");
+    expect(popover).toHaveTextContent("12 km · 56 min · TSS 88");
+    expect(popover).toHaveTextContent(
+      '15\' WU · 4× (20" @ 3:55–4:15/km / 40" jog) · 6× (1 km @ 3:44–3:48/km / 90" jog) · 10\' CD',
+    );
+    expect(popover).toHaveTextContent("Hard but even reps; jog the recoveries.");
+
+    // Pressing Escape dismisses the hover popover; hovering a Strength card shows its description & load.
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("session-hover-popover")).not.toBeInTheDocument();
+
+    const strengthCard = screen.getByText("Heavy Calf + Single-leg RDL");
+    fireEvent.mouseOver(strengthCard);
+    const scPopover = await screen.findByTestId("session-hover-popover");
+    expect(scPopover).toHaveTextContent("Single-leg RDL 3x8/leg");
+    expect(scPopover).toHaveTextContent("Heavy seated soleus raise 4x8/leg");
+    expect(scPopover).toHaveTextContent("RPE 7-8 (2-3 RIR) · rest 2'");
+  });
+
   it("isolates stale dynamic-import 404 errors inside LazyChartBoundary without white-screening surrounding report UI", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});

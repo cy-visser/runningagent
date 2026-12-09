@@ -309,4 +309,36 @@ describe("plan builder: strength exercises and training times", () => {
     render(<PlanStagedCard plan={plan(1)} status="pending" onApply={vi.fn()} />);
     expect(screen.queryByTestId("strength-exercises")).not.toBeInTheDocument();
   });
+
+  it("shows the full session breakdown popover when hovering a staged plan session", async () => {
+    const base = week(1);
+    const wk: PlanWeek = {
+      ...base,
+      rows: [
+        {
+          date: base.start,
+          day: "Tue",
+          sport: "Run",
+          category: "quality",
+          action: "create",
+          title: "Intervals 6x600m",
+          distance_km: 10.2,
+          duration_minutes: 54,
+          tss_planned: 78,
+          time: "07:00",
+          summary: '15\' WU · 4× (20" @ 4:08–4:31/km / 40" jog) · 6× (600 m @ 3:52–3:56/km / 90" jog) · 10\' CD',
+        },
+      ],
+    };
+    render(<PlanStagedCard plan={{ ...plan(1), weeks: [wk] }} status="pending" onApply={vi.fn()} />);
+
+    fireEvent.mouseOver(screen.getByText("Intervals 6x600m"));
+    const popover = await screen.findByTestId("session-hover-popover");
+    expect(popover).toHaveTextContent("Intervals 6x600m");
+    expect(popover).toHaveTextContent("07:00");
+    expect(popover).toHaveTextContent("10.2 km · 54 min · TSS 78");
+    expect(popover).toHaveTextContent(
+      '15\' WU · 4× (20" @ 4:08–4:31/km / 40" jog) · 6× (600 m @ 3:52–3:56/km / 90" jog) · 10\' CD',
+    );
+  });
 });

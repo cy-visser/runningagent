@@ -18,7 +18,7 @@ from running_coach.features.workout_creator.apply_staged_changes_tool import app
 from running_coach.features.workout_creator.stage_workout_changes_tool import stage_workout_changes
 from running_coach.shared.session_codes.pace_zones import resolve_zones
 from running_coach.shared.session_codes.session_codes import build_session
-from running_coach.shared.session_state import AUTH_EMAIL_STATE_KEY
+from running_coach.shared.session_state import AUTH_EMAIL_STATE_KEY, SCHEDULE_DATA_STATE_KEY
 from running_coach.shared.weekly_buckets import compact_prescription
 from running_coach.tests.fakes import EMAIL, PLAN_PROFILE, SETTINGS, TODAY, envelope
 
@@ -56,6 +56,13 @@ def test_get_schedule_defaults_to_current_iso_week_includes_dup_ids_and_opens_no
     assert "[w_am]" in out and "[w_pm]" in out
     assert "Work trip to Berlin | Hotel gym available" in out
     assert AUDIT_REPORT_STATE_KEY not in ctx.state
+    sched = ctx.state.get(SCHEDULE_DATA_STATE_KEY)
+    assert sched and sched["window"] == {"start": "2026-10-26", "end": "2026-11-01"}
+    sun_runs = [s for s in sched["weeks"][0]["sessions"] if s["date"] == "2026-11-01"]
+    assert [(s["title"], s["time"]) for s in sun_runs] == [
+        ("Morning Shakeout", "08:00"),
+        ("Evening Easy", "17:00"),
+    ]
     assert sorted(name for name, _ in runner.tp_calls) == ["tp_get_workouts", "tp_list_notes"]
 
 
@@ -117,16 +124,26 @@ def test_get_schedule_handles_both_weekly_view_and_single_day_builder_steps(runn
     ctx = runner.ctx()
     runner.tp_calls.clear()
 
-    # 1. Multi-day window -> compact weekly schedule, omitting [id] on unambiguous single-sport days.
+    # 1. Multi-day window -> compact weekly schedule + UI schedule_data (Plan code stripped; zero extra TP calls).
     week_out = asyncio.run(get_schedule(ctx, start_date="2026-11-30", end_date="2026-12-06"))
     assert "6× (400 m @" in week_out
     assert "Back squat 4x5 · Deadlift 3x5" in week_out
     assert "Plan code:" not in week_out
     assert "[w_ext_fri]" not in week_out
     assert sorted(name for name, _ in runner.tp_calls) == ["tp_get_workouts", "tp_list_notes"]
+    sched_sessions = {
+        (s["date"], s["sport"]): s for s in ctx.state[SCHEDULE_DATA_STATE_KEY]["weeks"][0]["sessions"]
+    }
+    iv_desc = sched_sessions[("2026-12-01", "Run")]["description"]
+    assert iv_desc and "6× (400 m @" in iv_desc and "Plan code:" not in iv_desc
+    assert sched_sessions[("2026-12-01", "Run")]["time"] == "07:00"
+    sc_desc = sched_sessions[("2026-12-01", "Strength")]["description"]
+    assert sc_desc == "Main: Back squat 4x5 · Deadlift 3x5"
 
-    # 2. Single-day lookup (`start_date` alone) -> full builder steps, rest modes, [workout_id], and same-day S&C.
-    tue_out = asyncio.run(get_schedule(ctx, start_date="2026-12-01"))
+    # 2. Single-day lookup (`start_date` alone) -> full builder steps, rest modes, [workout_id], and same-day S&C (no weekly schedule card).
+    single_ctx = runner.ctx()
+    tue_out = asyncio.run(get_schedule(single_ctx, start_date="2026-12-01"))
+    assert SCHEDULE_DATA_STATE_KEY not in single_ctx.state
     assert tue_out.startswith("### Workout (2026-12-01, Tuesday)")
     assert "[w_iv_tue]" in tue_out
     assert "Warm up (warmUp): 15' @" in tue_out
@@ -264,6 +281,7 @@ def test_multilingual_schedule_stage_and_explicit_refresh_keep_append_only_prefi
     nl_calls = [p.function_call.name for e in e_nl if e.content for p in e.content.parts or [] if p.function_call]
     assert nl_calls == ["get_schedule", "stage_workout_changes"]
     assert s.state["staged_workout_changes"]["changes"][0]["date"] == "2026-11-07"
+    assert s.state[SCHEDULE_DATA_STATE_KEY]["window"] == {"start": "2026-11-02", "end": "2026-11-08"}
     assert "tp_get_workouts" in {n for n, _ in runner.tp_calls}
     assert not [e for e in e_ja if e.error_code or e.error_message]
     # Append-only prefix invariant across all 4 LLM calls:

@@ -224,6 +224,9 @@ export function App() {
           onReport: (report) => {
             patchAssistant((m) => ({ ...m, report, kind: report.kind }));
           },
+          onSchedule: (schedule) => {
+            patchAssistant((m) => ({ ...m, schedule }), true);
+          },
           onStaged: (staged) => {
             patchAssistant((m) => ({ ...m, staged }));
           },

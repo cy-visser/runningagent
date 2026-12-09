@@ -64,7 +64,7 @@ _CROSS_HEAD_ALIASES = {
     "XT": "xt", "ELLIPTICAL": "elliptical", "ROW": "row", "YOGA": "yoga",
 }
 
-SUMMARY_CHARS = 120
+SUMMARY_CHARS = 220
 
 _TITLES = {
     "T": "Threshold", "I": "Intervals", "RP": "Speed Reps", "M": "Marathon Pace",
