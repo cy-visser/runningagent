@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Optional
 
 from ....shared.calendar_notes import truncate_note
@@ -155,14 +156,18 @@ def compile_checkin_summary(
     recovery_baseline: Optional[str] = None,
     lt_paces: Optional[dict] = None,
     dynamics: Optional[dict] = None,
+    layoff_info: Optional[tuple[date, Optional[int]]] = None,
 ) -> str:
     """Compiles a complete, unified Check-In Summary payload for the check-in-report skill."""
     parts = ["### Weekly Check-In Training & Physiological Report\n"]
 
     if fitness_data is not None:
+        pmc_text = format_fitness_pmc(fitness_data, race_projection, lt_paces)
+        if layoff_info and layoff_info[1]:
+            pmc_text += f"- Layoff context: {layoff_info[1]} consecutive run-free days before resuming {layoff_info[0].isoformat()}.\n"
         parts.append(
             f"**1. Fitness PMC Trends, Goal Race Projection & Trajectory (Past {lookback_days} days):**\n"
-            f"{format_fitness_pmc(fitness_data, race_projection, lt_paces)}\n"
+            f"{pmc_text}\n"
         )
 
     if metrics_data is not None:

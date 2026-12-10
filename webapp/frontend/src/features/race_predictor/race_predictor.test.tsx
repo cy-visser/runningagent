@@ -5,19 +5,26 @@ import { DEMO_RACE_PREDICTOR_RESPONSE } from "../../demo/fixtures";
 import * as api from "../../shared/api";
 import { RacePredictorPanel } from "./RacePredictorPanel";
 
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+
 describe("RacePredictorPanel", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
   });
 
-  it("renders active sub-goal projection, North Star equivalent, 12-week drivers, and refreshes on click", async () => {
+  it("renders active sub-goal prediction, 5 Evidence Categories, target reminder without Riegel, ledger, and refreshes", async () => {
     const fetchSpy = vi
       .spyOn(api, "fetchRacePredictor")
       .mockResolvedValue(DEMO_RACE_PREDICTOR_RESPONSE);
     const refreshedPayload = structuredClone(DEMO_RACE_PREDICTOR_RESPONSE);
     refreshedPayload.cached = false;
-    refreshedPayload.data!.projection!.race_day_s = 5140; // 1:25:40
+    refreshedPayload.data!.projection!.estimate_s = 5140; // 1:25:40
     const refreshSpy = vi
       .spyOn(api, "refreshRacePredictor")
       .mockResolvedValue(refreshedPayload);
@@ -34,15 +41,52 @@ describe("RacePredictorPanel", () => {
 
     expect(await screen.findByText(/Sub-Goal 2 of 2 · Working Towards/i)).toBeInTheDocument();
     expect(screen.getByText("Sub-1:26 Half Marathon")).toBeInTheDocument();
-    expect(screen.getByText("1:26:08")).toBeInTheDocument();
+    expect(screen.getAllByText("1:27:12").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Sub-2:58 Marathon/)).toBeInTheDocument();
-    expect(screen.getByText(/Threshold 3 x 10'/i)).toBeInTheDocument();
-    expect(screen.getByText("Threshold anchor")).toBeInTheDocument();
+    expect(screen.queryByText(/Riegel/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Weekly km")).toBeInTheDocument();
+    expect(screen.getByText("Consistency")).toBeInTheDocument();
+    expect(screen.getByText("Long run")).toBeInTheDocument();
+    expect(screen.getByText("Threshold")).toBeInTheDocument();
+    expect(screen.getByText("HM pace blocks")).toBeInTheDocument();
+    expect(screen.getByText(/Targets derived from Sub-1:26 Half Marathon/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Runs counted \(2 runs\)/i }));
+    expect(screen.getByText("HM Blocks 2 x 4.5 km")).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: /Refresh/i }));
     await waitFor(() => expect(refreshSpy).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("1:25:40")).toBeInTheDocument();
+  });
+
+  it("renders Building evidence and the 5 category cards without fabricating a time when locked", async () => {
+    const locked = structuredClone(DEMO_RACE_PREDICTOR_RESPONSE);
+    locked.status = "insufficient_data";
+    locked.data!.status = "insufficient_data";
+    locked.data!.projection!.status = "insufficient_data";
+    locked.data!.projection!.estimate_s = null;
+    locked.data!.projection!.met_count = 1;
+    locked.data!.projection!.layoff_days = 15;
+    locked.data!.projection!.timeline.forEach((pt) => {
+      pt.estimate_s = null;
+    });
+    vi.spyOn(api, "fetchRacePredictor").mockResolvedValue(locked);
+
+    render(
+      <RacePredictorPanel
+        open={true}
+        onClose={vi.fn()}
+        onSetGoalInProfile={vi.fn()}
+        onBuildPlan={vi.fn()}
+        onOpenTrainingPeaks={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Building evidence")).toBeInTheDocument();
+    expect(screen.getByText(/1 of 5 categories met/i)).toBeInTheDocument();
+    expect(screen.getByText(/15-day layoff/i)).toBeInTheDocument();
+    expect(screen.queryByText("1:27:12")).not.toBeInTheDocument();
   });
 
   it("tells the runner to first set a goal in Profile and then build a plan when no active goal is set", async () => {

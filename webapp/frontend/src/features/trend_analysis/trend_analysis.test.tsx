@@ -45,7 +45,7 @@ describe("trend analysis feature", () => {
       <TrendReport data={DEMO_TREND_DATA} markdown={DEMO_TREND_MARKDOWN} />,
     );
     expect(screen.getByText("Trend Analysis")).toBeInTheDocument();
-    expect(screen.getByText("Last 6 months")).toBeInTheDocument();
+    expect(screen.getByText("13-week window")).toBeInTheDocument();
     expect(screen.getByText("Chronic Load (CTL)")).toBeInTheDocument();
 
     // Header: projection toward the goal and the north star replaces the Proven / Peak pills.
@@ -53,7 +53,8 @@ describe("trend analysis feature", () => {
     expect(screen.getByText("1:27:05")).toBeInTheDocument();
     expect(screen.getByText("+1:05 behind")).toBeInTheDocument();
     expect(screen.getByText("Sub-2:58 Marathon")).toBeInTheDocument();
-    expect(screen.getByText("≈ 3:01:33")).toBeInTheDocument();
+    expect(screen.queryByText("≈ 3:01:33")).not.toBeInTheDocument();
+    expect(screen.getByText(/Target 2:58:00 · Peak CTL 70–85/)).toBeInTheDocument();
     expect(screen.queryByText(/Proven 70 km\/wk/)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Peak /)).not.toBeInTheDocument();
 
@@ -63,10 +64,11 @@ describe("trend analysis feature", () => {
     expect(rows[0]).toHaveTextContent("70+ km/wk");
     expect(rows[1]).toHaveTextContent("80+ km/wk");
     expect(rows[1]).toHaveTextContent("Next tier");
-    expect(screen.getByText("100 km:", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText("85 km:", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText("106 km:", { exact: false })).toBeInTheDocument();
 
     // Training paces table, running mechanics card, and the LLM recommendations.
-    expect(screen.getByText("Training Paces")).toBeInTheDocument();
+    expect(screen.getByText("Observed Training Paces")).toBeInTheDocument();
     expect(screen.getByText("Running Mechanics & Late-Run Durability")).toBeInTheDocument();
     expect(screen.getByText(/Speed modulation \(Easy → Threshold/i)).toBeInTheDocument();
     expect(screen.getByText("4:08/km")).toBeInTheDocument();

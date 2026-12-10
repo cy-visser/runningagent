@@ -22,8 +22,9 @@ from ..workout_structure import (
 
 # Goal-independent run classification.
 LONG_RUN_KM = 20.0
-# A structured step targeting at least this % of threshold (pace or HR) makes the run a quality session.
+# A structured step targeting at least this % of threshold (pace or HR) for >= 60 s makes the run quality.
 QUALITY_TARGET_PCT = 87.0
+QUALITY_MIN_STEP_S = 60.0
 WORK_INTENSITY = "active"
 
 
@@ -110,7 +111,10 @@ def classify_kind(title: str, distance_km: Optional[float], intervals: list[dict
         return "race"
     if (distance_km or 0.0) >= LONG_RUN_KM or "long" in title.lower():
         return "long"
-    if is_quality_title(title) or any((_target_pct(i) or 0.0) >= QUALITY_TARGET_PCT for i in intervals):
+    if is_quality_title(title) or any(
+        (as_float(i.get("duration_s")) or 0.0) >= QUALITY_MIN_STEP_S and (_target_pct(i) or 0.0) >= QUALITY_TARGET_PCT
+        for i in intervals
+    ):
         return "quality"
     return "easy"
 

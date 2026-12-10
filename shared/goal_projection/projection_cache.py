@@ -1,4 +1,4 @@
-"""Firestore cache serialization and live refresh for the 12-week Race Predictor."""
+"""Firestore cache serialization and live refresh for the evidence-based Race Predictor."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from google.adk.tools import ToolContext
 from ...integrations import firestore
 from ...integrations.trainingpeaks import tp_calls
 from ..dates import get_now_utc, iso_date, parse_date
-from ..goal_distance import DISTANCE_PROFILES, resolve_goal_distance
+from ..goal_distance import resolve_goal_distance
 from ..goal_plan import (
     KIND_NORTH_STAR,
     KIND_SUB_GOAL,
@@ -23,15 +23,14 @@ from ..goal_plan import (
 )
 from ..health_metrics import HEALTH_BASELINE_DAYS, extract_health_metrics_dated
 from ..parallel_fetch import gather_labeled
-from ..race_equivalents import goal_target_s, north_star_equivalent
+from ..race_equivalents import goal_target_s
 from ..runner_identity import profile_user_id
 from .goal_trajectory import summarize_fitness
-from .projection_evidence import PROJECTION_WINDOW_DAYS
-from .race_projection import build_goal_projection
+from .predictor import build_goal_prediction, required_history_start, window_weeks_for
 
 logger = logging.getLogger(__name__)
 
-RACE_PROJECTION_SCHEMA_VERSION = 1
+RACE_PROJECTION_SCHEMA_VERSION = 3
 PMC_LOOKBACK_DAYS = 90
 
 
@@ -55,6 +54,20 @@ def _sub_goal_position(profile: dict, active_block: dict) -> tuple[Optional[int]
     return None, len(sub_blocks) or None
 
 
+def _serialize_drivers(raw_drivers: Any) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for d in raw_drivers or []:
+        if isinstance(d, dict):
+            out.append({
+                "driver": str(d.get("driver") or ""),
+                "evidence": str(d.get("evidence") or ""),
+                "implied": str(d.get("implied") or ""),
+            })
+        elif isinstance(d, (list, tuple)) and len(d) == 3:
+            out.append({"driver": str(d[0]), "evidence": str(d[1]), "implied": str(d[2])})
+    return out
+
+
 def build_race_projection_cache_doc(
     profile: dict,
     race_projection: Optional[dict],
@@ -74,60 +87,50 @@ def build_race_projection_cache_doc(
 
     proj_wrap = race_projection or {}
     proj = proj_wrap.get("projection")
-    km = DISTANCE_PROFILES[goal_label]["km"]
+    win_weeks = window_weeks_for(goal_label)
 
     projection_payload: Optional[dict[str, Any]] = None
     if isinstance(proj, dict):
-        today_s = _round_int(proj.get("today_s"))
-        race_day_s = _round_int(proj.get("race_day_s"))
-        rng = proj.get("range_s")
+        win_weeks = int(proj.get("window_weeks") or win_weeks)
+        est_s = _round_int(proj.get("estimate_s"))
+        pace = proj.get("pace_s_per_km")
         projection_payload = {
+            "status": "ready" if est_s is not None else "insufficient_data",
             "goal_label": goal_label,
-            "today_s": today_s,
-            "race_day_s": race_day_s,
-            "today_pace_s_per_km": round(today_s / km, 1) if today_s and km > 0 else None,
-            "race_pace_s_per_km": round(race_day_s / km, 1) if race_day_s and km > 0 else None,
+            "estimate_s": est_s,
+            "pace_s_per_km": round(float(pace), 1) if pace is not None else None,
             "goal_s": _round_int(proj.get("goal_s")),
             "gap_s": _round_int(proj.get("gap_s")),
-            "range_s": (
-                [round(rng[0]), round(rng[1])]
-                if isinstance(rng, (list, tuple)) and len(rng) == 2
-                else None
-            ),
-            "confidence": proj.get("confidence"),
-            "stale": bool(proj.get("stale")),
+            "unlocked_by": proj.get("unlocked_by"),
+            "anchor_summary": proj.get("anchor_summary"),
+            "targets_source": proj.get("targets_source"),
+            "window_weeks": win_weeks,
+            "effective_start": proj.get("effective_start"),
+            "layoff_days": _round_int(proj.get("layoff_days")),
+            "met_count": int(proj.get("met_count") or 0),
+            "total_categories": int(proj.get("total_categories") or 5),
+            "categories": list(proj.get("categories") or []),
+            "effort_summary": proj.get("effort_summary"),
+            "timeline": list(proj.get("timeline") or []),
+            "taper_weeks": float(proj.get("taper_weeks") or 0.0),
             "readiness": proj.get("readiness"),
-            "durability": proj.get("durability"),
-            "signals": list(proj.get("signals") or []),
-            "drivers": [
-                {"driver": str(d[0]), "evidence": str(d[1]), "implied": str(d[2])}
-                for d in (proj.get("drivers") or [])
-                if isinstance(d, (list, tuple)) and len(d) == 3
-            ],
+            "sessions_used_count": int(proj.get("sessions_used_count") or 0),
+            "sessions_audit": list(proj.get("sessions_audit") or []),
+            "drivers": _serialize_drivers(proj.get("drivers")),
         }
 
     ns_payload: Optional[dict[str, Any]] = None
     ns = north_star(profile)
     if ns and goal.get("kind") != KIND_NORTH_STAR:
         ns_goal = ns.get("training_goal")
-        ns_target = goal_target_s(ns_goal)
-        race_day_val = (projection_payload or {}).get("race_day_s")
-        equiv = north_star_equivalent(race_day_val, goal.get("training_goal"), ns_goal)
+        ns_date = parse_date(ns.get("timeline"))
         ns_payload = {
             "training_goal": ns_goal,
             "goal_label": resolve_goal_distance(ns_goal),
             "race_name": ns.get("race_name"),
-            "race_date": parse_date(ns.get("timeline")).isoformat() if parse_date(ns.get("timeline")) else ns.get("timeline"),
-            "target_s": _round_int(ns_target),
-            "equivalent_s": _round_int(equiv),
-            "gap_s": _round_int(equiv - ns_target) if equiv and ns_target else None,
+            "race_date": ns_date.isoformat() if ns_date else ns.get("timeline"),
+            "target_s": _round_int(goal_target_s(ns_goal)),
         }
-
-    key_count = (
-        proj.get("key_sessions_count")
-        if isinstance(proj, dict) and proj.get("key_sessions_count") is not None
-        else int(proj_wrap.get("key_sessions_count") or 0)
-    )
 
     return {
         "version": RACE_PROJECTION_SCHEMA_VERSION,
@@ -136,6 +139,7 @@ def build_race_projection_cache_doc(
         "trigger": trigger,
         "trigger_workout": trigger_workout,
         "goal_key": goal_key(goal),
+        "status": (projection_payload or {}).get("status", "insufficient_data"),
         "active_goal": {
             "kind": goal.get("kind"),
             "training_goal": goal.get("training_goal"),
@@ -152,8 +156,8 @@ def build_race_projection_cache_doc(
             "sub_goal_total": total_subs,
         },
         "north_star": ns_payload,
-        "window_weeks": PROJECTION_WINDOW_DAYS // 7,
-        "key_sessions_count": key_count,
+        "window_weeks": win_weeks,
+        "key_sessions_count": int(proj_wrap.get("key_sessions_count") or 0),
         "projection": projection_payload,
     }
 
@@ -166,7 +170,7 @@ async def save_projection_to_cache(
     trigger: str,
     trigger_workout: Optional[dict[str, Any]] = None,
 ) -> Optional[dict[str, Any]]:
-    """Best-effort write of the active goal's race projection to Firestore (`users/{user_id}/cache/race_projection`)."""
+    """Best-effort write of the active goal's race prediction to Firestore (`users/{user_id}/cache/race_projection`)."""
     user_id = profile_user_id(profile)
     if not user_id:
         return None
@@ -192,15 +196,16 @@ async def recompute_and_cache_race_projection(
     trigger_workout: Optional[dict[str, Any]] = None,
     refresh_analysis_cache: bool = False,
 ) -> Optional[dict[str, Any]]:
-    """Fetches 12-week workouts, PMC, recovery metrics and training log, computes the projection, and caches it."""
+    """Fetches block + rolling-window workouts, PMC, metrics and training log, predicts, and caches."""
     _, goal_label, status = active_race_goal(profile, today)
     user_id = profile_user_id(profile)
     if status != "ok" or not goal_label or not user_id:
         return None
 
-    window_start = iso_date(today - timedelta(days=PROJECTION_WINDOW_DAYS))
-    pmc_start = iso_date(today - timedelta(days=PMC_LOOKBACK_DAYS))
-    metrics_start = iso_date(today - timedelta(days=HEALTH_BASELINE_DAYS))
+    history_start = required_history_start(profile, today)
+    window_start = iso_date(history_start)
+    pmc_start = iso_date(min(history_start, today - timedelta(days=PMC_LOOKBACK_DAYS)))
+    metrics_start = iso_date(min(history_start, today - timedelta(days=HEALTH_BASELINE_DAYS)))
     today_str = iso_date(today)
 
     fetches: dict[str, Any] = {
@@ -226,7 +231,7 @@ async def recompute_and_cache_race_projection(
         extract_health_metrics_dated(raw["recovery metrics"]) if raw.get("recovery metrics") else None
     )
     fitness_data = summarize_fitness(raw.get("fitness PMC"), profile, today)
-    race_projection = await build_goal_projection(
+    race_projection = await build_goal_prediction(
         tool_context,
         goal_label,
         profile,

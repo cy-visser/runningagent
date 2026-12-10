@@ -6,14 +6,13 @@ import {
   ComposedChart,
   Line,
   ReferenceArea,
-  ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
-import { formatChartTickDate, formatDuration } from "../../shared/format";
+import { formatChartTickDate } from "../../shared/format";
 import type { TrendGoal, TrendNorthStar, TrendWeekPoint } from "../../shared/types";
 
 interface GoalChartsProps {
@@ -153,7 +152,7 @@ function FitnessVsGoalChart({ weeks, goal, northStar }: GoalChartsProps) {
           stroke="#7C3AED"
           strokeWidth={2.4}
           dot={false}
-          connectNulls
+          connectNulls={false}
           isAnimationActive={false}
         />
         <Line
@@ -165,211 +164,6 @@ function FitnessVsGoalChart({ weeks, goal, northStar }: GoalChartsProps) {
           strokeDasharray="5 4"
           dot={false}
           connectNulls
-          isAnimationActive={false}
-        />
-      </ComposedChart>
-    </ChartCard>
-  );
-}
-
-/** B. Finish time implied by each week's LT2 pace vs the goal time (and north-star target). */
-function ImpliedRaceTimeChart({ weeks, goal, northStar }: GoalChartsProps) {
-  const data = weeks
-    .filter((w) => w.week)
-    .map((w) => ({
-      label: formatChartTickDate(w.week),
-      goal: w.implied_goal_s ?? null,
-      ns: w.implied_ns_s ?? null,
-    }));
-  if (!goal || !data.some((d) => d.goal != null)) return null;
-  const projection = goal.projection?.race_day_s ?? null;
-  const goalDomain = paddedDomain([...data.map((d) => d.goal), goal.goal_s, projection], 0.08, 15, 60);
-  const hasNs = !!northStar && data.some((d) => d.ns != null);
-  const nsDomain = paddedDomain([...data.map((d) => d.ns), northStar?.target_s], 0.08, 60, 300);
-  const lastLabel = data[data.length - 1]?.label;
-
-  const legend = [
-    { color: "#EC4899", label: `${goal.label} (implied)` },
-    { color: "#F97316", label: "Goal", dashed: true },
-    ...(hasNs
-      ? [
-          { color: "#0EA5E9", label: `${northStar?.label ?? "North star"} (implied)` },
-          { color: "#0EA5E9", label: "NS target", dashed: true },
-        ]
-      : []),
-  ];
-  return (
-    <ChartCard
-      title="Implied Race Time"
-      subtitle="Finish time implied by weekly LT2 pace (threshold proxy) · faster = up · dot = today's projection"
-      legend={legend}
-    >
-      <ComposedChart data={data} margin={{ top: 6, right: hasNs ? 0 : 8, left: -2, bottom: 0 }}>
-        <CartesianGrid stroke="#F1F5F9" strokeDasharray="3 3" vertical={false} />
-        <XAxis dataKey="label" tick={AXIS_TICK} axisLine={false} tickLine={false} />
-        <YAxis
-          yAxisId="goal"
-          reversed
-          domain={goalDomain}
-          tickFormatter={(v: number) => formatDuration(v)}
-          tick={{ ...AXIS_TICK, fill: "#BE185D" }}
-          axisLine={false}
-          tickLine={false}
-        />
-        {hasNs && (
-          <YAxis
-            yAxisId="ns"
-            orientation="right"
-            reversed
-            domain={nsDomain}
-            tickFormatter={(v: number) => formatDuration(v)}
-            tick={{ ...AXIS_TICK, fill: "#0369A1" }}
-            axisLine={false}
-            tickLine={false}
-          />
-        )}
-        <Tooltip
-          contentStyle={TOOLTIP_STYLE}
-          formatter={(value: number, name: string) => [formatDuration(value), name]}
-        />
-        {goal.goal_s != null && (
-          <ReferenceLine
-            yAxisId="goal"
-            y={goal.goal_s}
-            stroke="#F97316"
-            strokeDasharray="5 4"
-            label={{ value: `Goal ${formatDuration(goal.goal_s)}`, position: "insideTopLeft", fontSize: rem(10), fill: "#C2410C" }}
-          />
-        )}
-        {hasNs && northStar?.target_s != null && (
-          <ReferenceLine
-            yAxisId="ns"
-            y={northStar.target_s}
-            stroke="#0EA5E9"
-            strokeDasharray="5 4"
-            label={{ value: `NS ${formatDuration(northStar.target_s)}`, position: "insideBottomRight", fontSize: rem(10), fill: "#0369A1" }}
-          />
-        )}
-        <Line
-          yAxisId="goal"
-          type="monotone"
-          dataKey="goal"
-          name={`${goal.label} implied`}
-          stroke="#EC4899"
-          strokeWidth={2.4}
-          dot={{ r: 2.5, fill: "#EC4899" }}
-          connectNulls
-          isAnimationActive={false}
-        />
-        {hasNs && (
-          <Line
-            yAxisId="ns"
-            type="monotone"
-            dataKey="ns"
-            name={`${northStar?.label ?? "North star"} implied`}
-            stroke="#0EA5E9"
-            strokeWidth={2}
-            dot={false}
-            connectNulls
-            isAnimationActive={false}
-          />
-        )}
-        {projection != null && lastLabel && (
-          <ReferenceDot
-            yAxisId="goal"
-            x={lastLabel}
-            y={projection}
-            r={5}
-            fill="#F97316"
-            stroke="#fff"
-            strokeWidth={2}
-          />
-        )}
-      </ComposedChart>
-    </ChartCard>
-  );
-}
-
-/** C. Sub-goal targets / results and today's projection as north-star equivalents vs the north-star target. */
-function NorthStarMilestonesChart({ northStar }: GoalChartsProps) {
-  if (!northStar || !northStar.milestones.length) return null;
-  const data = [
-    ...northStar.milestones.map((m) => ({
-      label: m.training_goal,
-      target: m.target_equiv_s ?? null,
-      result: m.result_equiv_s ?? null,
-      now: null as number | null,
-    })),
-    ...(northStar.equivalent_s
-      ? [{ label: "Now (projection)", target: null, result: null, now: northStar.equivalent_s }]
-      : []),
-  ];
-  const domain = paddedDomain(
-    [...data.flatMap((d) => [d.target, d.result, d.now]), northStar.target_s],
-    0.08,
-    60,
-    60,
-  );
-  return (
-    <ChartCard
-      title="North-Star Milestones"
-      subtitle={`Sub goals as ${northStar.label ?? "north-star"} equivalents (Riegel) vs ${northStar.training_goal} · faster = up`}
-      legend={[
-        { color: "#94A3B8", label: "Target equiv." },
-        { color: "#10B981", label: "Result equiv." },
-        { color: "#F97316", label: "Now" },
-        { color: "#0EA5E9", label: "North star", dashed: true },
-      ]}
-    >
-      <ComposedChart data={data} margin={{ top: 6, right: 8, left: -2, bottom: 0 }}>
-        <CartesianGrid stroke="#F1F5F9" strokeDasharray="3 3" vertical={false} />
-        <XAxis dataKey="label" tick={AXIS_TICK} axisLine={false} tickLine={false} />
-        <YAxis
-          reversed
-          domain={domain}
-          tickFormatter={(v: number) => formatDuration(v)}
-          tick={AXIS_TICK}
-          axisLine={false}
-          tickLine={false}
-        />
-        <Tooltip
-          contentStyle={TOOLTIP_STYLE}
-          formatter={(value: number, name: string) => [formatDuration(value), name]}
-        />
-        {northStar.target_s != null && (
-          <ReferenceLine
-            y={northStar.target_s}
-            stroke="#0EA5E9"
-            strokeDasharray="5 4"
-            label={{ value: `North star ${formatDuration(northStar.target_s)}`, position: "insideTopRight", fontSize: rem(10), fill: "#0369A1" }}
-          />
-        )}
-        <Line
-          type="linear"
-          dataKey="target"
-          name="Target equiv."
-          stroke="#94A3B8"
-          strokeDasharray="4 4"
-          dot={{ r: 4, fill: "#94A3B8" }}
-          connectNulls
-          isAnimationActive={false}
-        />
-        <Line
-          type="linear"
-          dataKey="result"
-          name="Result equiv."
-          stroke="#10B981"
-          strokeWidth={2}
-          dot={{ r: 5, fill: "#10B981" }}
-          connectNulls
-          isAnimationActive={false}
-        />
-        <Line
-          type="linear"
-          dataKey="now"
-          name="Now (projection)"
-          stroke="#F97316"
-          dot={{ r: 6, fill: "#F97316", stroke: "#fff", strokeWidth: 2 }}
           isAnimationActive={false}
         />
       </ComposedChart>
@@ -467,8 +261,6 @@ function LongRunReadinessChart({ weeks, goal, provenKm }: GoalChartsProps) {
 export default function GoalCharts(props: GoalChartsProps) {
   const charts = [
     <FitnessVsGoalChart key="fitness" {...props} />,
-    <ImpliedRaceTimeChart key="implied" {...props} />,
-    <NorthStarMilestonesChart key="milestones" {...props} />,
     <LongRunReadinessChart key="longrun" {...props} />,
   ];
   return <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">{charts}</div>;

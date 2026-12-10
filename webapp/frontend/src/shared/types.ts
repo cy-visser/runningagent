@@ -166,6 +166,9 @@ export interface CheckinWeekItem {
   growth_pct?: number | null;
   partial: boolean;
   in_progress?: boolean;
+  aerobic_ef?: number | null;
+  ef_confounded?: boolean;
+  ef_confound_reason?: string | null;
 }
 
 export interface CheckinDriver {
@@ -176,15 +179,14 @@ export interface CheckinDriver {
 
 export interface CheckinProjection {
   goal_label?: string | null;
-  today_s?: number | null;
-  race_day_s?: number | null;
+  status: "ready" | "insufficient_data";
+  estimate_s?: number | null;
   goal_s?: number | null;
   gap_s?: number | null;
-  range_s?: [number, number] | null;
-  confidence?: string | null;
-  stale: boolean;
+  met_count?: number;
+  total_categories?: number;
+  anchor_summary?: string | null;
   readiness?: string | null;
-  /** Evidence behind the projection (threshold, goal-pace work, durability, load, health). */
   drivers?: CheckinDriver[];
 }
 
@@ -205,12 +207,12 @@ export interface CheckinReportData {
     pct: number;
     weeks_remaining?: number | null;
     required_ramp?: number | null;
-    ramp_tier?: "safe" | "aggressive" | "high_risk" | null;
     phase?: string | null;
     pre_taper_ctl?: number | null;
     atl: number;
     tsb: number;
   };
+  layoff?: { days: number; resumed: string } | null;
   pmc: CheckinPmcPoint[];
   projection?: CheckinProjection | null;
   weeks: CheckinWeekItem[];
@@ -266,7 +268,7 @@ export interface CheckinRunningDynamics {
   late_fade?: LateFadeSummary | null;
 }
 
-/** Pace (s/km) at LT1 (top of zone 2) / LT2 (LTHR): current 4-week fit vs previous 4 weeks. */
+/** Strictly interpolated pace (s/km) at LT1 (top of zone 2) / LT2 (LTHR): current 4-week fit vs previous 4 weeks. */
 export interface CheckinLtPaces {
   lt1_pace_s?: number | null;
   lt2_pace_s?: number | null;
@@ -274,8 +276,7 @@ export interface CheckinLtPaces {
   lt2_prev_s?: number | null;
   lt1_hr?: number | null;
   lthr?: number | null;
-  lt1_extrapolated?: boolean;
-  lt2_extrapolated?: boolean;
+  layoff_days?: number | null;
 }
 
 export interface TrendWeekPoint {
@@ -293,13 +294,13 @@ export interface TrendWeekPoint {
   rhr?: number | null;
   rhr_delta?: number | null;
   sleep_h?: number | null;
+  is_layoff?: boolean;
+  aerobic_ef?: number | null;
+  ef_confounded?: boolean;
+  ef_confound_reason?: string | null;
   lt1_pace_s?: number | null;
   lt2_pace_s?: number | null;
-  lt2_extrapolated?: boolean;
   key_decoupling?: number | null;
-  /** Finish time implied by the week's LT2 pace for the goal / north-star distance (s). */
-  implied_goal_s?: number | null;
-  implied_ns_s?: number | null;
   /** Rolling 4-week pace-normalized running dynamics @ fixed easy reference pace. */
   rd_gct_ms?: number | null;
   rd_vert_ratio_pct?: number | null;
@@ -310,6 +311,12 @@ export interface TrendWeekPoint {
   rd_fade_checked?: number;
 }
 
+export interface TrendProgressBasis {
+  mode: "window" | "post_layoff" | string;
+  since?: string | null;
+  layoff_days?: number | null;
+}
+
 export interface TrendProgressItem {
   label?: string | null;
   first?: string | null;
@@ -317,7 +324,7 @@ export interface TrendProgressItem {
   best?: string | null;
   change?: string | null;
   arrow?: string | null;
-  verdict?: string | null;
+  higher_is_better?: boolean;
 }
 
 export interface TrendLevelItem {
@@ -339,13 +346,13 @@ export interface TrendTargetItem {
 }
 
 export interface TrendProjection {
-  today_s?: number | null;
-  race_day_s?: number | null;
+  status: "ready" | "insufficient_data";
+  estimate_s?: number | null;
   goal_s?: number | null;
   gap_s?: number | null;
-  range_s?: [number, number] | null;
-  confidence?: string | null;
-  stale?: boolean;
+  met_count?: number;
+  total_categories?: number;
+  anchor_summary?: string | null;
 }
 
 export interface TrendGoal {
@@ -367,14 +374,6 @@ export interface TrendGoal {
   };
 }
 
-export interface TrendMilestone {
-  training_goal: string;
-  race_date?: string | null;
-  status: "done" | "active" | "upcoming" | string;
-  target_equiv_s?: number | null;
-  result_equiv_s?: number | null;
-}
-
 export interface TrendNorthStar {
   training_goal: string;
   label?: string | null;
@@ -382,10 +381,7 @@ export interface TrendNorthStar {
   race_date?: string | null;
   weeks_to_race?: number | null;
   target_s?: number | null;
-  equivalent_s?: number | null;
-  gap_s?: number | null;
   ctl_range: [number, number];
-  milestones: TrendMilestone[];
 }
 
 export interface TrendPaceRow {
@@ -428,6 +424,7 @@ export interface TrendReportData {
   window: { start: string | null; end: string | null };
   weeks: TrendWeekPoint[];
   progress: TrendProgressItem[];
+  progress_basis?: TrendProgressBasis | null;
   levels: TrendLevelItem[];
   outlook: {
     proven_km?: number | null;
@@ -439,6 +436,7 @@ export interface TrendReportData {
   goal?: TrendGoal | null;
   north_star?: TrendNorthStar | null;
   paces?: TrendPaceRow[];
+  paces_note?: string | null;
   dynamics?: TrendDynamicsSummary | null;
 }
 
@@ -798,25 +796,85 @@ export interface RacePredictorNorthStar {
   race_name?: string | null;
   race_date?: string | null;
   target_s?: number | null;
-  equivalent_s?: number | null;
-  gap_s?: number | null;
+}
+
+export interface RacePredictorCategory {
+  key: "volume" | "consistency" | "long_run" | "threshold" | "specific" | string;
+  label: string;
+  color: string;
+  current: number;
+  target: number;
+  unit: string;
+  display: string;
+  detail: string;
+  pct: number;
+  met: boolean;
+}
+
+export interface RacePredictorEffortSummary {
+  current_ef?: number | null;
+  baseline_ef?: number | null;
+  delta_pct?: number | null;
+  direction: "up" | "flat" | "down";
+  held_reason?: string | null;
+  label: string;
+}
+
+export interface RacePredictorTimelinePoint {
+  week_index: number;
+  week_label: string;
+  week_start: string;
+  week_end: string;
+  estimate_s?: number | null;
+  pace_s_per_km?: number | null;
+  km: number;
+  runs: number;
+  ef?: number | null;
+  ef_delta_pct?: number | null;
+  met_count?: number | null;
+  is_taper: boolean;
+  is_current: boolean;
+  is_future: boolean;
+  held: boolean;
+  status: string;
+}
+
+export interface RacePredictorSessionAudit {
+  workout_id: string;
+  date: string;
+  title: string;
+  kind: string;
+  distance_km: number;
+  ef?: number | null;
+  tier?: string | null;
+  used: boolean;
+  categories: string[];
+  detail: string;
 }
 
 export interface RacePredictorProjection {
+  status: "ready" | "insufficient_data";
   goal_label?: string | null;
-  today_s?: number | null;
-  race_day_s?: number | null;
-  today_pace_s_per_km?: number | null;
-  race_pace_s_per_km?: number | null;
+  estimate_s?: number | null;
+  pace_s_per_km?: number | null;
   goal_s?: number | null;
   gap_s?: number | null;
-  range_s?: [number, number] | null;
-  confidence?: string | null;
-  stale: boolean;
+  unlocked_by?: "categories" | "direct_race" | "taper_hold" | null;
+  anchor_summary?: string | null;
+  targets_source?: string | null;
+  window_weeks: number;
+  effective_start?: string | null;
+  layoff_days?: number | null;
+  met_count: number;
+  total_categories: number;
+  categories: RacePredictorCategory[];
+  effort_summary?: RacePredictorEffortSummary | null;
+  timeline: RacePredictorTimelinePoint[];
+  taper_weeks: number;
   readiness?: string | null;
-  durability?: string | null;
-  signals?: string[];
-  drivers?: CheckinDriver[];
+  sessions_used_count: number;
+  sessions_audit: RacePredictorSessionAudit[];
+  drivers: CheckinDriver[];
 }
 
 export interface RacePredictorTriggerWorkout {
@@ -833,6 +891,7 @@ export interface RaceProjectionCacheDoc {
   trigger: string;
   trigger_workout?: RacePredictorTriggerWorkout | null;
   goal_key: string;
+  status: "ready" | "insufficient_data";
   active_goal: RacePredictorActiveGoal;
   north_star?: RacePredictorNorthStar | null;
   window_weeks: number;

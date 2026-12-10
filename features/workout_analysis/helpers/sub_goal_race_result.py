@@ -12,7 +12,6 @@ from ....shared.goal_plan import (
 from ....shared.race_equivalents import (
     format_gap,
     goal_target_s,
-    north_star_equivalent,
 )
 from ....shared.runner_identity import profile_user_id
 from ....shared.sports import RUN_SPORTS
@@ -63,23 +62,18 @@ def race_result_update(
 def format_workout_goal_context(
     profile: Optional[dict], workout_date: Any, duration_s: Optional[float], result_saved: bool
 ) -> str:
-    """Sub-goal race result + north-star equivalent/gap on race day ('' otherwise; <runner_profile> holds the plan)."""
-    ns = north_star(profile)
-    if not ns:
+    """Sub-goal race result line on race day ('' otherwise; <runner_profile> holds the plan)."""
+    if not north_star(profile):
         return ""
-    ns_goal = ns["training_goal"]
     block = sub_goal_for_date(profile, workout_date)
     if not block:
         return ""
-    equiv = north_star_equivalent(duration_s, block["training_goal"], ns_goal)
-    target_s = goal_target_s(ns_goal)
+    target_s = goal_target_s(block["training_goal"])
     parts = [
         f"**Sub-goal race ({block['training_goal']}):** finish time {format_seconds_hms(duration_s)}",
     ]
-    if equiv:
-        parts.append(f"north-star equivalent {format_seconds_hms(equiv)} for {ns_goal}")
-        if target_s:
-            parts.append(f"gap to north star {format_gap(equiv - target_s)}")
+    if duration_s and target_s:
+        parts.append(f"gap to target {format_gap(duration_s - target_s)}")
     line = "; ".join(parts) + "."
     if result_saved:
         line += " Result saved to the runner's goal plan."

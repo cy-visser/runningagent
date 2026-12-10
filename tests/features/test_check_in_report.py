@@ -22,7 +22,7 @@ def test_check_in_report_populates_sections_tables_and_web_payload(runner):
     # The goal-plan table is in the coach instruction; the check-in references it instead of repeating it.
     assert "see GOAL PLAN in your instructions" in out
     assert "| Sub goal | Block | Status |" not in out
-    assert "north-star equivalent" in out
+    assert "north-star equivalent" not in out
     assert "█" not in out
 
     # Metrics are rendered by the web app from the payload; nothing is spliced into the coach's text.
@@ -32,8 +32,9 @@ def test_check_in_report_populates_sections_tables_and_web_payload(runner):
     assert report["version"] == 1
     assert report["ctl"]["current"] > 0
     assert report["projection"]["goal_label"] == "10K"
+    assert report["projection"]["status"] in ("ready", "insufficient_data")
     drivers = report["projection"]["drivers"]
-    assert [d["driver"] for d in drivers][-2:] == ["Load", "Health"]
+    assert [d["driver"] for d in drivers][-5:] == ["Weekly km", "Consistency", "Long run", "Threshold", "10K work"]
     assert all({"driver", "evidence", "implied"} == set(d) for d in drivers)
     assert len(report["weeks"]) >= 2
 
@@ -44,15 +45,13 @@ def test_check_in_report_populates_sections_tables_and_web_payload(runner):
         assert verdict not in out, verdict
     if report["ctl"].get("phase") == "build":
         assert "required CTL build" in out
-    assert "Evidence:" in out
-    assert "signal" in out.split("Evidence:", 1)[1].split("|", 1)[0]
-
-    # The web payload is unchanged: drivers keep their tiers and readiness badge for the UI.
-    by_name = {d["driver"]: d for d in drivers}
-    assert "readiness" in by_name["Health"]["implied"]
-    assert "->" in by_name["Durability"]["evidence"]
-    assert report["projection"]["confidence"] in ("Low", "Medium", "High")
-    assert report["projection"]["readiness"] in ("🟢", "🟡", "🔴", "⚪")
+    assert "**Prediction evidence:**" in out
+    assert "Weekly km" in out and "Threshold" in out
+    assert report["projection"]["total_categories"] == 5
+    assert "ramp_tier" not in report["ctl"]
+    if report["lt"] is not None:
+        assert "lt1_extrapolated" not in report["lt"] and "lt2_extrapolated" not in report["lt"]
+    assert "extrapolated" not in out.lower()
 
 
 def test_check_in_report_includes_pace_matched_running_dynamics_facts_only(runner):
@@ -128,5 +127,111 @@ def test_sub_goal_taper_window_scales_by_goal_role_and_formats_sub_week_days():
         {"ctl_end": 48.0, "atl_end": 50.0, "tsb_end": -2.0, "trajectory_info": sub_5k_taper}
     )
     assert "4d taper" in pmc_line
+
+
+def _lap(dur_s: float, speed_ms: float, hr: float) -> dict:
+    return {"duration_s": dur_s, "distance_m": dur_s * speed_ms, "speed_ms": speed_ms, "hr": hr, "cadence": 170.0}
+
+
+def _run(day: str, speed_ms: float, hr: float, dur_s: float = 600.0) -> dict:
+    return {
+        "workout_id": f"w-{day}",
+        "date": day,
+        "sport": "Run",
+        "kind": "easy",
+        "title": "Steady run",
+        "laps": [_lap(dur_s, speed_ms, hr)],
+    }
+
+
+def test_checkin_lt_paces_uses_threshold_speed_and_suppresses_prev_across_layoff():
+    from datetime import date
+    from running_coach.features.check_in_report.helpers.lt_paces import checkin_lt_paces
+    from running_coach.features.check_in_report.helpers.metrics_tables import format_lt_rows
+    from running_coach.features.check_in_report.helpers.web_report import _build_lt_payload
+
+    pre = [
+        _run("2026-10-20", 2.8, 136),
+        _run("2026-10-22", 3.0, 144),
+        _run("2026-10-24", 3.15, 152),
+        _run("2026-10-26", 3.3, 158),
+        _run("2026-10-28", 3.4, 162),
+    ]
+    post = [
+        _run("2026-11-18", 2.75, 136),
+        _run("2026-11-20", 2.95, 144),
+        _run("2026-11-22", 3.1, 152),
+        _run("2026-11-24", 3.25, 158),
+        _run("2026-11-26", 3.35, 162),
+    ]
+    lt = checkin_lt_paces(
+        pre + post,
+        date(2026, 11, 28),
+        172.0,
+        148.0,
+        threshold_speed=3.5,
+        layoff_info=(date(2026, 11, 18), 20),
+    )
+    assert lt is not None
+    assert lt["now"]["lt1_pace_s"] is not None and lt["now"]["lt2_pace_s"] is None
+    assert lt["prev"] == {"lt1_pace_s": None, "lt2_pace_s": None}
+    assert lt["layoff_days"] == 20
+
+    payload = _build_lt_payload(lt)
+    assert "lt1_extrapolated" not in payload and "lt2_extrapolated" not in payload
+    assert payload["layoff_days"] == 20
+
+    table = format_lt_rows(lt)
+    assert "post-20d layoff (prior 4 wk excluded)" in table
+    assert "observed" in table and "extrapolated" not in table.lower()
+
+    # Without per-record thresholds, forwarding threshold_speed drops slow walking splits (< 0.68 * 3.5 = 2.38 m/s).
+    walks = [_run(f"2026-11-2{i}", 1.8 + 0.08 * i, 134 + 6 * i) for i in range(5)]
+    assert checkin_lt_paces(walks, date(2026, 11, 26), 172.0, 148.0, threshold_speed=3.5) is None
+
+
+def test_checkin_recovery_latest_sorts_by_date_weekly_ef_and_skill_clean():
+    from datetime import date
+    from pathlib import Path
+    from running_coach.features.check_in_report.helpers.web_report import _build_recovery_payload
+    from running_coach.features.check_in_report.helpers.weekly_totals import format_weekly_totals
+
+    dated = {
+        "hrv": [(date(2026, 12, 8), 72.0), (date(2026, 12, 5), 61.0)],
+        "rhr": [(date(2026, 12, 8), 44.0), (date(2026, 12, 5), 49.0)],
+        "sleep": [(date(2026, 12, 8), 8.0), (date(2026, 12, 5), 7.0)],
+    }
+    rec = _build_recovery_payload(dated, date(2026, 12, 1), date(2026, 12, 10))
+    assert rec["hrv_latest"] == 72.0 and rec["rhr_latest"] == 44.0 and rec["sleep_avg_h"] == 7.5
+
+    txt = format_weekly_totals([
+        {
+            "date_range": "Nov 30 - Dec 06, 2026",
+            "total_distance_km": 36.5,
+            "total_tss": 246.7,
+            "easy_count": 4,
+            "quality_count": 1,
+            "aerobic_ef": 1.212,
+            "ef_confounded": False,
+        },
+        {
+            "date_range": "Dec 07 - Dec 13, 2026",
+            "total_distance_km": 15.3,
+            "total_tss": 103.2,
+            "easy_count": 1,
+            "quality_count": 1,
+            "in_progress": True,
+            "aerobic_ef": 1.204,
+            "ef_confounded": True,
+            "ef_confound_reason": "wind ≥ 20 km/h",
+        },
+    ])
+    assert "| EF: 1.21" in txt
+    assert "| EF: 1.20* (wind ≥ 20 km/h)" in txt
+
+    skill = (Path(__file__).resolve().parents[2] / "features" / "check_in_report" / "SKILL.md").read_text()
+    assert "extrapolated" not in skill.lower()
+    assert "equivalents trend" not in skill.lower()
+    assert "Today -> Race day" not in skill
 
 

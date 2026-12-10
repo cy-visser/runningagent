@@ -6,12 +6,7 @@ from ..sports import is_race_title
 from ..health_metrics import HEALTH_BASELINE_DAYS
 from .projection_evidence import _num, completed_runs
 
-# Detraining correction: time x (CTL_then / CTL_now) ** K, capped. Heuristic;
-# only ever penalises (fitness gains since the session are credited elsewhere).
-DETRAINING_K = 0.15
-MAX_DETRAINING_PENALTY = 1.15
-
-# S6 health
+# Readiness health markers
 HEALTH_WINDOW_DAYS = 5
 HRV_DROP = 0.07
 RHR_RISE = 3.0
@@ -46,13 +41,6 @@ def ctl_on(daily_pmc: Optional[list[dict]], day: Optional[date]) -> Optional[flo
         return float(best_val) if best_val is not None else None
     except (TypeError, ValueError):
         return None
-
-
-def detraining_factor(ctl_then: Optional[float], ctl_now: Optional[float]) -> float:
-    """Time multiplier (>= 1.0) for evidence set at a higher CTL than today."""
-    if not ctl_then or not ctl_now or ctl_now <= 0 or ctl_now >= ctl_then:
-        return 1.0
-    return min(MAX_DETRAINING_PENALTY, (ctl_then / ctl_now) ** DETRAINING_K)
 
 
 def _recovery_days(km: float) -> int:

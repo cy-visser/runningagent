@@ -234,7 +234,7 @@ describe("app shell & conversation lifecycle", () => {
     fireEvent.click(within(grid).getByText("Race Predictor"));
     expect(await screen.findByRole("dialog", { name: "Race Predictor" })).toBeInTheDocument();
     expect(fetchRacePredictorSpy).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText("1:26:08")).toBeInTheDocument();
+    expect((await screen.findAllByText("1:27:12")).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("And my easy pace?")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close race predictor" }));
 

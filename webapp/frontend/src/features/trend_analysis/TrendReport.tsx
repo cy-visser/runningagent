@@ -10,7 +10,7 @@ import {
   TrendingUp,
   type LucideIcon,
 } from "lucide-react";
-import { extractLeadingStatus, formatDuration, formatShortDate } from "../../shared/format";
+import { formatDuration, formatShortDate } from "../../shared/format";
 import type { StatusPillTone } from "../../shared/format";
 import type {
   TrendDynamicsSummary,
@@ -22,7 +22,7 @@ import type {
   TrendTargetItem,
 } from "../../shared/types";
 import { LazyChartBoundary, lazyWithRetry } from "../../shared/LazyChartBoundary";
-import { RichMarkdown, StatusBadge, StatusPill, directionFromArrow } from "../../shared/RichMarkdown";
+import { RichMarkdown, StatusBadge, StatusPill } from "../../shared/RichMarkdown";
 
 const TrendCharts = lazyWithRetry(() => import("./TrendCharts"));
 const GoalCharts = lazyWithRetry(() => import("./GoalCharts"));
@@ -49,13 +49,13 @@ function gapPill(gapS: number | null | undefined, targetS: number | null | undef
   return { tone, label };
 }
 
-/** Target chip: proven / ready = check, within reach = alert, untested / far = dashed circle. */
+/** Target chip: proven = check, run (not sustained) = amber info, untested = dashed circle. */
 function targetBadge(t: TrendTargetItem): { tone: StatusPillTone; icon: LucideIcon } {
   const status = (t.status ?? "").toLowerCase();
-  if (status === "proven" || (!status && t.gap_km <= 0)) {
+  if (status === "proven") {
     return { tone: "emerald", icon: CheckCircle2 };
   }
-  if (status === "within reach") return { tone: "amber", icon: AlertTriangle };
+  if (status === "run, not sustained") return { tone: "amber", icon: AlertTriangle };
   return { tone: "slate", icon: CircleDashed };
 }
 
@@ -89,27 +89,23 @@ function GoalProjectionCard({ goal }: { goal: TrendGoal }) {
         Goal{goal.weeks_to_race != null ? ` · ${Math.round(goal.weeks_to_race)} wk` : ""}
       </div>
       <p className="text-xs font-semibold text-slate-800">{goal.training_goal}</p>
-      {p?.race_day_s ? (
+      {p?.estimate_s != null ? (
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <span className="font-display text-lg font-bold text-slate-900 tabular-nums">
-            {formatDuration(p.race_day_s)}
+            {formatDuration(p.estimate_s)}
           </span>
           {gap && <StatusPill tone={gap.tone} label={gap.label} />}
-          {p.confidence && (
-            <span className="text-[0.6875rem] text-slate-500">
-              {p.confidence} confidence{p.stale ? " · stale" : ""}
-            </span>
-          )}
         </div>
       ) : (
-        <p className="mt-1 text-[0.6875rem] text-slate-500">Projection: insufficient recent data</p>
+        <p className="mt-1 text-[0.6875rem] text-slate-500">
+          Building evidence ({p?.met_count ?? 0}/{p?.total_categories ?? 5})
+        </p>
       )}
     </div>
   );
 }
 
 function NorthStarCard({ ns }: { ns: TrendNorthStar }) {
-  const gap = gapPill(ns.gap_s, ns.target_s);
   return (
     <div className="min-w-[13.75rem] rounded-xl border border-white/80 bg-white/85 px-3.5 py-2.5 shadow-2xs">
       <div className="flex items-center gap-1.5 text-[0.6875rem] font-semibold uppercase tracking-wider text-slate-500">
@@ -117,40 +113,43 @@ function NorthStarCard({ ns }: { ns: TrendNorthStar }) {
         North star{ns.weeks_to_race != null ? ` · ${Math.round(ns.weeks_to_race)} wk` : ""}
       </div>
       <p className="text-xs font-semibold text-slate-800">{ns.training_goal}</p>
-      {ns.equivalent_s ? (
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          <span className="font-display text-lg font-bold text-slate-900 tabular-nums">
-            ≈ {formatDuration(ns.equivalent_s)}
-          </span>
-          {gap && <StatusPill tone={gap.tone} label={gap.label} />}
-        </div>
-      ) : (
-        <p className="mt-1 text-[0.6875rem] text-slate-500">No projection to map yet</p>
-      )}
+      <p className="mt-1 text-[0.6875rem] text-slate-500 tabular-nums">
+        {ns.target_s ? `Target ${formatDuration(ns.target_s)} · ` : ""}
+        Peak CTL {ns.ctl_range[0]}–{ns.ctl_range[1]}
+      </p>
     </div>
   );
 }
 
-function PacesTable({ paces }: { paces: TrendPaceRow[] }) {
+function PacesTable({ paces, note }: { paces: TrendPaceRow[]; note?: string | null }) {
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card">
-      <div className="mb-3 flex items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <Gauge className="h-4 w-4 text-orange-500" />
-        <h4 className="font-display text-sm font-bold text-slate-900">Training Paces</h4>
-        <span className="text-[0.6875rem] text-slate-500">threshold estimate + HR model, last 6 weeks</span>
+        <h4 className="font-display text-sm font-bold text-slate-900">Observed Training Paces</h4>
+        <span className="text-[0.6875rem] text-slate-500">
+          calm &amp; non-hot runs · no extrapolation
+        </span>
       </div>
-      <table className="w-full text-xs">
-        <tbody>
-          {paces.map((p) => (
-            <tr key={p.name} className="border-t border-slate-100 first:border-t-0">
-              <td className="py-2 pr-3 font-medium text-slate-700">{p.name}</td>
-              <td className="py-2 text-right font-display font-bold text-slate-900 tabular-nums">
-                {p.pace}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {paces.length > 0 && (
+        <table className="w-full text-xs">
+          <tbody>
+            {paces.map((p) => (
+              <tr key={p.name} className="border-t border-slate-100 first:border-t-0">
+                <td className="py-2 pr-3 font-medium text-slate-700">{p.name}</td>
+                <td className="py-2 text-right font-display font-bold text-slate-900 tabular-nums">
+                  {p.pace}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {note && (
+        <p className={`${paces.length > 0 ? "mt-2.5 border-t border-slate-100 pt-2" : ""} text-[0.6875rem] text-slate-500`}>
+          {note}
+        </p>
+      )}
     </div>
   );
 }
@@ -301,7 +300,7 @@ export function TrendReport({ data, markdown }: TrendReportProps) {
                   Trend Analysis
                 </h3>
                 <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[0.6875rem] font-semibold text-violet-800 border border-violet-200">
-                  Last 6 months
+                  {data.weeks.length}-week window
                 </span>
               </div>
               <p className="text-xs text-slate-700 mt-0.5">
@@ -322,14 +321,23 @@ export function TrendReport({ data, markdown }: TrendReportProps) {
         </div>
       </div>
 
-      {/* Progress Delta Cards */}
+      {/* Progress Delta Cards (neutral factual deltas) */}
       {progress.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {progress.map((item, idx) => {
-            const parsedVerdict = item.verdict
-              ? extractLeadingStatus(item.verdict)
-              : null;
-            return (
+        <div className="space-y-2">
+          {data.progress_basis?.mode === "post_layoff" && data.progress_basis.since && (
+            <p className="px-1 text-xs font-medium text-slate-600">
+              Comparing post-layoff complete weeks since{" "}
+              <span className="font-semibold text-slate-800">
+                {formatShortDate(data.progress_basis.since)}
+              </span>
+              {data.progress_basis.layoff_days
+                ? ` (${data.progress_basis.layoff_days}-day layoff)`
+                : ""}{" "}
+              · Best reflects full window
+            </p>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {progress.map((item, idx) => (
               <div
                 key={`${item.label}-${idx}`}
                 className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card"
@@ -342,30 +350,19 @@ export function TrendReport({ data, markdown }: TrendReportProps) {
                     {item.latest || "—"}
                   </span>
                   {item.change && (
-                    <span className="text-xs font-semibold text-orange-600 tabular-nums">
+                    <span className="text-xs font-semibold text-slate-600 tabular-nums">
                       {item.arrow ? `${item.arrow} ` : ""}
                       {item.change}
                     </span>
                   )}
                 </div>
-                <div className="mt-2 flex items-center justify-between gap-2 text-[0.6875rem] text-slate-500">
-                  <span className="tabular-nums">Start: {item.first || "—"}</span>
-                  {parsedVerdict ? (
-                    <StatusBadge
-                      tone={parsedVerdict.tone}
-                      label={parsedVerdict.badgeText}
-                      size="sm"
-                      direction={directionFromArrow(item.arrow)}
-                    />
-                  ) : item.verdict ? (
-                    <span className="font-medium text-slate-700">
-                      {item.verdict}
-                    </span>
-                  ) : null}
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[0.6875rem] text-slate-500 tabular-nums">
+                  <span>Start: {item.first || "—"}</span>
+                  {item.best && <span className="truncate">Best: {item.best}</span>}
                 </div>
               </div>
-            );
-          })}
+            ))}
+          </div>
         </div>
       )}
 
@@ -397,11 +394,16 @@ export function TrendReport({ data, markdown }: TrendReportProps) {
       {ladder.length > 0 && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-card">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-orange-500" />
-              <h4 className="font-display text-sm font-bold text-slate-900">
-                Weekly Load-Capacity Ladder
-              </h4>
+            <div>
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-orange-500" />
+                <h4 className="font-display text-sm font-bold text-slate-900">
+                  Weekly Load-Capacity Ladder
+                </h4>
+              </div>
+              <p className="mt-0.5 text-[0.6875rem] text-slate-500">
+                Proven = ≥ 3-week streak with ≥ 75% of weeks tolerated
+              </p>
             </div>
             {outlook.targets.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 text-[0.6875rem] text-slate-600">
@@ -473,8 +475,10 @@ export function TrendReport({ data, markdown }: TrendReportProps) {
         </div>
       )}
 
-      {/* Training Paces */}
-      {data.paces && data.paces.length > 0 && <PacesTable paces={data.paces} />}
+      {/* Observed Training Paces */}
+      {((data.paces && data.paces.length > 0) || data.paces_note) && (
+        <PacesTable paces={data.paces ?? []} note={data.paces_note} />
+      )}
 
       {/* Running Mechanics & Late-Run Durability */}
       {data.dynamics && <RunningMechanicsCard dynamics={data.dynamics} />}

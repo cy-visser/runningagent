@@ -9,19 +9,8 @@ from ....shared.web_report_payload import (
     iso_or_none as _iso,
     round_or_none as _opt_round,
 )
-from ....shared.goal_projection.goal_trajectory import MAX_RAMP_PER_WEEK, SAFE_RAMP_PER_WEEK
 
 CHECKIN_REPORT_STATE_KEY = "checkin_report_data"
-
-
-def _ramp_tier(required_ramp: Optional[float]) -> Optional[str]:
-    if required_ramp is None:
-        return None
-    if required_ramp <= SAFE_RAMP_PER_WEEK:
-        return "safe"
-    if required_ramp <= MAX_RAMP_PER_WEEK:
-        return "aggressive"
-    return "high_risk"
 
 
 def _build_recovery_payload(
@@ -47,18 +36,18 @@ def _build_recovery_payload(
 
     series = [by_day[k] for k in sorted(by_day)]
     sleep_vals = in_window["sleep"]
-    hrv_vals = in_window["hrv"]
-    rhr_vals = in_window["rhr"]
+    hrv_latest = next((row["hrv"] for row in reversed(series) if row["hrv"] is not None), None)
+    rhr_latest = next((row["rhr"] for row in reversed(series) if row["rhr"] is not None), None)
     return {
         "sleep_avg_h": round(sum(sleep_vals) / len(sleep_vals), 2) if sleep_vals else None,
-        "hrv_latest": round(hrv_vals[-1], 1) if hrv_vals else None,
-        "rhr_latest": round(rhr_vals[-1], 1) if rhr_vals else None,
+        "hrv_latest": hrv_latest,
+        "rhr_latest": rhr_latest,
         "series": series,
     }
 
 
 def _build_lt_payload(lt: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
-    """Current vs previous 4-week LT1/LT2 paces (s/km) and HR anchors, or None."""
+    """Current vs previous 4-week strictly interpolated LT1/LT2 paces (s/km) and HR anchors, or None."""
     if not lt:
         return None
     now, prev = lt.get("now") or {}, lt.get("prev") or {}
@@ -69,8 +58,7 @@ def _build_lt_payload(lt: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
         "lt2_prev_s": _opt_round(prev.get("lt2_pace_s"), 0),
         "lt1_hr": _opt_round(lt.get("lt1_hr"), 0),
         "lthr": _opt_round(lt.get("lthr"), 0),
-        "lt1_extrapolated": bool(now.get("lt1_extrapolated")),
-        "lt2_extrapolated": bool(now.get("lt2_extrapolated")),
+        "layoff_days": lt.get("layoff_days"),
     }
 
 
@@ -104,6 +92,7 @@ def checkin_report_data(
     dated_metrics: Optional[dict[str, list[tuple[date, float]]]],
     lt_paces: Optional[dict[str, Any]] = None,
     dynamics: Optional[dict[str, Any]] = None,
+    layoff_info: Optional[tuple[date, Optional[int]]] = None,
 ) -> dict[str, Any]:
     """Structured check-in payload (`checkin_report_data`) stored in session state."""
     fit = fitness_data or {}
@@ -137,16 +126,16 @@ def checkin_report_data(
     proj = proj_wrap.get("projection")
     projection_payload: Optional[dict[str, Any]] = None
     if isinstance(proj, dict):
-        rng = proj.get("range_s")
+        est_s = round(proj["estimate_s"]) if proj.get("estimate_s") is not None else None
         projection_payload = {
             "goal_label": proj.get("goal_label") or proj_wrap.get("goal_label"),
-            "today_s": round(proj["today_s"]) if proj.get("today_s") is not None else None,
-            "race_day_s": round(proj["race_day_s"]) if proj.get("race_day_s") is not None else None,
+            "status": "ready" if est_s is not None else "insufficient_data",
+            "estimate_s": est_s,
             "goal_s": round(proj["goal_s"]) if proj.get("goal_s") is not None else None,
             "gap_s": round(proj["gap_s"]) if proj.get("gap_s") is not None else None,
-            "range_s": [round(rng[0]), round(rng[1])] if isinstance(rng, (list, tuple)) and len(rng) == 2 else None,
-            "confidence": proj.get("confidence"),
-            "stale": bool(proj.get("stale")),
+            "met_count": int(proj.get("met_count") or 0),
+            "total_categories": int(proj.get("total_categories") or 5),
+            "anchor_summary": proj.get("anchor_summary"),
             "readiness": proj.get("readiness"),
             "drivers": [
                 {"driver": str(d[0]), "evidence": str(d[1]), "implied": str(d[2])}
@@ -157,13 +146,13 @@ def checkin_report_data(
     elif proj_wrap.get("goal_label"):
         projection_payload = {
             "goal_label": proj_wrap.get("goal_label"),
-            "today_s": None,
-            "race_day_s": None,
+            "status": "insufficient_data",
+            "estimate_s": None,
             "goal_s": None,
             "gap_s": None,
-            "range_s": None,
-            "confidence": None,
-            "stale": False,
+            "met_count": 0,
+            "total_categories": 5,
+            "anchor_summary": None,
             "readiness": None,
             "drivers": [],
         }
@@ -179,9 +168,16 @@ def checkin_report_data(
             "growth_pct": _opt_round(w.get("growth_pct"), 1),
             "partial": bool(w.get("partial")),
             "in_progress": bool(w.get("in_progress")),
+            "aerobic_ef": _opt_round(w.get("aerobic_ef"), 3),
+            "ef_confounded": bool(w.get("ef_confounded")),
+            "ef_confound_reason": w.get("ef_confound_reason"),
         }
         for w in (weekly_totals or [])
     ]
+    layoff_payload = (
+        {"days": int(layoff_info[1]), "resumed": layoff_info[0].isoformat()}
+        if layoff_info and layoff_info[1] else None
+    )
 
     return {
         "version": REPORT_DATA_VERSION,
@@ -193,12 +189,12 @@ def checkin_report_data(
             "pct": pct,
             "weeks_remaining": _opt_round(info.get("weeks_remaining"), 1),
             "required_ramp": req_ramp,
-            "ramp_tier": _ramp_tier(req_ramp),
             "phase": phase,
             "pre_taper_ctl": pre_taper,
             "atl": atl_current,
             "tsb": tsb_current,
         },
+        "layoff": layoff_payload,
         "pmc": pmc_series,
         "projection": projection_payload,
         "weeks": weeks_payload,

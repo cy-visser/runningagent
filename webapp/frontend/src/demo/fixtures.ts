@@ -9,7 +9,6 @@ import type {
   RacePredictorResponse,
   StagedTrainingPlan,
   TrendReportData,
-  TrendWeekPoint,
   WorkoutReportData,
   YearReviewHeatmapDay,
   YearReviewResponse,
@@ -67,7 +66,7 @@ export const DEMO_RACE_PREDICTOR_RESPONSE: RacePredictorResponse = {
     sub_goal_total: 2,
   },
   data: {
-    version: 1,
+    version: 3,
     updated_at: "2026-11-15T09:15:00Z",
     as_of_date: "2026-11-15",
     trigger: "workout_analysis",
@@ -78,6 +77,7 @@ export const DEMO_RACE_PREDICTOR_RESPONSE: RacePredictorResponse = {
       quality_km: 7.4,
     },
     goal_key: "sub_goal:sub-1:26 half marathon:2027-03-14",
+    status: "ready",
     active_goal: {
       kind: "sub_goal",
       training_goal: "Sub-1:26 Half Marathon",
@@ -97,60 +97,84 @@ export const DEMO_RACE_PREDICTOR_RESPONSE: RacePredictorResponse = {
       race_name: "NN Marathon Rotterdam",
       race_date: "2027-04-11",
       target_s: 10680,
-      equivalent_s: 10815,
-      gap_s: 135,
     },
-    window_weeks: 12,
+    window_weeks: 8,
     key_sessions_count: 11,
     projection: {
+      status: "ready",
       goal_label: "Half Marathon",
-      today_s: 5232,
-      race_day_s: 5168,
-      today_pace_s_per_km: 248.0,
-      race_pace_s_per_km: 245.0,
+      estimate_s: 5232,
+      pace_s_per_km: 248.0,
       goal_s: 5160,
-      gap_s: 8,
-      range_s: [5135, 5245],
-      confidence: "High",
-      stale: false,
-      readiness: "🟢",
-      durability: "strong",
-      signals: ["goal_pace", "hr_efficiency", "race", "threshold"],
+      gap_s: 72,
+      unlocked_by: "categories",
+      anchor_summary: "Anchored W2 on 2 qualifying HM pace blocks (18.0 km @ 4:10/km)",
+      targets_source: "Targets derived from Sub-1:26 Half Marathon (CTL 70, Coggan rTSS · Daniels 30% min LR)",
+      window_weeks: 8,
+      effective_start: "2026-09-21",
+      layoff_days: null,
+      met_count: 5,
+      total_categories: 5,
+      categories: [
+        { key: "volume", label: "Weekly km", color: "#0ea5e9", current: 88.2, target: 85, unit: "km/wk", display: "88.2 / 85 km/wk", detail: "Rolling 8-wk avg", pct: 100, met: true },
+        { key: "consistency", label: "Consistency", color: "#8b5cf6", current: 7, target: 6, unit: "wk", display: "7 / 6 wk", detail: "≥ 6 runs & ≥ 60 km/wk", pct: 100, met: true },
+        { key: "long_run", label: "Long run", color: "#10b981", current: 26.5, target: 26, unit: "km", display: "26.5 / ≥ 26 km", detail: "Min unlock floor", pct: 100, met: true },
+        { key: "threshold", label: "Threshold", color: "#f97316", current: 4, target: 3, unit: "sessions", display: "4/3 · 112/75 min", detail: "93–102% LTHR blocks", pct: 100, met: true },
+        { key: "specific", label: "HM pace blocks", color: "#ec4899", current: 2, target: 2, unit: "sessions", display: "2 / 2 sessions", detail: "≥ 8 km/session", pct: 100, met: true },
+      ],
+      effort_summary: {
+        current_ef: 1.548,
+        baseline_ef: 1.535,
+        delta_pct: 0.8,
+        direction: "up",
+        held_reason: null,
+        label: "Efficiency +0.8% since W2",
+      },
+      timeline: [
+        { week_index: 1, week_label: "W1", week_start: "2026-10-26", week_end: "2026-11-01", estimate_s: null, pace_s_per_km: null, km: 82.0, runs: 6, ef: 1.528, ef_delta_pct: null, met_count: 4, is_taper: false, is_current: false, is_future: false, held: false, status: "Building evidence (4/5 categories)" },
+        { week_index: 2, week_label: "W2", week_start: "2026-11-02", week_end: "2026-11-08", estimate_s: 5274, pace_s_per_km: 250.0, km: 88.5, runs: 6, ef: 1.535, ef_delta_pct: 0.5, met_count: 5, is_taper: false, is_current: false, is_future: false, held: false, status: "5/5 met · Anchored W2 on 2 qualifying HM pace blocks" },
+        { week_index: 3, week_label: "W3", week_start: "2026-11-09", week_end: "2026-11-15", estimate_s: 5232, pace_s_per_km: 248.0, km: 91.0, runs: 6, ef: 1.548, ef_delta_pct: 0.8, met_count: 5, is_taper: false, is_current: true, is_future: false, held: false, status: "Less effort (+0.8% EF) → −0:42" },
+        { week_index: 4, week_label: "W4", week_start: "2027-03-08", week_end: "2027-03-14", estimate_s: null, pace_s_per_km: null, km: 0, runs: 0, ef: null, ef_delta_pct: null, met_count: null, is_taper: true, is_current: false, is_future: true, held: false, status: "Taper week (upcoming)" },
+      ],
+      taper_weeks: 1.0,
+      readiness: "🟢 HRV +2% vs 28d, RHR -1 bpm, sleep 7.7h (+10 min)",
+      sessions_used_count: 2,
+      sessions_audit: [
+        {
+          workout_id: "w_thresh_1",
+          date: "2026-11-14",
+          title: "Threshold 3 x 10'",
+          kind: "quality",
+          distance_km: 14.2,
+          ef: 1.56,
+          tier: "threshold",
+          used: true,
+          categories: ["Volume", "Consistency", "Threshold"],
+          detail: "14.2 km · 30 min threshold · EF 1.560 (threshold)",
+        },
+        {
+          workout_id: "w_hm_1",
+          date: "2026-11-07",
+          title: "HM Blocks 2 x 4.5 km",
+          kind: "long",
+          distance_km: 26.5,
+          ef: 1.535,
+          tier: "aerobic",
+          used: true,
+          categories: ["Volume", "Consistency", "Long run", "HM pace blocks"],
+          detail: "26.5 km · 9.0 km hm pace blocks · EF 1.535 (aerobic)",
+        },
+      ],
       drivers: [
         {
-          driver: "Threshold anchor",
-          evidence: "42' of threshold laps @ 3:58/km, 96% LTHR (latest 14 Nov); TP setting 4:00/km",
-          implied: "4:06/km (×0.97)",
+          driver: "Anchor",
+          evidence: "Anchored W2 on 2 qualifying HM pace blocks (18.0 km @ 4:10/km)",
+          implied: "1:27:54",
         },
         {
-          driver: "Goal-pace work",
-          evidence: "6.4 km @ 4:04/km, 94% LTHR, Pa:Hr 2.8% after 12 km (10 Nov) ✅; 5/5 segments supporting",
-          implied: "4:04/km",
-        },
-        {
-          driver: "HR efficiency",
-          evidence: "19 steady laps, pace @ 163 bpm",
-          implied: "4:07/km",
-        },
-        {
-          driver: "Race efforts",
-          evidence: "'Zevenheuvelenloop Warm-Up 10K' 10.0 km in 39:12 (18 Oct), Riegel",
-          implied: "4:06/km",
-        },
-        {
-          driver: "Durability",
-          evidence: "Longest 22 km, long-run Pa:Hr 3.1% -> strong",
-          implied: "ratio 0.97",
-        },
-        {
-          driver: "Load",
-          evidence: "CTL 61 → ~74 race day, TSB -5",
-          implied: "race-day -1.2%",
-        },
-        {
-          driver: "Health",
-          evidence: "HRV +2% vs 28d, RHR -1 bpm, sleep 7.7h (+10 min)",
-          implied: "🟢 readiness",
+          driver: "Effort trend",
+          evidence: "Efficiency +0.8% since W2",
+          implied: "1:27:12",
         },
       ],
     },
@@ -239,7 +263,6 @@ export const DEMO_CHECKIN_DATA: CheckinReportData = {
     pct: 83,
     weeks_remaining: 18.4,
     required_ramp: 0.78,
-    ramp_tier: "safe",
     phase: "build",
     pre_taper_ctl: null,
     atl: 66.2,
@@ -258,20 +281,17 @@ export const DEMO_CHECKIN_DATA: CheckinReportData = {
   ],
   projection: {
     goal_label: "Sub-1:26 Half Marathon",
-    today_s: 5218,
-    race_day_s: 5124,
+    status: "ready",
+    estimate_s: 5124,
     goal_s: 5160,
     gap_s: -36,
-    range_s: [5085, 5168],
-    confidence: "High",
-    stale: false,
-    readiness: "on_track",
+    met_count: 5,
+    total_categories: 5,
+    anchor_summary: "Anchored W2 on 2 qualifying HM pace blocks (18.0 km @ 4:04/km)",
+    readiness: "🟢 HRV +4% vs 28d, RHR -1 bpm",
     drivers: [
-      { driver: "Threshold anchor", evidence: "3 × 3 km @ 3:58/km (24 Oct), LTHR 168 confirmed", implied: "4:03/km (×1.02)" },
-      { driver: "Goal-pace work", evidence: "2 × 5 km @ 4:04/km at 91% LTHR (18 Oct)", implied: "4:03/km" },
-      { driver: "Durability", evidence: "Longest 24 km, long-run Pa:Hr 3.1% -> strong", implied: "ratio 1.0" },
-      { driver: "Load", evidence: "CTL 61 → ~74 race day, TSB -5", implied: "race-day -1.8%" },
-      { driver: "Health", evidence: "HRV +4% vs 28d, RHR -1 bpm", implied: "🟢 readiness" },
+      { driver: "Anchor", evidence: "2 qualifying HM pace blocks (2 × 5 km @ 4:04/km)", implied: "1:25:58" },
+      { driver: "Effort trend", evidence: "Efficiency +0.7% since W2", implied: "1:25:24" },
     ],
   },
   weeks: [
@@ -284,6 +304,7 @@ export const DEMO_CHECKIN_DATA: CheckinReportData = {
       quality: 1,
       growth_pct: -8.2,
       partial: false,
+      aerobic_ef: 1.44,
     },
     {
       week: "2026-10-19",
@@ -294,6 +315,7 @@ export const DEMO_CHECKIN_DATA: CheckinReportData = {
       quality: 2,
       growth_pct: 11.9,
       partial: false,
+      aerobic_ef: 1.46,
     },
     {
       week: "2026-10-26",
@@ -304,6 +326,7 @@ export const DEMO_CHECKIN_DATA: CheckinReportData = {
       quality: 2,
       growth_pct: 5.3,
       partial: false,
+      aerobic_ef: 1.47,
     },
     {
       week: "2026-11-02",
@@ -315,6 +338,7 @@ export const DEMO_CHECKIN_DATA: CheckinReportData = {
       growth_pct: null,
       partial: true,
       in_progress: true,
+      aerobic_ef: 1.48,
     },
   ],
   recovery: {
@@ -335,8 +359,6 @@ export const DEMO_CHECKIN_DATA: CheckinReportData = {
     lt2_prev_s: 253,
     lt1_hr: 141,
     lthr: 168,
-    lt1_extrapolated: false,
-    lt2_extrapolated: false,
   },
   dynamics: {
     ref_pace_s: 310,
@@ -381,17 +403,6 @@ export const DEMO_CHECKIN_MARKDOWN = `### Goal Trajectory Status
 1. **Hold Sunday's progressive long run at 22 km** with the final 5 km at 4:08–4:12/km (marathon-to-HM bridge effort).
 2. **Protect recovery ceiling:** keep easy days below 141 bpm so HRV stays at or above 66 ms.`;
 
-// Implied finish times from weekly LT2 pace (same math as the backend): km * pace / threshold->race ratio.
-const HM_FACTOR = 21.0975 / 0.97;
-const MARATHON_FACTOR = 42.195 / 0.91;
-function withImplied(weeks: TrendWeekPoint[]): TrendWeekPoint[] {
-  return weeks.map((w) => ({
-    ...w,
-    implied_goal_s: w.lt2_pace_s ? Math.round(w.lt2_pace_s * HM_FACTOR) : null,
-    implied_ns_s: w.lt2_pace_s ? Math.round(w.lt2_pace_s * MARATHON_FACTOR) : null,
-  }));
-}
-
 // Required-ramp CTL path for the demo half-marathon block: 61.4 -> 65 at +0.3/wk.
 const DEMO_CTL_PLAN = Array.from({ length: 13 }, (_, i) => {
   const d = new Date(Date.UTC(2026, 9, 26 + 7 * i));
@@ -401,39 +412,40 @@ const DEMO_CTL_PLAN = Array.from({ length: 13 }, (_, i) => {
 export const DEMO_TREND_DATA: TrendReportData = {
   version: 1,
   window: { start: "2026-05-11", end: "2026-11-05" },
-  weeks: withImplied([
-    { week: "2026-05-18", complete: true, km: 48.0, tss: 305, runs: 5, quality: 1, long_km: 16, ctl: 43.2, tsb: 1.4, hrv: 61, rhr: 49, sleep_h: 7.3, lt1_pace_s: 318, lt2_pace_s: 262, key_decoupling: 5.4, rd_gct_ms: 264, rd_vert_ratio_pct: 9.25, rd_vert_osc_cm: 10.0, rd_cadence: 169, rd_stride_m: 1.08, rd_fade_runs: 1, rd_fade_checked: 3 },
-    { week: "2026-06-01", complete: true, km: 52.5, tss: 332, runs: 5, quality: 2, long_km: 18, ctl: 45.1, tsb: -1.8, hrv: 62, rhr: 48, sleep_h: 7.4, lt1_pace_s: 316, lt2_pace_s: 261, key_decoupling: 4.9, rd_gct_ms: 263, rd_vert_ratio_pct: 9.18, rd_vert_osc_cm: 9.9, rd_cadence: 170, rd_stride_m: 1.08, rd_fade_runs: 1, rd_fade_checked: 3 },
-    { week: "2026-06-15", complete: true, km: 56.2, tss: 355, runs: 5, quality: 2, long_km: 19, ctl: 47.0, tsb: -2.4, hrv: 63, rhr: 48, sleep_h: 7.5, lt1_pace_s: 314, lt2_pace_s: 259, key_decoupling: 4.5, rd_gct_ms: 261, rd_vert_ratio_pct: 9.10, rd_vert_osc_cm: 9.8, rd_cadence: 170, rd_stride_m: 1.09, rd_fade_runs: 0, rd_fade_checked: 3 },
-    { week: "2026-06-29", complete: true, km: 46.0, tss: 284, runs: 5, quality: 1, long_km: 16, ctl: 46.4, tsb: 5.1, hrv: 65, rhr: 47, sleep_h: 7.7, lt1_pace_s: 313, lt2_pace_s: 258, key_decoupling: 3.9, rd_gct_ms: 260, rd_vert_ratio_pct: 9.04, rd_vert_osc_cm: 9.8, rd_cadence: 170, rd_stride_m: 1.09, rd_fade_runs: 0, rd_fade_checked: 2 },
-    { week: "2026-07-13", complete: true, km: 59.4, tss: 378, runs: 6, quality: 2, long_km: 20, ctl: 48.9, tsb: -3.2, hrv: 63, rhr: 48, sleep_h: 7.4, lt1_pace_s: 312, lt2_pace_s: 257, key_decoupling: 4.1, rd_gct_ms: 259, rd_vert_ratio_pct: 8.98, rd_vert_osc_cm: 9.7, rd_cadence: 171, rd_stride_m: 1.09, rd_fade_runs: 1, rd_fade_checked: 4 },
-    { week: "2026-07-27", complete: true, km: 62.8, tss: 398, runs: 6, quality: 2, long_km: 21, ctl: 50.8, tsb: -3.7, hrv: 64, rhr: 47, sleep_h: 7.5, lt1_pace_s: 311, lt2_pace_s: 256, key_decoupling: 3.8, rd_gct_ms: 258, rd_vert_ratio_pct: 8.92, rd_vert_osc_cm: 9.7, rd_cadence: 171, rd_stride_m: 1.10, rd_fade_runs: 0, rd_fade_checked: 4 },
-    { week: "2026-08-10", complete: true, km: 64.5, tss: 410, runs: 6, quality: 2, long_km: 22, ctl: 52.4, tsb: -3.5, hrv: 64, rhr: 47, sleep_h: 7.6, lt1_pace_s: 309, lt2_pace_s: 255, key_decoupling: 3.6, rd_gct_ms: 257, rd_vert_ratio_pct: 8.88, rd_vert_osc_cm: 9.6, rd_cadence: 171, rd_stride_m: 1.10, rd_fade_runs: 0, rd_fade_checked: 4 },
-    { week: "2026-08-24", complete: true, km: 53.0, tss: 330, runs: 5, quality: 1, long_km: 18, ctl: 51.9, tsb: 4.6, hrv: 66, rhr: 46, sleep_h: 7.8, lt1_pace_s: 307, lt2_pace_s: 254, key_decoupling: 3.3, rd_gct_ms: 256, rd_vert_ratio_pct: 8.82, rd_vert_osc_cm: 9.6, rd_cadence: 172, rd_stride_m: 1.10, rd_fade_runs: 0, rd_fade_checked: 3 },
-    { week: "2026-09-07", complete: true, km: 66.8, tss: 428, runs: 6, quality: 2, long_km: 22, ctl: 54.6, tsb: -4.0, hrv: 65, rhr: 47, sleep_h: 7.5, lt1_pace_s: 306, lt2_pace_s: 253, key_decoupling: 3.2, rd_gct_ms: 255, rd_vert_ratio_pct: 8.76, rd_vert_osc_cm: 9.5, rd_cadence: 172, rd_stride_m: 1.11, rd_fade_runs: 0, rd_fade_checked: 4 },
-    { week: "2026-09-21", complete: true, km: 70.4, tss: 452, runs: 6, quality: 2, long_km: 23, ctl: 57.1, tsb: -4.5, hrv: 66, rhr: 46, sleep_h: 7.6, lt1_pace_s: 304, lt2_pace_s: 252, key_decoupling: 3.0, rd_gct_ms: 254, rd_vert_ratio_pct: 8.71, rd_vert_osc_cm: 9.5, rd_cadence: 172, rd_stride_m: 1.11, rd_fade_runs: 0, rd_fade_checked: 4 },
-    { week: "2026-10-05", complete: true, km: 68.2, tss: 438, runs: 6, quality: 2, long_km: 22, ctl: 58.0, tsb: -2.1, hrv: 67, rhr: 46, sleep_h: 7.7, lt1_pace_s: 304, lt2_pace_s: 251, key_decoupling: 2.8, rd_gct_ms: 253, rd_vert_ratio_pct: 8.66, rd_vert_osc_cm: 9.4, rd_cadence: 173, rd_stride_m: 1.11, rd_fade_runs: 0, rd_fade_checked: 4 },
-    { week: "2026-10-19", complete: true, km: 69.8, tss: 446, runs: 6, quality: 2, long_km: 23, ctl: 59.4, tsb: -4.3, hrv: 67, rhr: 46, sleep_h: 7.6, lt1_pace_s: 302, lt2_pace_s: 249, key_decoupling: 2.7, rd_gct_ms: 253, rd_vert_ratio_pct: 8.63, rd_vert_osc_cm: 9.4, rd_cadence: 173, rd_stride_m: 1.12, rd_fade_runs: 0, rd_fade_checked: 4 },
-    { week: "2026-10-26", complete: true, km: 73.5, tss: 472, runs: 6, quality: 2, long_km: 24, ctl: 61.4, tsb: -4.8, hrv: 68, rhr: 46, sleep_h: 7.8, lt1_pace_s: 300, lt2_pace_s: 248, key_decoupling: 2.5, rd_gct_ms: 252, rd_vert_ratio_pct: 8.60, rd_vert_osc_cm: 9.4, rd_cadence: 173, rd_stride_m: 1.12, rd_fade_runs: 1, rd_fade_checked: 4 },
-  ]),
+  weeks: [
+    { week: "2026-05-18", complete: true, km: 48.0, tss: 305, runs: 5, quality: 1, long_km: 16, ctl: 43.2, tsb: 1.4, hrv: 61, rhr: 49, sleep_h: 7.3, aerobic_ef: 1.442, lt1_pace_s: 318, lt2_pace_s: 262, key_decoupling: 5.4, rd_gct_ms: 264, rd_vert_ratio_pct: 9.25, rd_vert_osc_cm: 10.0, rd_cadence: 169, rd_stride_m: 1.08, rd_fade_runs: 1, rd_fade_checked: 3 },
+    { week: "2026-06-01", complete: true, km: 52.5, tss: 332, runs: 5, quality: 2, long_km: 18, ctl: 45.1, tsb: -1.8, hrv: 62, rhr: 48, sleep_h: 7.4, aerobic_ef: 1.454, lt1_pace_s: 316, lt2_pace_s: 261, key_decoupling: 4.9, rd_gct_ms: 263, rd_vert_ratio_pct: 9.18, rd_vert_osc_cm: 9.9, rd_cadence: 170, rd_stride_m: 1.08, rd_fade_runs: 1, rd_fade_checked: 3 },
+    { week: "2026-06-15", complete: true, km: 56.2, tss: 355, runs: 5, quality: 2, long_km: 19, ctl: 47.0, tsb: -2.4, hrv: 63, rhr: 48, sleep_h: 7.5, aerobic_ef: 1.466, lt1_pace_s: 314, lt2_pace_s: 259, key_decoupling: 4.5, rd_gct_ms: 261, rd_vert_ratio_pct: 9.10, rd_vert_osc_cm: 9.8, rd_cadence: 170, rd_stride_m: 1.09, rd_fade_runs: 0, rd_fade_checked: 3 },
+    { week: "2026-06-29", complete: true, km: 46.0, tss: 284, runs: 5, quality: 1, long_km: 16, ctl: 46.4, tsb: 5.1, hrv: 65, rhr: 47, sleep_h: 7.7, aerobic_ef: 1.471, lt1_pace_s: 313, lt2_pace_s: 258, key_decoupling: 3.9, rd_gct_ms: 260, rd_vert_ratio_pct: 9.04, rd_vert_osc_cm: 9.8, rd_cadence: 170, rd_stride_m: 1.09, rd_fade_runs: 0, rd_fade_checked: 2 },
+    { week: "2026-07-13", complete: true, km: 59.4, tss: 378, runs: 6, quality: 2, long_km: 20, ctl: 48.9, tsb: -3.2, hrv: 63, rhr: 48, sleep_h: 7.4, aerobic_ef: 1.479, lt1_pace_s: 312, lt2_pace_s: 257, key_decoupling: 4.1, rd_gct_ms: 259, rd_vert_ratio_pct: 8.98, rd_vert_osc_cm: 9.7, rd_cadence: 171, rd_stride_m: 1.09, rd_fade_runs: 1, rd_fade_checked: 4 },
+    { week: "2026-07-27", complete: true, km: 62.8, tss: 398, runs: 6, quality: 2, long_km: 21, ctl: 50.8, tsb: -3.7, hrv: 64, rhr: 47, sleep_h: 7.5, aerobic_ef: 1.488, lt1_pace_s: 311, lt2_pace_s: 256, key_decoupling: 3.8, rd_gct_ms: 258, rd_vert_ratio_pct: 8.92, rd_vert_osc_cm: 9.7, rd_cadence: 171, rd_stride_m: 1.10, rd_fade_runs: 0, rd_fade_checked: 4 },
+    { week: "2026-08-10", complete: true, km: 64.5, tss: 410, runs: 6, quality: 2, long_km: 22, ctl: 52.4, tsb: -3.5, hrv: 64, rhr: 47, sleep_h: 7.6, aerobic_ef: 1.495, lt1_pace_s: 309, lt2_pace_s: 255, key_decoupling: 3.6, rd_gct_ms: 257, rd_vert_ratio_pct: 8.88, rd_vert_osc_cm: 9.6, rd_cadence: 171, rd_stride_m: 1.10, rd_fade_runs: 0, rd_fade_checked: 4 },
+    { week: "2026-08-24", complete: true, km: 53.0, tss: 330, runs: 5, quality: 1, long_km: 18, ctl: 51.9, tsb: 4.6, hrv: 66, rhr: 46, sleep_h: 7.8, aerobic_ef: 1.504, lt1_pace_s: 307, lt2_pace_s: 254, key_decoupling: 3.3, rd_gct_ms: 256, rd_vert_ratio_pct: 8.82, rd_vert_osc_cm: 9.6, rd_cadence: 172, rd_stride_m: 1.10, rd_fade_runs: 0, rd_fade_checked: 3 },
+    { week: "2026-09-07", complete: true, km: 66.8, tss: 428, runs: 6, quality: 2, long_km: 22, ctl: 54.6, tsb: -4.0, hrv: 65, rhr: 47, sleep_h: 7.5, aerobic_ef: 1.512, lt1_pace_s: 306, lt2_pace_s: 253, key_decoupling: 3.2, rd_gct_ms: 255, rd_vert_ratio_pct: 8.76, rd_vert_osc_cm: 9.5, rd_cadence: 172, rd_stride_m: 1.11, rd_fade_runs: 0, rd_fade_checked: 4 },
+    { week: "2026-09-21", complete: true, km: 70.4, tss: 452, runs: 6, quality: 2, long_km: 23, ctl: 57.1, tsb: -4.5, hrv: 66, rhr: 46, sleep_h: 7.6, aerobic_ef: 1.521, lt1_pace_s: 304, lt2_pace_s: 252, key_decoupling: 3.0, rd_gct_ms: 254, rd_vert_ratio_pct: 8.71, rd_vert_osc_cm: 9.5, rd_cadence: 172, rd_stride_m: 1.11, rd_fade_runs: 0, rd_fade_checked: 4 },
+    { week: "2026-10-05", complete: true, km: 68.2, tss: 438, runs: 6, quality: 2, long_km: 22, ctl: 58.0, tsb: -2.1, hrv: 67, rhr: 46, sleep_h: 7.7, aerobic_ef: 1.529, lt1_pace_s: 304, lt2_pace_s: 251, key_decoupling: 2.8, rd_gct_ms: 253, rd_vert_ratio_pct: 8.66, rd_vert_osc_cm: 9.4, rd_cadence: 173, rd_stride_m: 1.11, rd_fade_runs: 0, rd_fade_checked: 4 },
+    { week: "2026-10-19", complete: true, km: 69.8, tss: 446, runs: 6, quality: 2, long_km: 23, ctl: 59.4, tsb: -4.3, hrv: 67, rhr: 46, sleep_h: 7.6, aerobic_ef: 1.536, lt1_pace_s: 302, lt2_pace_s: 249, key_decoupling: 2.7, rd_gct_ms: 253, rd_vert_ratio_pct: 8.63, rd_vert_osc_cm: 9.4, rd_cadence: 173, rd_stride_m: 1.12, rd_fade_runs: 0, rd_fade_checked: 4 },
+    { week: "2026-10-26", complete: true, km: 73.5, tss: 472, runs: 6, quality: 2, long_km: 24, ctl: 61.4, tsb: -4.8, hrv: 68, rhr: 46, sleep_h: 7.8, aerobic_ef: 1.548, lt1_pace_s: 300, lt2_pace_s: 248, key_decoupling: 2.5, rd_gct_ms: 252, rd_vert_ratio_pct: 8.60, rd_vert_osc_cm: 9.4, rd_cadence: 173, rd_stride_m: 1.12, rd_fade_runs: 1, rd_fade_checked: 4 },
+  ],
+  progress_basis: { mode: "window", since: "2026-05-18", layoff_days: null },
   progress: [
     {
       label: "Chronic Load (CTL)",
       first: "43.2",
       latest: "61.4",
       best: "61.4",
-      change: "+42%",
+      change: "+18.2",
       arrow: "↑",
-      verdict: "🟢 Improving",
+      higher_is_better: true,
     },
     {
-      label: "Pace @ LT1 (top of zone 2)",
-      first: "5:17/km",
-      latest: "5:02/km",
-      best: "5:00/km (wk 2026-10-26)",
-      change: "-15 s/km",
-      arrow: "↓",
-      verdict: "🟢 improving",
+      label: "Aerobic EF (calm/cool)",
+      first: "1.458",
+      latest: "1.534",
+      best: "1.548 (wk 2026-10-26)",
+      change: "+0.076",
+      arrow: "↑",
+      higher_is_better: true,
     },
     {
       label: "Pace @ LT2 (LTHR)",
@@ -442,25 +454,16 @@ export const DEMO_TREND_DATA: TrendReportData = {
       best: "4:08/km (wk 2026-10-26)",
       change: "-11 s/km",
       arrow: "↓",
-      verdict: "🟢 improving",
-    },
-    {
-      label: "Key-run Pa:Hr % (long run / race-pace blocks)",
-      first: "4.9",
-      latest: "2.8",
-      best: "2.5 (wk 2026-10-26)",
-      change: "-2.1",
-      arrow: "↓",
-      verdict: "🟢 improving",
+      higher_is_better: false,
     },
     {
       label: "Overnight HRV",
       first: "61 ms",
       latest: "68 ms",
       best: "68 ms",
-      change: "+11%",
+      change: "+7 ms",
       arrow: "↑",
-      verdict: "🟢 Absorbing",
+      higher_is_better: true,
     },
   ],
   levels: [
@@ -474,11 +477,8 @@ export const DEMO_TREND_DATA: TrendReportData = {
     max_km: 73.5,
     current_km: 73.5,
     targets: [
-      { target: 50, status: "proven", gap_km: 0 },
-      { target: 60, status: "proven", gap_km: 0 },
-      { target: 70, status: "proven", gap_km: 0 },
-      { target: 80, status: "within reach", gap_km: 6.5 },
-      { target: 100, status: "untested", gap_km: 26.5 },
+      { target: 85, status: "untested", gap_km: 11.5 },
+      { target: 106, status: "untested", gap_km: 32.5 },
     ],
   },
   key_run_label: "long run / race-pace blocks",
@@ -491,13 +491,13 @@ export const DEMO_TREND_DATA: TrendReportData = {
     before_start: false,
     goal_s: 5160,
     projection: {
-      today_s: 5262,
-      race_day_s: 5225,
+      status: "ready",
+      estimate_s: 5225,
       goal_s: 5160,
       gap_s: 65,
-      range_s: [5170, 5340],
-      confidence: "Medium",
-      stale: false,
+      met_count: 5,
+      total_categories: 5,
+      anchor_summary: "Anchored W2 on 2 qualifying HM pace blocks",
     },
     ctl: {
       current: 61.4,
@@ -515,13 +515,7 @@ export const DEMO_TREND_DATA: TrendReportData = {
     race_date: "2027-04-11",
     weeks_to_race: 22.4,
     target_s: 10680,
-    equivalent_s: 10893,
-    gap_s: 213,
     ctl_range: [70, 85],
-    milestones: [
-      { training_goal: "Sub-39:30 10K", race_date: "2026-10-18", status: "done", target_equiv_s: 10902, result_equiv_s: 10819 },
-      { training_goal: "Sub-1:26 Half Marathon", race_date: "2027-03-14", status: "active", target_equiv_s: 10758, result_equiv_s: null },
-    ],
   },
   paces: [
     { name: "Easy (Z2 128-145 bpm)", pace: "4:55–5:30/km" },
@@ -578,7 +572,7 @@ export const DEMO_TREND_MARKDOWN = `### Next Block: Top 3
 
 ### North Star
 1. **Keep one 26–28 km easy long run every third week from January.**
-   Why: Current projection's north-star equivalent 3:01:33 (gap +3:33 slower) requires building aerobic durability beyond HM race distance.
+   Why: Building toward Sub-2:58 Marathon (peak CTL 70–85) requires sustaining aerobic durability beyond HM race distance.
 2. **Arrive at the north-star block start (2027-01-04) with CTL ≥ 65.**
    Why: North-star peak-CTL range 70–85 leaves 14 weeks of build from there.`;
 

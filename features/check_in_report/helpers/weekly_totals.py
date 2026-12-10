@@ -36,6 +36,10 @@ def _week_progression(w: dict) -> str:
         out += " | Partial week (only partly in window): no growth comparison"
     elif w.get("growth_pct") is not None:
         out += f" | Volume vs prior week: {w['growth_pct']:+.1f}%"
+    if w.get("aerobic_ef") is not None:
+        reason = f" ({w['ef_confound_reason']})" if w.get("ef_confound_reason") else ""
+        star = "*" if w.get("ef_confounded") else ""
+        out += f" | EF: {w['aerobic_ef']:.2f}{star}{reason}"
     return out
 
 

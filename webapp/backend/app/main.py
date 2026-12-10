@@ -35,6 +35,7 @@ from .trainingpeaks import (
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_INTERVAL_S = 15.0
+RACE_PROJECTION_VERSION = 3
 YEAR_REVIEW_VERSION = 5
 
 CSP_POLICY = (
@@ -237,11 +238,13 @@ def create_app(
             cached = await store.get_race_projection_cache(runner_id)
             if (
                 isinstance(cached, dict)
-                and cached.get("version") == 1
+                and cached.get("version") == RACE_PROJECTION_VERSION
                 and cached.get("goal_key") == goal_info["goal_key"]
+                and (not tp["connected"] or str(cached.get("as_of_date") or "") >= date.today().isoformat())
             ):
+                proj = cached.get("projection") if isinstance(cached.get("projection"), dict) else {}
                 return {
-                    "status": "ready" if cached.get("projection") else "insufficient_data",
+                    "status": "ready" if proj.get("status") == "ready" else "insufficient_data",
                     "reason": None,
                     "tp_connected": tp["connected"],
                     "cached": True,
@@ -266,16 +269,17 @@ def create_app(
                 quick_action={"skill": "check-in-report:project", "args": {}},
             )
         except Exception as exc:
-            logger.exception("Failed to compute 12-week race projection via Agent Runtime")
+            logger.exception("Failed to compute race prediction via Agent Runtime")
             raise HTTPException(
                 status_code=502,
-                detail=f"Could not compute race projection right now: {exc}",
+                detail=f"Could not compute race prediction right now: {exc}",
             ) from None
 
         fresh = await store.get_race_projection_cache(runner_id)
         if isinstance(fresh, dict) and fresh.get("goal_key") == goal_info["goal_key"]:
+            proj = fresh.get("projection") if isinstance(fresh.get("projection"), dict) else {}
             return {
-                "status": "ready" if fresh.get("projection") else "insufficient_data",
+                "status": "ready" if proj.get("status") == "ready" else "insufficient_data",
                 "reason": None,
                 "tp_connected": True,
                 "cached": False,

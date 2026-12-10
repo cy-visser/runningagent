@@ -9,9 +9,23 @@ STRENGTH_SPORTS = {"strength", "gym", "weighttraining", "s&c"}
 NON_TRAINING_SPORTS = {"DayOff", "Other"}
 
 RACE_RE = re.compile(r"\b(race|parkrun|time[- ]?trial|tt|wedstrijd)\b", re.IGNORECASE)
+_MARATHON_RACE_RE = re.compile(r"\b(?:half[\s-]+)?marathon\b", re.IGNORECASE)
+_NOT_MARATHON_RACE_RE = re.compile(
+    r"\b(pace|mp|hmp|long|easy|recovery|tempo|threshold|interval|taper|tune[- ]?up|"
+    r"shake[- ]?out|run|block|build|training|plan|prep|sim\w*|workout|week)\b",
+    re.IGNORECASE,
+)
 # Titles that mention "race" without being one (race-pace blocks, shakeouts, ...).
 NOT_RACE_RE = re.compile(
     r"\brace[- ]?(pace|week|prep|specific|sim\w*)\b|\b(pre|post)[- ]?race\b|^event\b",
+    re.IGNORECASE,
+)
+# Short neuromuscular stride add-ons (<= 30 s or <= 150 m) do not turn an easy run into quality.
+_STRIDE_CLAUSE_RE = re.compile(
+    r"(?:\+\s*)?\b\d+\s*[x×]\s*(?:"
+    r"(?:[1-2]?\d|30)\s*(?:(?:s|sec(?:onds?)?)\b|\")"
+    r"|(?:[1-9]\d|1[0-4]\d|150)\s*m\b"
+    r")(?:\s+strides?\b)?",
     re.IGNORECASE,
 )
 QUALITY_RE = re.compile(
@@ -24,10 +38,17 @@ QUALITY_RE = re.compile(
 def is_race_title(title: str) -> bool:
     """True when the title names an actual race or time trial."""
     title = title or ""
-    return bool(RACE_RE.search(title)) and not NOT_RACE_RE.search(title)
+    if NOT_RACE_RE.search(title):
+        return False
+    if RACE_RE.search(title):
+        return True
+    return bool(_MARATHON_RACE_RE.search(title)) and not _NOT_MARATHON_RACE_RE.search(title)
 
 
 def is_quality_title(title: str) -> bool:
     """True for races and structured intensity sessions (intervals, tempo, reps, ...)."""
     title = title or ""
-    return is_race_title(title) or bool(QUALITY_RE.search(title))
+    if is_race_title(title):
+        return True
+    cleaned = _STRIDE_CLAUSE_RE.sub(" ", title)
+    return bool(QUALITY_RE.search(cleaned))

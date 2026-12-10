@@ -1,356 +1,429 @@
-"""Behavioural tests for the 12-week Race Predictor engine, quality-km cache trigger, and quick action."""
+"""Unit and behavioural tests for the evidence-based, effort-tracked Race Predictor (v3)."""
+
+from __future__ import annotations
 
 import asyncio
-import copy
 from datetime import date, timedelta
 import json
 
-from google.adk.runners import InMemoryRunner
-from google.genai import types
-
-from running_coach.agent import app
-from running_coach.coach.coaching.coaching_agent import coaching_agent
-from running_coach.coach.coaching.instruction import build_profile_context
-from running_coach.coach.coaching.quick_actions import QUICK_ACTION_PART_PREFIX
-from running_coach.coach.profile_lookup import needs_onboarding
-from running_coach.features.workout_analysis.analyze_workout_tool import analyze_workout
-from running_coach.shared.athlete_settings import extract_thresholds
-from running_coach.shared.goal_plan import active_race_goal, goal_key
-from running_coach.shared.goal_projection.projection_evidence import (
-    ANALYSIS_SCHEMA_VERSION,
-    PROJECTION_WINDOW_DAYS,
-    has_quality_kms,
-    load_workout_summaries,
-    quality_distance_km,
+from running_coach.features.check_in_report.refresh_race_projection_tool import refresh_race_projection
+from running_coach.shared.goal_projection.predictor import (
+    effective_window_start,
+    predict_race,
+    resolve_category_targets,
 )
-from running_coach.shared.goal_projection.race_projection import build_goal_projection, project_race
-from running_coach.shared.hr_pace_fit import recency_weight
-from running_coach.shared.session_state import AUTH_EMAIL_STATE_KEY
-from running_coach.tests.coach.test_quick_actions import RecordingLlm
-from running_coach.tests.fakes import EMAIL, PLAN_PROFILE, SETTINGS, SINGLE_PROFILE, TODAY
+from running_coach.shared.goal_projection.projection_cache import (
+    RACE_PROJECTION_SCHEMA_VERSION,
+    build_race_projection_cache_doc,
+)
 
-
-def _threshold_summary(wid: str, run_date: date, pace_min_km: float, hr: float = 171.0) -> dict:
-    """Synthetic steady threshold session summary with 2 x 3 km @ `pace_min_km`."""
-    dur_s = round(3.0 * pace_min_km * 60)
-    speed_ms = round(1000.0 / (pace_min_km * 60.0), 4)
-    easy_ms = round(1000.0 / (5.5 * 60.0), 4)
+def _settings(lthr: float = 172.0, thr_pace_s: float = 260.0) -> dict:
     return {
-        "version": ANALYSIS_SCHEMA_VERSION,
-        "workout_id": wid,
-        "date": run_date.isoformat(),
-        "title": "Threshold 2 x 3km",
-        "sport": "Run",
-        "distance_km": 10.0,
-        "duration_s": 1320 + 2 * dur_s,
-        "pa_hr": 1.8,
-        "weather": {"temp_c": 12.0, "feels_like_c": 11.0, "humidity_pct": 65},
-        "laps": [
-            {"lap": 1, "name": "Warm up", "duration_s": 660, "distance_km": 2.0, "speed_ms": easy_ms, "hr": 138.0},
-            {"lap": 2, "name": "Interval 1", "duration_s": dur_s, "distance_km": 3.0, "speed_ms": speed_ms, "hr": hr},
-            {"lap": 3, "name": "Interval 2", "duration_s": dur_s, "distance_km": 3.0, "speed_ms": speed_ms, "hr": hr},
-            {"lap": 4, "name": "Cool down", "duration_s": 660, "distance_km": 2.0, "speed_ms": easy_ms, "hr": 140.0},
-        ],
+        "heartRateZones": [{"workoutTypeId": 3, "threshold": lthr}],
+        "speedZones": [{"workoutTypeId": 3, "threshold": 1000.0 / thr_pace_s}],
     }
 
 
-def test_recency_weighting_favors_recent_key_sessions_over_10_week_old_sessions():
-    assert PROJECTION_WINDOW_DAYS == 84
-    w_recent = recency_weight(TODAY - timedelta(days=3), TODAY)
-    w_old = recency_weight(TODAY - timedelta(days=70), TODAY)
-    assert w_recent > 0.94
-    assert 0.25 <= w_old < 0.35
-
-    thresholds = extract_thresholds(SETTINGS)
-    # SETTINGS threshold speed is 3.509 m/s (~4:45/km), so 10% band covers ~4:19/km to ~5:16/km.
-    # Older threshold @ 5:00/km (70 days ago) vs recent threshold @ 4:24/km (3 days ago):
-    old_s = _threshold_summary("old", TODAY - timedelta(days=70), pace_min_km=5.00)
-    recent_s = _threshold_summary("recent", TODAY - timedelta(days=3), pace_min_km=4.40)
-    runs_fast = [
-        {"id": "old", "date": old_s["date"], "title": old_s["title"], "sport": "Run", "distance_actual_km": 10.0, "duration_actual": 0.9},
-        {"id": "recent", "date": recent_s["date"], "title": recent_s["title"], "sport": "Run", "distance_actual_km": 10.0, "duration_actual": 0.9},
-    ]
-    proj_recent_fast = project_race(
-        goal_label="10K",
-        goal_minutes=43.0,
-        runs=runs_fast,
-        summaries=[old_s, recent_s],
-        thresholds=thresholds,
-        daily_pmc=None,
-        fitness={"ctl": 58.0},
-        trajectory_info={"build_weeks": 12, "target_peak_ctl": 65.0},
-        dated_metrics=None,
-        today=TODAY,
-    )
-    # Flip dates so the slower 5:00/km session is recent and 4:24/km is 70 days old:
-    old_fast = _threshold_summary("old_f", TODAY - timedelta(days=70), pace_min_km=4.40)
-    recent_slow = _threshold_summary("rec_s", TODAY - timedelta(days=3), pace_min_km=5.00)
-    runs_slow = [
-        {"id": "old_f", "date": old_fast["date"], "title": old_fast["title"], "sport": "Run", "distance_actual_km": 10.0, "duration_actual": 0.9},
-        {"id": "rec_s", "date": recent_slow["date"], "title": recent_slow["title"], "sport": "Run", "distance_actual_km": 10.0, "duration_actual": 0.9},
-    ]
-    proj_recent_slow = project_race(
-        goal_label="10K",
-        goal_minutes=43.0,
-        runs=runs_slow,
-        summaries=[old_fast, recent_slow],
-        thresholds=thresholds,
-        daily_pmc=None,
-        fitness={"ctl": 58.0},
-        trajectory_info={"build_weeks": 12, "target_peak_ctl": 65.0},
-        dated_metrics=None,
-        today=TODAY,
-    )
-    assert proj_recent_fast is not None and proj_recent_slow is not None
-    assert proj_recent_fast["window_weeks"] == 12
-    assert proj_recent_fast["key_sessions_count"] == 2
-    assert proj_recent_fast["today_s"] < proj_recent_slow["today_s"]
-    assert proj_recent_fast["race_day_s"] < proj_recent_slow["race_day_s"]
+SETTINGS = _settings(172.0, 260.0)
 
 
-def test_training_log_summaries_and_untitled_key_runs_feed_12_week_projection(runner):
-    # Untitled "Morning Run" 60 days ago with quality laps recorded in training_log:
-    # reused in the 12-week window and counted as a key session with zero extra tp_analyze_workout calls.
-    sixty_days_ago = TODAY - timedelta(days=60)
-    summary_60d = _threshold_summary("w_untitled_lt2", sixty_days_ago, pace_min_km=4.45, hr=170.0)
-    untitled_run = {
-        "id": "w_untitled_lt2",
-        "date": sixty_days_ago.isoformat(),
-        "title": "Morning Run",
-        "sport": "Run",
-        "type": "completed",
-        "distance_actual_km": 10.0,
-        "duration_actual": 0.85,
-        "tss_actual": 78.0,
-    }
-    runner.workouts.append(untitled_run)
-    runner.training_records["w_untitled_lt2"] = {
-        **summary_60d,
-        "title": "Morning Run",
-        "sport": "Run",
-        "thresholds": {"lthr": 172.0, "threshold_speed": 3.509},
-    }
-    runner.tp_calls.clear()
-    ctx = runner.ctx(user_id="cyrille_visser")
-    summaries = asyncio.run(
-        load_workout_summaries(
-            ctx,
-            [untitled_run],
-            training_records=list(runner.training_records.values()),
-        )
-    )
-    assert len(summaries) == 1
-    assert summaries[0]["workout_id"] == "w_untitled_lt2"
-    assert not [n for n, _ in runner.tp_calls if n == "tp_analyze_workout"]  # reused training_log at zero TP calls
-
-    wrapped = asyncio.run(
-        build_goal_projection(
-            ctx,
-            "10K",
-            PLAN_PROFILE,
-            [untitled_run],
-            {"ctl": 56.0},
-            SETTINGS,
-            None,
-            TODAY,
-            training_records=list(runner.training_records.values()),
-        )
-    )
-    assert wrapped["goal_label"] == "10K"
-    assert wrapped["key_sessions_count"] == 1
-    assert wrapped["projection"] is not None
-    assert wrapped["projection"]["window_weeks"] == 12
-
-
-def test_quality_kms_detection_distinguishes_quality_sessions_from_easy_runs_with_strides():
-    easy_ms = round(1000.0 / (5.30 * 60.0), 4)
-    stride_ms = round(1000.0 / (3.33 * 60.0), 4)
-    easy_laps_with_strides = [
-        {"lap": 1, "duration_s": 3180, "distance_km": 10.0, "speed_ms": easy_ms, "hr": 143.0},
-        # Four 20s strides (< 60s minimum quality lap duration) must NOT trigger quality km refresh:
-        {"lap": 2, "duration_s": 20, "distance_km": 0.1, "speed_ms": stride_ms, "hr": 168.0},
-        {"lap": 3, "duration_s": 20, "distance_km": 0.1, "speed_ms": stride_ms, "hr": 169.0},
-        {"lap": 4, "duration_s": 20, "distance_km": 0.1, "speed_ms": stride_ms, "hr": 170.0},
-        {"lap": 5, "duration_s": 20, "distance_km": 0.1, "speed_ms": stride_ms, "hr": 171.0},
-    ]
-    assert (
-        quality_distance_km(
-            easy_laps_with_strides,
-            title="Easy Aerobic Run + Strides",
-            distance_km=10.4,
-            lthr=172.0,
-            threshold_speed=3.509,
-        )
-        == 0.0
-    )
-    assert (
-        has_quality_kms(
-            easy_laps_with_strides,
-            title="Easy Aerobic Run + Strides",
-            distance_km=10.4,
-            lthr=172.0,
-            threshold_speed=3.509,
-        )
-        is False
-    )
-
-    threshold_run = _threshold_summary("thr_1", TODAY, pace_min_km=4.45, hr=171.0)
-    assert (
-        quality_distance_km(
-            threshold_run["laps"],
-            title=threshold_run["title"],
-            distance_km=threshold_run["distance_km"],
-            lthr=172.0,
-            threshold_speed=3.509,
-        )
-        == 6.0
-    )
-    assert (
-        has_quality_kms(
-            threshold_run["laps"],
-            title=threshold_run["title"],
-            distance_km=threshold_run["distance_km"],
-            lthr=172.0,
-            threshold_speed=3.509,
-        )
-        is True
-    )
-
-
-def test_analyze_workout_updates_firestore_projection_cache_only_when_run_has_quality_kms(runner):
-    # 1. Easy Zone 2 run with short strides (and no structured quality intervals):
-    # should NOT write race_projection_cache.
-    easy_workout = next(w for w in runner.workouts if w["title"] == "Easy Aerobic Run" and w["type"] == "completed")
-    orig_run_tp = runner.run_tp_tool
-
-    async def patched_tp(tool_context, name, **kw):
-        res = await orig_run_tp(tool_context, name, **kw)
-        if name == "tp_get_workout" and str(kw.get("workout_id")) == easy_workout["id"]:
-            payload = json.loads(res["content"][0]["text"])
-            payload["structured_workout"] = None
-            return {"content": [{"type": "text", "text": json.dumps(payload)}]}
-        return res
-
-    runner.run_tp_tool = patched_tp  # type: ignore[method-assign]
-    from running_coach.integrations.trainingpeaks import tp_calls
-
-    tp_calls.run_tp_tool = patched_tp  # type: ignore[assignment]
-    runner.analysis_overrides[easy_workout["id"]] = {
-        "lapData": [
-            {
-                "LapNumber": 1,
-                "LapName": "Easy",
-                "IsActive": True,
-                "TotalDistance": 9.8,
-                "TotalTimeSeconds": 3120,
-                "AverageHeartRate": 144,
-                "NormalizedSpeed": 1000.0 / (5.30 * 60.0),
-            },
-            {
-                "LapNumber": 2,
-                "LapName": "Stride",
-                "IsActive": True,
-                "TotalDistance": 0.1,
-                "TotalTimeSeconds": 20,
-                "AverageHeartRate": 168,
-                "NormalizedSpeed": 1000.0 / (3.30 * 60.0),
-            },
-        ],
-        "totals": {
-            "Avg heart rate": {"value": 144, "unit": "bpm"},
-            "Max heart rate": {"value": 168, "unit": "bpm"},
-            "NGP": {"value": 5.28, "unit": "min/km"},
-            "Pa:Hr": {"value": 2.1, "unit": "%"},
-            "Duration": {"value": 3140, "unit": "s"},
+def _profile(
+    goal: str = "Sub-21 5K",
+    *,
+    start_date: str = "2026-11-30",
+    race_date: str = "2027-02-07",
+    kind: str = "sub_goal",
+) -> dict:
+    if kind == "single":
+        return {
+            "firstname": "Cyrille",
+            "lastname": "Visser",
+            "training_goal": goal,
+            "goal_set_date": start_date,
+            "timeline": race_date,
+        }
+    return {
+        "firstname": "Cyrille",
+        "lastname": "Visser",
+        "goal_type": "plan",
+        "north_star": {
+            "goal": "Sub-3:20 Marathon",
+            "race_name": "London Marathon",
+            "race_date": "2028-04-23",
         },
-        "startTimestamp": f"{easy_workout['date']}T07:30:00",
-        "data_file": None,
+        "sub_goals": [
+            {
+                "goal": goal,
+                "race_name": "Target Race",
+                "start_date": start_date,
+                "race_date": race_date,
+                "planned": True,
+            }
+        ],
     }
-    ctx_easy = runner.ctx(user_id="cyrille_visser")
-    asyncio.run(analyze_workout(ctx_easy, date_str=easy_workout["date"]))
-    assert "cyrille_visser" not in runner.race_projection_cache
-
-    # 2. Quality session (Threshold 2 x 15'): updates race_projection_cache!
-    quality_workout = next(
-        w for w in runner.workouts
-        if w["title"] == "Threshold 2 x 15'" and w["type"] == "completed" and w["date"] != "2026-10-20"
-    )
-    ctx_quality = runner.ctx(user_id="cyrille_visser")
-    asyncio.run(analyze_workout(ctx_quality, date_str=quality_workout["date"]))
-
-    cached = runner.race_projection_cache.get("cyrille_visser")
-    assert cached is not None
-    assert cached["trigger"] == "workout_analysis"
-    assert cached["trigger_workout"]["workout_id"] == quality_workout["id"]
-    assert cached["trigger_workout"]["quality_km"] >= 6.0
-    assert cached["active_goal"]["kind"] == "sub_goal"
-    assert cached["active_goal"]["training_goal"] == "Sub-43 10K"
-    assert cached["active_goal"]["sub_goal_step"] == 2
-    assert cached["active_goal"]["sub_goal_total"] == 2
-    assert cached["projection"]["goal_label"] == "10K"
-    assert cached["north_star"]["goal_label"] == "Marathon"
-    assert cached["window_weeks"] == 12
 
 
-def test_check_in_report_project_quick_action_computes_and_caches_in_zero_llm_calls(runner, monkeypatch):
-    llm = RecordingLlm(model="fake")
-    llm.requests = []
-    monkeypatch.setattr(coaching_agent, "model", llm)
+def _run(
+    wid: str,
+    day: date,
+    title: str,
+    km: float,
+    pace_s: float = 340.0,
+    hr: float = 138.0,
+    *,
+    laps: list[dict] | None = None,
+    weather: dict | None = None,
+    context: dict | None = None,
+    ef: float | None = None,
+    kind: str = "easy",
+    tss: float = 50.0,
+) -> tuple[dict, dict]:
+    dur_s = round(km * pace_s)
+    w = {
+        "id": wid,
+        "date": day.isoformat(),
+        "sport": "Run",
+        "title": title,
+        "distance_actual_km": km,
+        "duration_actual": dur_s / 3600.0,
+        "tss_actual": tss,
+    }
+    s = {
+        "workout_id": wid,
+        "date": day.isoformat(),
+        "title": title,
+        "distance_km": km,
+        "duration_s": dur_s,
+        "ef": ef if ef is not None else round((60000.0 / pace_s) / hr, 4),
+        "avg_hr": hr,
+        "kind": kind,
+        "laps": laps
+        if laps is not None
+        else [{"duration_s": dur_s, "distance_km": km, "pace_s": pace_s, "ngp_s": pace_s, "hr": hr}],
+        "weather": weather or {},
+        "context": context or {},
+    }
+    return w, s
 
-    async def scenario():
-        r = InMemoryRunner(app=app)
-        session = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
-        parts = [
-            types.Part(text="Refresh race projection"),
-            types.Part(text=QUICK_ACTION_PART_PREFIX + json.dumps({"skill": "check-in-report:project"})),
+
+def _threshold_laps(reps: int, rep_km: float, pace_s: float = 260.0, hr: float = 166.0) -> list[dict]:
+    laps = [{"duration_s": 600.0, "distance_km": 1.7, "pace_s": 353.0, "ngp_s": 353.0, "hr": 130.0}]
+    for i in range(reps):
+        laps.append({
+            "duration_s": round(rep_km * pace_s, 1),
+            "distance_km": rep_km,
+            "pace_s": pace_s,
+            "ngp_s": pace_s,
+            "hr": hr,
+        })
+        if i + 1 < reps:
+            laps.append({"duration_s": 120.0, "distance_km": 0.25, "pace_s": 480.0, "ngp_s": 480.0, "hr": 148.0})
+    # Drifted cool-down should be trimmed cleanly.
+    laps.append({"duration_s": 600.0, "distance_km": 1.65, "pace_s": 364.0, "ngp_s": 364.0, "hr": 162.0})
+    return laps
+
+
+def _interval_laps(reps: int, rep_km: float, rep_pace_s: float = 240.0, ngp_s: float | None = None, hr: float = 162.0) -> list[dict]:
+    laps = [{"duration_s": 600.0, "distance_km": 1.7, "pace_s": 353.0, "ngp_s": 353.0, "hr": 128.0}]
+    # Include 20s strides that must never be counted as 5K interval reps.
+    for _ in range(3):
+        laps.append({"duration_s": 20.0, "distance_km": 0.08, "pace_s": 245.0, "ngp_s": 245.0, "hr": 142.0})
+        laps.append({"duration_s": 40.0, "distance_km": 0.11, "pace_s": 360.0, "ngp_s": 360.0, "hr": 144.0})
+    for i in range(reps):
+        laps.append({
+            "duration_s": round(rep_km * rep_pace_s, 1),
+            "distance_km": rep_km,
+            "pace_s": rep_pace_s,
+            "ngp_s": ngp_s if ngp_s is not None else rep_pace_s,
+            "hr": hr,
+        })
+        if i + 1 < reps:
+            laps.append({"duration_s": 90.0, "distance_km": 0.15, "pace_s": 600.0, "ngp_s": 600.0, "hr": 148.0})
+    laps.append({"duration_s": 600.0, "distance_km": 1.65, "pace_s": 364.0, "ngp_s": 364.0, "hr": 135.0})
+    return laps
+
+
+def _build_qualifying_5k_block(start_monday: date, n_weeks: int = 6, *, aero_hr: float = 140.0, thr_pace: float = 260.0) -> tuple[list[dict], list[dict]]:
+    workouts, summaries = [], []
+    seq = 0
+    for wk in range(n_weeks):
+        mon = start_monday + timedelta(weeks=wk)
+        items = [
+            _run(f"w{seq}", mon, "Easy Run", 11.0, pace_s=340.0, hr=aero_hr),
+            _run(
+                f"w{seq + 1}",
+                mon + timedelta(days=1),
+                "Intervals 6x400m",
+                12.0,
+                laps=_interval_laps(6, 0.4, 240.0, hr=162.0),
+                kind="quality",
+            ),
+            _run(
+                f"w{seq + 2}",
+                mon + timedelta(days=3),
+                "Threshold 2x3km",
+                12.0,
+                laps=_threshold_laps(2, 3.0, thr_pace, hr=166.0),
+                kind="quality",
+            ),
+            _run(f"w{seq + 3}", mon + timedelta(days=5), "Long Run", 16.0, pace_s=340.0, hr=aero_hr, kind="long"),
         ]
-        events = []
-        async for ev in r.run_async(
-            user_id="web_runner",
-            session_id=session.id,
-            state_delta={AUTH_EMAIL_STATE_KEY: EMAIL},
-            new_message=types.Content(role="user", parts=parts),
-        ):
-            events.append(ev)
-        return events
+        seq += 4
+        for w, s in items:
+            workouts.append(w)
+            summaries.append(s)
+    return workouts, summaries
 
-    events = asyncio.run(scenario())
-    assert llm.requests == []  # zero LLM calls
-    calls = [
-        p.function_call.name
-        for e in events if e.content
-        for p in e.content.parts or [] if p.function_call
-    ]
-    assert calls == ["refresh_race_projection"]
-    assert events[-1].actions.skip_summarization is True
+
+def test_goal_derived_targets_scale_with_goal_time():
+    t_5k_fast = resolve_category_targets("Sub-21 5K", "5K")
+    t_5k_slow = resolve_category_targets("Sub-30 5K", "5K")
+    assert t_5k_fast["weekly_km"] > t_5k_slow["weekly_km"]
+    assert t_5k_fast["long_run_km"] > t_5k_slow["long_run_km"]
+    assert t_5k_fast["weekly_km"] == 49
+    assert t_5k_fast["long_run_km"] == 15
+    assert t_5k_fast["consistency_runs_per_week"] == 4
+    assert "Sub-21 5K" in t_5k_fast["source"]
+
+    t_m_fast = resolve_category_targets("Sub-3:20 Marathon", "Marathon")
+    t_m_mid = resolve_category_targets("Sub-4:00 Marathon", "Marathon")
+    assert t_m_fast["weekly_km"] > t_m_mid["weekly_km"]
+    assert (t_m_fast["long_run_km"], t_m_fast["consistency_runs_per_week"]) == (31, 5)
+    assert (t_m_mid["long_run_km"], t_m_mid["consistency_runs_per_week"]) == (30, 4)
+    assert "Gordon 2017" in t_m_fast["source"]
+
+
+def test_six_by_400m_counts_for_5k_work_and_multi_rep_blocks_sum():
+    start = date(2026, 11, 30)
+    today = start + timedelta(weeks=6) - timedelta(days=1)
+    ws, ss = _build_qualifying_5k_block(start, n_weeks=6, thr_pace=260.0)
+    res = predict_race("5K", _profile("Sub-21 5K", start_date=start.isoformat()), ws, ss, None, SETTINGS, None, today)
+    assert res["status"] == "ready"
+    assert res["unlocked_by"] == "categories"
+    # Anchor: vLT2 = 1000/260 m/s -> 5K speed = 1.05 * vLT2 -> 5000 / speed = 1238 s.
+    assert 1235 <= res["estimate_s"] <= 1241
+    cats = {c["key"]: c for c in res["categories"]}
+    assert all(c["met"] for c in cats.values())
+    assert cats["specific"]["current"] >= 2
+
+    # 20s strides alone do NOT qualify 5K work.
+    stride_laps = [{"duration_s": 20.0, "distance_km": 0.08, "pace_s": 240.0, "ngp_s": 240.0, "hr": 165.0}] * 6
+    ws2, ss2 = [], []
+    for w, s in zip(ws, ss):
+        if "Intervals" in w["title"]:
+            s = {**s, "laps": stride_laps}
+        elif "Threshold" in w["title"]:
+            s = {**s, "laps": [{"duration_s": 2000.0, "distance_km": 5.8, "pace_s": 345.0, "ngp_s": 345.0, "hr": 135.0}]}
+        ws2.append(w)
+        ss2.append(s)
+    res2 = predict_race("5K", _profile("Sub-21 5K", start_date=start.isoformat()), ws2, ss2, None, SETTINGS, None, today)
+    assert res2["status"] == "insufficient_data"
+    assert res2["estimate_s"] is None
+    assert {c["key"]: c["met"] for c in res2["categories"]}["specific"] is False
+
+
+def test_hm_and_marathon_multi_rep_blocks_and_auto_lap_coalescing():
+    m_settings = _settings(172.0, 285.0)
+    start = date(2026, 9, 7)
+    today = start + timedelta(weeks=8) - timedelta(days=1)
+    ws, ss = [], []
+    seq = 0
+    for wk in range(8):
+        mon = start + timedelta(weeks=wk)
+        # 64 km/wk across 4 runs clears Sub-4:00 Marathon (60 km/wk, 4 runs/wk, 30 km LR).
+        # Use 1 km auto-laps inside a continuous 4 km threshold tempo to verify coalescing.
+        auto_thr = [{"duration_s": 285.0, "distance_km": 1.0, "pace_s": 285.0, "ngp_s": 285.0, "hr": 165.0}] * 4
+        if wk in (5, 6):
+            # 2x7 km @ MP 320 s/km (88% LTHR) inside a 30 km long run.
+            lr_laps = [
+                {"duration_s": 3500.0, "distance_km": 10.0, "pace_s": 350.0, "ngp_s": 350.0, "hr": 132.0},
+                {"duration_s": 2240.0, "distance_km": 7.0, "pace_s": 320.0, "ngp_s": 320.0, "hr": 151.0},
+                {"duration_s": 700.0, "distance_km": 2.0, "pace_s": 350.0, "ngp_s": 350.0, "hr": 146.0},
+                {"duration_s": 2240.0, "distance_km": 7.0, "pace_s": 320.0, "ngp_s": 320.0, "hr": 154.0},
+                {"duration_s": 1400.0, "distance_km": 4.0, "pace_s": 350.0, "ngp_s": 350.0, "hr": 152.0},
+            ]
+            lr_km = 30.0
+        else:
+            lr_laps = None
+            lr_km = 26.0
+        for item in (
+            _run(f"m{seq}", mon, "Easy", 12.0, pace_s=355.0, hr=135.0),
+            _run(f"m{seq + 1}", mon + timedelta(days=2), "Tempo", 12.0, laps=auto_thr if wk >= 2 else None, pace_s=355.0, hr=135.0, kind="quality"),
+            _run(f"m{seq + 2}", mon + timedelta(days=4), "Easy", 12.0, pace_s=355.0, hr=135.0),
+            _run(f"m{seq + 3}", mon + timedelta(days=6), "Long Run 2x7k", lr_km, laps=lr_laps, pace_s=355.0, hr=135.0, kind="long"),
+        ):
+            ws.append(item[0])
+            ss.append(item[1])
+        seq += 4
+
+    prof_400 = _profile("Sub-4:00 Marathon", start_date=start.isoformat(), race_date="2026-11-22", kind="single")
+    res_400 = predict_race("Marathon", prof_400, ws, ss, None, m_settings, None, today)
+    assert res_400["status"] == "ready"
+    # Direct anchor on 2x7 km MP blocks @ 320 s/km -> 42.195 * 320 = 13502 s.
+    assert abs(res_400["estimate_s"] - round(42.195 * 320.0)) <= 5
+
+    # Same training log stays locked against Sub-3:20 Marathon.
+    prof_320 = _profile("Sub-3:20 Marathon", start_date=start.isoformat(), race_date="2026-11-22", kind="single")
+    res_320 = predict_race("Marathon", prof_320, ws, ss, None, m_settings, None, today)
+    assert res_320["status"] == "insufficient_data"
+    assert res_320["estimate_s"] is None
+
+
+def test_each_category_independently_locks_and_only_same_distance_race_shortcuts():
+    start = date(2026, 11, 30)
+    today = start + timedelta(weeks=6) - timedelta(days=1)
+    ws, ss = _build_qualifying_5k_block(start, n_weeks=6)
+    prof = _profile("Sub-21 5K", start_date=start.isoformat())
+
+    # 1. Remove long-run height (split 16 km -> 12 km + extra easy 4 km same day? Use 12 km on Sat, 15 km? Keep <= 12 km).
+    ws_lr = [{**w, "distance_actual_km": 12.0} if w["title"] == "Long Run" else {**w, "distance_actual_km": w["distance_actual_km"] + 1.5} for w in ws]
+    ss_lr = [{**s, "distance_km": 12.0} if s["title"] == "Long Run" else {**s, "distance_km": s["distance_km"] + 1.5} for s in ss]
+    r_lr = predict_race("5K", prof, ws_lr, ss_lr, None, SETTINGS, None, today)
+    assert r_lr["status"] == "insufficient_data"
+    assert [c["key"] for c in r_lr["categories"] if not c["met"]] == ["long_run"]
+
+    # 2. Cross-distance 10K race does NOT unlock 5K (zero Riegel extrapolation).
+    w_10k, s_10k = _run("r10", today - timedelta(days=3), "Spring 10K Race", 10.0, pace_s=260.0, hr=172.0, kind="race")
+    r_cross = predict_race("5K", prof, [w_10k], [s_10k], None, SETTINGS, None, today)
+    assert r_cross["status"] == "insufficient_data"
+    assert r_cross["estimate_s"] is None
+
+    # 3. Direct same-distance 5K race unlocks immediately with exact elapsed time.
+    w_5k, s_5k = _run("r5", today - timedelta(days=3), "Parkrun 5K Race", 5.0, pace_s=255.0, hr=175.0, kind="race")
+    r_direct = predict_race("5K", prof, [w_5k], [s_5k], None, SETTINGS, None, today)
+    assert r_direct["status"] == "ready"
+    assert r_direct["unlocked_by"] == "direct_race"
+    assert r_direct["estimate_s"] == 1275
+
+
+def test_layoff_clips_window_at_ten_run_free_days_only():
+    today = date(2026, 12, 10)
+    eff_15, gap_15 = effective_window_start(
+        [date(2026, 11, 1), date(2026, 11, 17), date(2026, 11, 25), date(2026, 12, 3), date(2026, 12, 8)],
+        today,
+        42,
+    )
+    assert eff_15 == date(2026, 11, 17) and gap_15 == 15
+
+    eff_5, gap_5 = effective_window_start(
+        [date(2026, 11, 10), date(2026, 11, 16), date(2026, 11, 24), date(2026, 12, 2), date(2026, 12, 8)],
+        today,
+        42,
+    )
+    assert eff_5 == today - timedelta(days=41) and gap_5 is None
+
+
+def test_asymmetric_weekly_ef_progression_and_confounder_holds():
+    start = date(2026, 10, 5)
+    ws, ss = _build_qualifying_5k_block(start, n_weeks=6, aero_hr=142.0, thr_pace=260.0)
+
+    def add_week(wk_idx: int, hr: float, *, weather: dict | None = None) -> None:
+        mon = start + timedelta(weeks=wk_idx)
+        for d_off, title, km in ((0, "Easy Run", 12.0), (1, "Easy Run", 12.0), (5, "Long Run", 16.0)):
+            w, s = _run(f"extra_{wk_idx}_{d_off}", mon + timedelta(days=d_off), title, km, pace_s=340.0, hr=hr, weather=weather)
+            ws.append(w)
+            ss.append(s)
+        # Alternate keeping a threshold & 6x400m run inside the rolling 6-week window (matched HR keeps EF delta driven by aerobic runs).
+        if wk_idx % 2 == 0:
+            w, s = _run(f"extra_{wk_idx}_q", mon + timedelta(days=3), "Threshold 2x3km", 12.0, laps=_threshold_laps(2, 3.0, 260.0, hr=166.0), kind="quality", weather=weather)
+        else:
+            w, s = _run(f"extra_{wk_idx}_q", mon + timedelta(days=3), "Intervals 6x400m", 12.0, laps=_interval_laps(6, 0.4, 240.0, hr=162.0), kind="quality", weather=weather)
+        ws.append(w)
+        ss.append(s)
+
+    # W7: cleaner aerobic HR (139 vs 142 -> ~+2.2% EF) -> improves.
+    add_week(6, 139.0)
+    # W8: windy worse week (146 bpm, 24 km/h wind) -> held flat, baseline untouched.
+    add_week(7, 146.0, weather={"wind_kmh": 24.0})
+    # W9: return to 139 bpm -> stays equal to W7 (no false bounce gain).
+    add_week(8, 139.0)
+    # W10: 1st unconfounded build dip (144 bpm) -> held flat.
+    add_week(9, 144.0)
+    # W11: 2nd consecutive unconfounded build dip (144 bpm) -> steps slower (clamped <= 3%).
+    add_week(10, 144.0)
+    # W12: warm confounded dip (148 bpm, feels_like 24 C) -> held flat.
+    add_week(11, 148.0, weather={"feels_like_c": 24.0})
+
+    today = start + timedelta(weeks=12) - timedelta(days=1)
+    prof = _profile("Sub-21 5K", start_date=start.isoformat(), race_date="2027-02-07")
+    res = predict_race("5K", prof, ws, ss, None, SETTINGS, None, today)
+    by_wk = {p["week_label"]: p for p in res["timeline"]}
+
+    assert by_wk["W6"]["estimate_s"] is not None
+    assert by_wk["W7"]["estimate_s"] < by_wk["W6"]["estimate_s"]
+    assert by_wk["W8"]["estimate_s"] == by_wk["W7"]["estimate_s"] and by_wk["W8"]["held"] is True
+    assert "windy" in by_wk["W8"]["status"]
+    assert by_wk["W9"]["estimate_s"] == by_wk["W7"]["estimate_s"]
+    assert by_wk["W10"]["estimate_s"] == by_wk["W9"]["estimate_s"] and by_wk["W10"]["held"] is True
+    assert by_wk["W11"]["estimate_s"] > by_wk["W10"]["estimate_s"]
+    assert by_wk["W12"]["estimate_s"] == by_wk["W11"]["estimate_s"] and by_wk["W12"]["held"] is True
+
+
+def test_taper_lock_guard_keeps_unlocked_prediction_through_low_volume_taper():
+    start = date(2026, 11, 30)
+    race = date(2027, 1, 24)  # 8-week single-goal 5K -> W8 is taper week.
+    ws, ss = _build_qualifying_5k_block(start, n_weeks=6, aero_hr=142.0)
+    # W7 stays high volume so W7 is unlocked; W8 (taper) cuts volume sharply AND drops HR (fresher).
+    w7_mon = start + timedelta(weeks=6)
+    for i in range(4):
+        w, s = _run(f"w7_{i}", w7_mon + timedelta(days=i), "Easy Run", 14.0, pace_s=340.0, hr=142.0)
+        ws.append(w)
+        ss.append(s)
+    # W8 race week: only 2 short shakeouts (8 km total) so rolling 6-wk volume drops below 49 km/wk.
+    w8_mon = start + timedelta(weeks=7)
+    for i in range(2):
+        w, s = _run(f"w8_{i}", w8_mon + timedelta(days=i * 2), "Shakeout", 4.0, pace_s=340.0, hr=139.0)
+        ws.append(w)
+        ss.append(s)
+
+    prof = _profile("Sub-21 5K", start_date=start.isoformat(), race_date=race.isoformat(), kind="single")
+    res = predict_race("5K", prof, ws, ss, None, SETTINGS, None, race - timedelta(days=1))
+    by_wk = {p["week_label"]: p for p in res["timeline"]}
+    assert by_wk["W8"]["is_taper"] is True
+    assert res["status"] == "ready"
+    assert by_wk["W8"]["estimate_s"] < by_wk["W7"]["estimate_s"]
+
+
+def test_short_interval_uses_raw_pace_ignoring_corrupt_ngp_and_cache_v3_omits_riegel():
+    start = date(2026, 11, 30)
+    today = start + timedelta(days=10)
+    w, s = _run(
+        "iv1",
+        start + timedelta(days=8),
+        "Intervals 6x600m",
+        9.0,
+        laps=_interval_laps(6, 0.6, rep_pace_s=253.0, ngp_s=315.0, hr=160.0),
+        kind="quality",
+    )
+    prof = _profile("Sub-21 5K", start_date=start.isoformat(), race_date="2027-02-07")
+    pred = predict_race("5K", prof, [w], [s], None, SETTINGS, None, today)
+    # Expected EF from raw 253 s/km @ 160 bpm is (60000/253)/160 = 1.482, NOT ~1.190 from spiked NGP 315.
+    assert pred["sessions_audit"][0]["ef"] == 1.482
+    assert pred["status"] == "insufficient_data"
+    assert pred["timeline"][0]["week_start"] == "2026-11-30"
+    assert pred["timeline"][-1]["week_end"] == "2027-02-07"
+    assert pred["timeline"][-1]["is_taper"] is True
+
+    doc = build_race_projection_cache_doc(
+        prof,
+        {"goal_label": "5K", "status": pred["status"], "projection": pred},
+        today,
+        trigger="manual_refresh",
+    )
+    assert doc is not None
+    assert doc["version"] == RACE_PROJECTION_SCHEMA_VERSION == 3
+    assert doc["status"] == "insufficient_data"
+    assert doc["projection"]["met_count"] == pred["met_count"]
+    assert "equivalent_s" not in doc["north_star"]
+    assert "gap_s" not in doc["north_star"]
+
+
+def test_refresh_race_projection_tool_writes_v3_doc(runner):
+    ctx = runner.ctx()
+    raw = asyncio.run(refresh_race_projection(ctx))
+    parsed = json.loads(raw)
+    assert parsed["status"] in ("ready", "insufficient_data")
     cached = runner.race_projection_cache.get("cyrille_visser")
     assert cached is not None
-    assert cached["trigger"] == "manual_refresh"
-    assert cached["goal_key"] == "sub_goal:sub-43 10k:2027-02-14"
-
-
-def test_no_goal_profile_states_and_active_race_goal_resolution():
-    no_goal_profile = {"firstname": "Cyrille", "lastname": "Visser", "email": EMAIL, "goal_type": "none"}
-    assert needs_onboarding(no_goal_profile) is False
-    assert needs_onboarding({**no_goal_profile, "onboarding_pending": True}) is True
-
-    _, label_none, status_none = active_race_goal(no_goal_profile, TODAY)
-    assert status_none == "no_goal" and label_none is None
-    assert "Goal: not set" in build_profile_context(no_goal_profile, TODAY)
-
-    # Active multi-stage plan resolves to the upcoming sub-goal ("Sub-43 10K"):
-    block_plan, label_plan, status_plan = active_race_goal(PLAN_PROFILE, TODAY)
-    assert status_plan == "ok" and label_plan == "10K"
-    assert block_plan["training_goal"] == "Sub-43 10K"
-    assert goal_key(block_plan) == "sub_goal:sub-43 10k:2027-02-14"
-
-    # Past final race resolves to "race_passed":
-    past_single = {**SINGLE_PROFILE, "timeline": "2026-10-01"}
-    _, _, status_past = active_race_goal(past_single, TODAY)
-    assert status_past == "race_passed"
-
-    # Non-distance goal text resolves to "non_race_goal":
-    fitness_goal = copy.deepcopy(SINGLE_PROFILE)
-    fitness_goal["training_goal"] = "Run consistently 4x per week"
-    _, _, status_non_race = active_race_goal(fitness_goal, TODAY)
-    assert status_non_race == "non_race_goal"
+    assert cached["version"] == 3
+    assert "equivalent_s" not in (cached.get("north_star") or {})

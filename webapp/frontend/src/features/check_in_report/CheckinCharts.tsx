@@ -28,9 +28,11 @@ export default function CheckinCharts({ pmc, weeks }: CheckinChartsProps) {
 
   const weekData = weeks.map((w) => ({
     ...w,
-    label: w.date_range
-      ? w.date_range.split("–")[0].trim()
-      : formatChartTickDate(w.week),
+    label: w.week
+      ? formatChartTickDate(w.week)
+      : w.date_range
+        ? w.date_range.split(/[–-]/)[0].trim()
+        : "",
   }));
 
   if (pmcData.length === 0 && weekData.length === 0) {
@@ -47,7 +49,7 @@ export default function CheckinCharts({ pmc, weeks }: CheckinChartsProps) {
                 Fitness · Fatigue · Form (PMC)
               </h4>
               <p className="text-xs text-slate-500">
-                90-day CTL progression vs acute load & freshness
+                {pmcData.length}-day CTL progression vs acute load & freshness
               </p>
             </div>
             <div className="flex items-center gap-3 text-xs font-medium text-slate-600">
@@ -195,7 +197,11 @@ export default function CheckinCharts({ pmc, weeks }: CheckinChartsProps) {
                     const detail = row
                       ? ` · ${row.tss} TSS (${row.easy} easy / ${row.quality} quality)`
                       : "";
-                    return [`${value}${suffix}${detail}`, "Volume"];
+                    const efDetail =
+                      row?.aerobic_ef != null
+                        ? ` · EF ${row.aerobic_ef.toFixed(2)}${row.ef_confounded ? `* (${row.ef_confound_reason})` : ""}`
+                        : "";
+                    return [`${value}${suffix}${detail}${efDetail}`, "Volume"];
                   }}
                 />
                 <Bar

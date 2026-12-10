@@ -14,7 +14,7 @@ from ...shared.goal_plan import (
     north_star,
     race_day,
 )
-from ...shared.race_equivalents import format_gap, goal_target_s, north_star_equivalent
+from ...shared.race_equivalents import format_gap, goal_target_s
 from ...shared.units import as_float, format_seconds_hms
 
 
@@ -28,21 +28,12 @@ def _block_details(block: dict) -> str:
     return ""
 
 
-def _equiv_target(goal: Optional[str], ns_goal: Optional[str]) -> str:
-    target_s = goal_target_s(goal)
-    if not target_s:
-        return ""
-    equiv = north_star_equivalent(target_s, goal, ns_goal)
-    return f"->{format_seconds_hms(equiv)}" if equiv else format_seconds_hms(target_s)
-
-
-def _result_clause(result_s: Optional[float], goal: Optional[str], ns_goal: Optional[str], ns_target_s: Optional[float]) -> str:
+def _result_clause(result_s: Optional[float], goal: Optional[str]) -> str:
     if not result_s:
         return ""
-    equiv = north_star_equivalent(result_s, goal, ns_goal)
-    rendered = f"{format_seconds_hms(result_s)}->{format_seconds_hms(equiv)}" if equiv else format_seconds_hms(result_s)
-    gap = format_gap(equiv - ns_target_s) if equiv and ns_target_s else ""
-    return f"result {rendered}" + (f" ({gap})" if gap else "")
+    target_s = goal_target_s(goal)
+    gap = format_gap(result_s - target_s) if target_s else ""
+    return f"result {format_seconds_hms(result_s)}" + (f" ({gap})" if gap else "")
 
 
 def _unplanned_tag(nxt: Optional[dict], block: dict) -> Optional[str]:
@@ -63,11 +54,10 @@ def format_goal_plan(profile: Optional[dict], today: Optional[date] = None) -> s
     current = current_goal(profile, today)
     nxt = next_unplanned_goal(profile, today)
     ns_goal = ns["training_goal"]
-    ns_target_s = goal_target_s(ns_goal)
     ns_race = race_day(ns)
 
     _, (lo, hi) = resolve_target_peak_ctl(ns_goal)
-    header_meta = ["equiv->NS", f"NS peak CTL {lo:.0f}-{hi:.0f}"]
+    header_meta = [f"NS peak CTL {lo:.0f}-{hi:.0f}"]
     if current["before_start"] and current.get("goal_set_date"):
         header_meta.append(f"recovery until {current['goal_set_date']}")
     lines = [f"GOAL PLAN ({'; '.join(header_meta)}):"]
@@ -122,12 +112,9 @@ def format_goal_plan(profile: Optional[dict], today: Optional[date] = None) -> s
         parts = [f"- {b['training_goal']}{_block_details(b)}: {window}"]
         if tags:
             parts.append(", ".join(tags))
-        equiv = _equiv_target(b["training_goal"], ns_goal)
-        if equiv:
-            parts.append(equiv)
         result_s = as_float((b["result"] or {}).get("time_s"))
         if result_s:
-            parts.append(_result_clause(result_s, b["training_goal"], ns_goal, ns_target_s))
+            parts.append(_result_clause(result_s, b["training_goal"]))
         elif is_past:
             parts.append("result missing: ask runner")
         lines.append(" | ".join(parts))

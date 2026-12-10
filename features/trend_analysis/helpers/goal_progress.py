@@ -1,21 +1,20 @@
 """Progress toward the current goal and the north star for the trend report.
 
-Feeds the header projection, the four goal-progress charts (fitness vs CTL band, implied race time,
-north-star milestones, long-run & volume readiness) and the goal context the coach reasons over. Long runs
-and weekly volume have no computed target path: the coach reasons them from measured history and load capacity.
+Feeds the header prediction, the goal-progress charts (fitness vs CTL band, long-run & volume
+readiness) and the goal context the coach reasons over. Long runs and weekly volume have no
+computed target path: the coach reasons them from measured history and load capacity.
 """
 
 import math
 from datetime import date, timedelta
 from typing import Any, Optional
 
-from ....shared.goal_distance import DISTANCE_PROFILES, resolve_goal_distance, resolve_target_peak_ctl
-from ....shared.goal_plan import KIND_NORTH_STAR, KIND_SUB_GOAL, blocks, current_goal, north_star, race_day
-from ....shared.goal_projection.race_projection import format_projection_evidence
-from ....shared.race_equivalents import format_gap, goal_target_s, north_star_equivalent
+from ....shared.goal_distance import resolve_goal_distance, resolve_target_peak_ctl
+from ....shared.goal_plan import current_goal, north_star, race_day
+from ....shared.goal_projection.predictor import format_prediction_evidence
+from ....shared.race_equivalents import format_gap, goal_target_s
 from ....shared.units import as_float, format_seconds_hms
 
-IMPLIED_TIER = "moderate"           # threshold -> race speed ratio used for the implied race-time chart
 MAX_PLAN_WEEKS = 26                 # cap on the projected CTL ramp drawn into the future
 
 
@@ -32,33 +31,21 @@ def _weeks_to(day: Optional[date], today: date) -> Optional[float]:
     return round(max(0, (day - today).days) / 7, 1) if day else None
 
 
-def implied_time_s(lt2_pace_s: Optional[float], label: Optional[str]) -> Optional[float]:
-    """Finish time over `label`'s distance implied by a threshold (LT2) pace, via the distance ratio."""
-    prof = DISTANCE_PROFILES.get(label or "")
-    if not prof or not lt2_pace_s:
-        return None
-    return prof["km"] * lt2_pace_s / prof["ratios"][IMPLIED_TIER]
-
-
 def _projection(race_projection: Optional[dict]) -> Optional[dict]:
     proj = (race_projection or {}).get("projection")
     if not isinstance(proj, dict):
         return None
-    rng = proj.get("range_s")
+    est_s = _round(proj.get("estimate_s"))
     return {
-        "today_s": _round(proj.get("today_s")),
-        "race_day_s": _round(proj.get("race_day_s")),
+        "status": "ready" if est_s is not None else "insufficient_data",
+        "estimate_s": est_s,
         "goal_s": _round(proj.get("goal_s")),
         "gap_s": _round(proj.get("gap_s")),
-        "range_s": [round(rng[0]), round(rng[1])] if isinstance(rng, (list, tuple)) and len(rng) == 2 else None,
-        "confidence": proj.get("confidence"),
-        "stale": bool(proj.get("stale")),
-        # Evidence facts for the coach's goal-context line (format_projection_evidence).
-        "signals": proj.get("signals"),
-        "n_signals": proj.get("n_signals"),
-        "newest_evidence_days": proj.get("newest_evidence_days"),
-        "newest_before_block": bool(proj.get("newest_before_block")),
-        "spread_pct": proj.get("spread_pct"),
+        "met_count": int(proj.get("met_count") or 0),
+        "total_categories": int(proj.get("total_categories") or 5),
+        "anchor_summary": proj.get("anchor_summary"),
+        "effort_summary": proj.get("effort_summary"),
+        "layoff_days": _round(proj.get("layoff_days")),
     }
 
 
@@ -116,32 +103,7 @@ def goal_progress(
         return {"goal": goal_payload, "north_star": None}
     ns_goal = ns["training_goal"]
     ns_target = goal_target_s(ns_goal)
-    race_day_s = (projection or {}).get("race_day_s")
-    if goal.get("kind") == KIND_NORTH_STAR:
-        equiv = race_day_s
-    else:
-        equiv = north_star_equivalent(race_day_s, goal.get("training_goal"), ns_goal)
     _, ns_range = resolve_target_peak_ctl(ns_goal)
-
-    milestones = []
-    for b in blocks(profile):
-        if b["kind"] != KIND_SUB_GOAL:
-            continue
-        r_day = race_day(b)
-        if goal.get("kind") == KIND_SUB_GOAL and b["index"] == goal.get("index"):
-            status = "active"
-        elif r_day and r_day < today:
-            status = "done"
-        else:
-            status = "upcoming"
-        result_s = as_float((b.get("result") or {}).get("time_s"))
-        milestones.append({
-            "training_goal": b["training_goal"],
-            "race_date": _iso(r_day),
-            "status": status,
-            "target_equiv_s": _round(north_star_equivalent(goal_target_s(b["training_goal"]), b["training_goal"], ns_goal)),
-            "result_equiv_s": _round(north_star_equivalent(result_s, b["training_goal"], ns_goal)),
-        })
 
     ns_payload = {
         "training_goal": ns_goal,
@@ -150,18 +112,15 @@ def goal_progress(
         "race_date": _iso(race_day(ns)),
         "weeks_to_race": _weeks_to(race_day(ns), today),
         "target_s": _round(ns_target),
-        "equivalent_s": _round(equiv),
-        "gap_s": _round(equiv - ns_target) if equiv and ns_target else None,
         "ctl_range": list(ns_range),
-        "milestones": milestones,
     }
     return {"goal": goal_payload, "north_star": ns_payload}
 
 
 def format_goal_context(progress: dict, profile: dict) -> str:
-    """Goal context for the coach: projection, CTL trajectory and the north-star mapping.
+    """Goal context for the coach: active-goal prediction, CTL trajectory and north-star target.
 
-    The goal-plan table (sub goals, results, equivalents) is in the coach instruction on every
+    The goal-plan table (sub goals and saved race results) is in the coach instruction on every
     call, so it is referenced here rather than repeated.
     """
     g, ns = progress["goal"], progress["north_star"]
@@ -176,17 +135,21 @@ def format_goal_context(progress: dict, profile: dict) -> str:
     when = " (upcoming block, not started yet)" if g.get("before_start") else ""
     lines.append(f"- Current block{when}: {g['training_goal']}, race {g.get('race_date') or 'date not set'}{weeks}.")
     p = g.get("projection")
-    if p and p.get("race_day_s"):
-        rng = f"; range {format_seconds_hms(p['range_s'][0])}-{format_seconds_hms(p['range_s'][1])}" if p.get("range_s") else ""
+    if p and p.get("estimate_s"):
         gap = f"; gap {format_gap(p['gap_s'])}" if p.get("gap_s") is not None else ""
-        evidence = format_projection_evidence(p)
+        evidence = format_prediction_evidence(p)
         lines.append(
-            f"- Goal projection ({g['label']}): today {format_seconds_hms(p['today_s'])} -> race day "
-            f"{format_seconds_hms(p['race_day_s'])}; goal {format_seconds_hms(g.get('goal_s'))}{gap}{rng}"
+            f"- Goal prediction ({g['label']}): {format_seconds_hms(p['estimate_s'])}; "
+            f"goal {format_seconds_hms(g.get('goal_s'))}{gap}"
             f"{'; ' + evidence if evidence else ''}."
         )
+    elif p:
+        lines.append(
+            f"- Goal prediction ({g['label']}): building evidence "
+            f"({p.get('met_count', 0)}/{p.get('total_categories', 5)} categories met)."
+        )
     else:
-        lines.append("- Goal projection: insufficient recent run data.")
+        lines.append("- Goal prediction: building evidence (insufficient recent run data).")
     c = g["ctl"]
     if c.get("current") is not None:
         ramp_val = c.get("required_ramp")
@@ -202,13 +165,9 @@ def format_goal_context(progress: dict, profile: dict) -> str:
         )
     if ns:
         ns_weeks = f", {ns['weeks_to_race']:.0f} weeks away" if ns.get("weeks_to_race") is not None else ""
-        equiv = (f"; current projection's north-star equivalent {format_seconds_hms(ns['equivalent_s'])} "
-                 f"(gap {format_gap(ns['gap_s'])})" if ns.get("equivalent_s") else "")
-        caveat = (" Riegel equivalents from short races are optimistic for the marathon without "
-                  "marathon-specific volume." if ns.get("label") == "Marathon" and g.get("kind") != KIND_NORTH_STAR else "")
         lines.append(
             f"- North star: {ns['training_goal']}, race {ns.get('race_date')}{ns_weeks}; target "
-            f"{format_seconds_hms(ns.get('target_s'))}{equiv}; north-star peak-CTL range "
-            f"{ns['ctl_range'][0]:.0f}-{ns['ctl_range'][1]:.0f}.{caveat}"
+            f"{format_seconds_hms(ns.get('target_s'))}; north-star peak-CTL range "
+            f"{ns['ctl_range'][0]:.0f}-{ns['ctl_range'][1]:.0f}."
         )
     return "\n".join(lines)

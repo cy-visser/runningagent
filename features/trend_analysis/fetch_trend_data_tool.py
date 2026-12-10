@@ -9,12 +9,12 @@ from google.adk.tools import FunctionTool, ToolContext
 from ...integrations import firestore, package_paths
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.athlete_settings import extract_hr_zones, extract_thresholds
-from ...shared.dates import get_today_date, iso_date
+from ...shared.dates import get_today_date, iso_date, parse_date
 from ...shared.goal_distance import resolve_goal_distance
 from ...shared.goal_plan import current_goal
 from ...shared.goal_projection.goal_trajectory import summarize_fitness
 from ...shared.goal_projection.projection_cache import save_projection_to_cache
-from ...shared.goal_projection.race_projection import build_goal_projection
+from ...shared.goal_projection.predictor import build_goal_prediction, effective_window_start
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.running_dynamics import (
@@ -36,6 +36,7 @@ from .helpers.load_capacity import (
     capacity_outlook,
     format_levels_table,
     format_outlook,
+    goal_volume_targets,
     ratio_vs_next_hrv,
     volume_levels,
 )
@@ -197,14 +198,22 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     goal_label = resolve_goal_distance(current_goal(profile, today)["training_goal"])
     zones = extract_hr_zones(raw["athlete settings"])
     lthr = thresholds.get("lthr")
+    threshold_speed = thresholds.get("threshold_speed")
     lt1_hr = zones[1]["max"] if len(zones) >= 2 else None          # LT1 = top of TP HR zone 2
     ref_speed = reference_easy_speed(records)
     rows = add_load_ratio(weekly_rows(records, daily_pmc, dated_metrics, start, today, unrecorded,
                                       goal_label=goal_label, lthr=lthr, lt1_hr=lt1_hr,
-                                      ref_speed_ms=ref_speed))
-    progress = progress_summary(rows, goal_label)
+                                      ref_speed_ms=ref_speed, threshold_speed=threshold_speed))
+    run_dates = [
+        d for r in records
+        if str(r.get("sport") or "").lower() in RUN_SPORTS and (d := parse_date(r.get("date"))) is not None
+    ]
+    layoff_info = effective_window_start(run_dates, today, (today - start).days + 1)
+    progress, progress_basis = progress_summary(rows, goal_label, layoff_info=layoff_info)
     levels = volume_levels(rows)
-    outlook = capacity_outlook(rows, levels)
+    proven_km = max((lv["level"] for lv in levels if lv["proven"]), default=None)
+    targets_km = goal_volume_targets(profile, today, proven_km, median_speed_ms=ref_speed)
+    outlook = capacity_outlook(rows, levels, targets=targets_km)
     rho, n_pairs = ratio_vs_next_hrv(rows)
     pacing = analyse_pacing(records, thresholds, zones, today)
     patterns = training_patterns(rows)
@@ -223,7 +232,7 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     # Goal / north-star progress: the same evidence-based projection as the check-in (cache-first).
     fitness = summarize_fitness(raw["fitness PMC"], profile, today)
     try:
-        race_projection = await build_goal_projection(
+        race_projection = await build_goal_prediction(
             tool_context, goal_label, profile, raw["workouts"] or [], fitness,
             raw["athlete settings"], dated_metrics, today, training_records=records,
         )
@@ -236,13 +245,14 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     # The report renders charts and tables from this payload; the coach only writes recommendations.
     tool_context.state[TREND_REPORT_STATE_KEY] = trend_report_data(
         start, today, rows, progress, levels, outlook, key_run_label=key_run_label(goal_label),
-        goal_progress=goal, paces=pacing.get("paces"), dynamics=dynamics_summary,
+        goal_progress=goal, paces=pacing.get("paces"), paces_note=pacing.get("paces_note"),
+        progress_basis=progress_basis, dynamics=dynamics_summary,
     )
 
-    progress_table = format_progress_table(progress)
+    progress_table = format_progress_table(progress, progress_basis)
     if progress_table and pacing.get("lthr_check"):
-        progress_table += ("\n\n_Pace @ LT2 uses the TrainingPeaks LTHR; see the LTHR check line for the "
-                           "sustained-effort evidence._")
+        progress_table += ("\n\n_LT1/LT2 are strictly interpolated within observed calm/cool HR ranges "
+                           "(no extrapolation); see the LTHR check line for sustained-effort evidence._")
     tables = "\n\n".join(t for t in (
         progress_table, format_levels_table(levels), format_pacing_tables(pacing)
     ) if t)

@@ -137,12 +137,12 @@ export const BUILD_PLAN_ACTION: QuickAction = { skill: "plan-builder:intake" };
 export function racePredictorSubtitle(summary: ProfileSummary | null | undefined): string {
   const goal = summary?.active_goal?.trim();
   if (!goal || summary?.goal_type === "none" || summary?.has_active_race_goal === false) {
-    return "Set a race goal in Profile to unlock your 12-week projection";
+    return "Set a race goal in Profile to unlock your race prediction";
   }
   if (summary?.active_goal_kind === "sub_goal") {
-    return `Projected time for ${goal} · last 12 weeks of key sessions`;
+    return `Evidence-based prediction for ${goal} · every run counts`;
   }
-  return `Projected finish time for ${goal} · last 12 weeks of key sessions`;
+  return `Evidence-based finish prediction for ${goal} · every run counts`;
 }
 
 interface DashboardProps {

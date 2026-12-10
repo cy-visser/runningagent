@@ -67,7 +67,7 @@ def test_no_completed_workout_is_a_coded_reply_that_ends_the_turn(runner):
 
 
 def test_structured_deduplication_non_race_goal_omission_and_indoor_weather_skip(runner):
-    # 1. Sub-goal race day (2026-10-20) keeps the race result + north-star equivalent line, compact Repeated blocks,
+    # 1. Sub-goal race day (2026-10-20) keeps the race result line (no Riegel north-star equivalent), compact Repeated blocks,
     #    and human-readable block names (never internal B1/B2/B3 builder indices).
     race_out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-20"))
     assert "**Sub-goal race (Sub-21 5K):**" in race_out

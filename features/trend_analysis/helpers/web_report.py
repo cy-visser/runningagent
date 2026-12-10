@@ -8,7 +8,6 @@ from ....shared.web_report_payload import (
     iso_or_none as _iso,
     round_or_none as _opt_round,
 )
-from .goal_progress import implied_time_s
 
 TREND_REPORT_STATE_KEY = "trend_report_data"
 
@@ -52,16 +51,17 @@ def trend_report_data(
     key_run_label: Optional[str] = None,
     goal_progress: Optional[dict[str, Any]] = None,
     paces: Optional[list[tuple[str, str]]] = None,
+    paces_note: Optional[str] = None,
+    progress_basis: Optional[dict[str, Any]] = None,
     dynamics: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Structured long-horizon trend payload (`trend_report_data`) stored in session state."""
     gp = goal_progress or {}
-    goal_label = (gp.get("goal") or {}).get("label")
-    ns_label = (gp.get("north_star") or {}).get("label")
     weeks_payload = [
         {
             "week": _iso(r.get("week")),
             "complete": bool(r.get("complete")),
+            "is_layoff": bool(r.get("is_layoff")),
             "km": _opt_round(r.get("km"), 1) or 0.0,
             "tss": _opt_round(r.get("tss"), 1) or 0.0,
             "runs": int(r.get("runs") or 0),
@@ -74,13 +74,12 @@ def trend_report_data(
             "rhr": _opt_round(r.get("rhr"), 1),
             "rhr_delta": _opt_round(r.get("rhr_delta"), 1),
             "sleep_h": _opt_round(r.get("sleep_h"), 2),
+            "aerobic_ef": _opt_round(r.get("aerobic_ef"), 3),
+            "ef_confounded": bool(r.get("ef_confounded")),
+            "ef_confound_reason": r.get("ef_confound_reason"),
             "lt1_pace_s": _opt_round(r.get("lt1_pace_s"), 0),
             "lt2_pace_s": _opt_round(r.get("lt2_pace_s"), 0),
-            "lt2_extrapolated": bool(r.get("lt2_extrapolated")),
             "key_decoupling": _opt_round(r.get("key_decoupling"), 1),
-            # Finish times implied by the week's LT2 pace (threshold-based proxy for the race-time chart).
-            "implied_goal_s": _opt_round(implied_time_s(r.get("lt2_pace_s"), goal_label), 0),
-            "implied_ns_s": _opt_round(implied_time_s(r.get("lt2_pace_s"), ns_label), 0) if ns_label else None,
             "rd_gct_ms": _opt_round(r.get("rd_gct_ms"), 1),
             "rd_vert_ratio_pct": _opt_round(r.get("rd_vert_ratio_pct"), 2),
             "rd_vert_osc_cm": _opt_round(r.get("rd_vert_osc_cm"), 2),
@@ -100,7 +99,7 @@ def trend_report_data(
             "best": p.get("best"),
             "change": p.get("change"),
             "arrow": p.get("arrow"),
-            "verdict": p.get("verdict"),
+            "higher_is_better": bool(p.get("higher_is_better")),
         }
         for p in (progress or [])
     ]
@@ -139,11 +138,13 @@ def trend_report_data(
         "window": {"start": _iso(start), "end": _iso(today)},
         "weeks": weeks_payload,
         "progress": progress_payload,
+        "progress_basis": progress_basis,
         "levels": levels_payload,
         "outlook": outlook_payload,
         "key_run_label": key_run_label,
         "goal": gp.get("goal"),
         "north_star": gp.get("north_star"),
         "paces": [{"name": name, "pace": pace} for name, pace in (paces or [])],
+        "paces_note": paces_note,
         "dynamics": _build_dynamics_payload(dynamics),
     }

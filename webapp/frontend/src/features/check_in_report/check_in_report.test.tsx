@@ -83,12 +83,15 @@ describe("check-in report feature", () => {
     expect(screen.getByText("61.4")).toBeInTheDocument();
     expect(screen.getByText("0:36 ahead of goal")).toBeInTheDocument();
 
-    // Projection drivers come from the payload; the coach text holds only the judgement sections.
-    expect(screen.getByText("Projection Drivers")).toBeInTheDocument();
+    // Projection evidence comes from the payload; the coach text holds only the judgement sections.
+    expect(screen.getByText("Prediction Evidence")).toBeInTheDocument();
+    expect(screen.getByText("Observed LT Paces")).toBeInTheDocument();
+    expect(screen.getByText("+0.8 CTL/wk needed")).toBeInTheDocument();
+    expect(screen.queryByText(/⚠️/)).not.toBeInTheDocument();
     expect(screen.getByText("Running Form & Dynamics")).toBeInTheDocument();
     expect(screen.getByText("1/4 runs late-run fade")).toBeInTheDocument();
-    expect(screen.getByText("Threshold anchor")).toBeInTheDocument();
-    expect(screen.getByText("ratio 1.0")).toBeInTheDocument();
+    expect(screen.getByText("Anchor")).toBeInTheDocument();
+    expect(screen.getByText("Effort trend")).toBeInTheDocument();
     expect(screen.queryByText(/Check-In Overview/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Metrics Progress/i)).not.toBeInTheDocument();
 
@@ -99,5 +102,52 @@ describe("check-in report feature", () => {
     fireEvent.click(goalToggle);
     expect(goalToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText(/leaves a 36 s buffer/i)).toBeInTheDocument();
+  });
+
+  it("shows honest LT empty states and falls back to Aerobic Efficiency when LT is absent", () => {
+    const { rerender } = render(
+      <CheckinReport
+        data={{
+          ...DEMO_CHECKIN_DATA,
+          layoff: { days: 15, resumed: "2026-11-17" },
+          lt: {
+            lt1_pace_s: 327,
+            lt2_pace_s: null,
+            lt1_prev_s: null,
+            lt2_prev_s: null,
+            lt1_hr: 148,
+            lthr: 172,
+            layoff_days: 15,
+          },
+        }}
+        markdown=""
+      />,
+    );
+    expect(screen.getByText("not reached in 4 wk")).toBeInTheDocument();
+    expect(screen.getByText("post-15d layoff")).toBeInTheDocument();
+    expect(screen.getByText("Post-15d layoff")).toBeInTheDocument();
+    expect(screen.queryByText(/⚠️/)).not.toBeInTheDocument();
+
+    rerender(
+      <CheckinReport
+        data={{
+          ...DEMO_CHECKIN_DATA,
+          lt: null,
+          weeks: [
+            { ...DEMO_CHECKIN_DATA.weeks[0], aerobic_ef: 1.24, ef_confounded: false },
+            {
+              ...DEMO_CHECKIN_DATA.weeks[1],
+              aerobic_ef: 1.204,
+              ef_confounded: true,
+              ef_confound_reason: "wind ≥ 20 km/h",
+            },
+          ],
+        }}
+        markdown=""
+      />,
+    );
+    expect(screen.getByText("Aerobic Efficiency")).toBeInTheDocument();
+    expect(screen.getByText("1.20*")).toBeInTheDocument();
+    expect(screen.getByText("confounded: wind ≥ 20 km/h")).toBeInTheDocument();
   });
 });

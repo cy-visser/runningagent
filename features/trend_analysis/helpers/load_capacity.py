@@ -1,17 +1,23 @@
+from datetime import date
 from statistics import mean, median
-from typing import Optional
+from typing import Iterable, Optional
 
-# Load ratio: weekly TSS / mean of the previous 4 weeks.
+from ....shared.goal_distance import resolve_goal_distance
+from ....shared.goal_plan import current_goal, north_star
+from ....shared.goal_projection.health_flag import HRV_DROP, RHR_RISE, SLEEP_DROP_H
+from ....shared.goal_projection.predictor import resolve_category_targets
+
+# Load ratio: weekly TSS / mean of the previous 4 complete weeks.
 RATIO_WEEKS = 4
-# Negative health markers (same thresholds as health_readiness).
-HRV_DROP_PCT, RHR_RISE_BPM, SLEEP_DROP_MIN = -7.0, 3.0, -45.0
+# Negative health markers reused directly from shared health_readiness.
+HRV_DROP_PCT = -HRV_DROP * 100.0
+RHR_RISE_BPM = RHR_RISE
+SLEEP_DROP_MIN = -SLEEP_DROP_H * 60.0
 EF_DROP_PCT = -3.0
-# Proven capacity (web-report badges only; the LLM text shows the underlying facts).
+# Proven-volume rule (surfaced explicitly in UI subtitle; LLM sees the underlying counts).
 LEVEL_STEP_KM = 10
 MIN_STREAK_WEEKS = 3
 MIN_TOLERATED_SHARE = 0.75
-WITHIN_REACH_FACTOR = 1.15
-DEFAULT_TARGETS_KM = (50, 60, 70, 80, 100)
 
 
 def spearman(xs: list[float], ys: list[float]) -> Optional[float]:
@@ -41,9 +47,9 @@ def spearman(xs: list[float], ys: list[float]) -> Optional[float]:
 
 
 def add_load_ratio(rows: list[dict]) -> list[dict]:
-    """Adds `load_ratio` (weekly TSS / prior 4-week mean); None for the first 4 weeks."""
+    """Adds `load_ratio` (weekly TSS / mean of the prior 4 complete weeks); None when fewer exist."""
     for i, r in enumerate(rows):
-        prior = [p["tss"] for p in rows[max(0, i - RATIO_WEEKS):i]]
+        prior = [p["tss"] for p in rows[:i] if p.get("complete") and p.get("tss") is not None][-RATIO_WEEKS:]
         base = mean(prior) if len(prior) == RATIO_WEEKS else None
         r["load_ratio"] = round(r["tss"] / base, 2) if base else None
     return rows
@@ -58,13 +64,18 @@ def health_markers(row: dict) -> int:
 
 
 def week_tolerated(row: dict, next_row: Optional[dict]) -> bool:
-    """< 2 health markers and no niggle in the week and the next; easy EF not down > 3% next week."""
+    """< 2 health markers and no niggle in the week and the next; unconfounded EF not down > 3% next week."""
     for r in (row, next_row):
         if r is not None and (health_markers(r) >= 2 or r.get("niggle")):
             return False
-    if next_row and row.get("easy_ef") and next_row.get("easy_ef"):
-        if (next_row["easy_ef"] / row["easy_ef"] - 1) * 100 < EF_DROP_PCT:
-            return False
+    if (
+        next_row
+        and not next_row.get("ef_confounded")
+        and row.get("easy_ef")
+        and next_row.get("easy_ef")
+        and (next_row["easy_ef"] / row["easy_ef"] - 1.0) * 100.0 < EF_DROP_PCT
+    ):
+        return False
     return True
 
 
@@ -96,18 +107,46 @@ def volume_levels(rows: list[dict]) -> list[dict]:
             vals = [r[key] for r in at if r.get(key) is not None]
             return median(vals) if vals else None
 
-        levels.append({"level": level, "weeks": len(at), "streak": streak,
-                       "niggle_weeks": sum(1 for r in at if r.get("niggle")), "tolerated_share": round(tolerated, 2),
-                       "hrv_delta_pct": med("hrv_delta_pct"), "rhr_delta": med("rhr_delta"), "rpe": med("rpe"),
-                       "proven": streak >= MIN_STREAK_WEEKS and tolerated >= MIN_TOLERATED_SHARE})
+        levels.append({
+            "level": level,
+            "weeks": len(at),
+            "streak": streak,
+            "niggle_weeks": sum(1 for r in at if r.get("niggle")),
+            "tolerated_share": round(tolerated, 2),
+            "hrv_delta_pct": med("hrv_delta_pct"),
+            "rhr_delta": med("rhr_delta"),
+            "rpe": med("rpe"),
+            "proven": streak >= MIN_STREAK_WEEKS and tolerated >= MIN_TOLERATED_SHARE,
+        })
     return levels
 
 
-def capacity_outlook(rows: list[dict], levels: list[dict], targets=DEFAULT_TARGETS_KM) -> dict:
-    """Per weekly-km target: weeks at or above it, longest streak and the km gap from the current level.
+def goal_volume_targets(
+    profile: Optional[dict],
+    today: date,
+    proven_km: Optional[int],
+    median_speed_ms: Optional[float] = None,
+) -> list[int]:
+    """Goal-derived weekly-km checkpoints from the active goal and North Star (fallback: proven +10/+20 km)."""
+    targets: set[int] = set()
+    for block in (current_goal(profile, today), north_star(profile)):
+        if not block:
+            continue
+        goal_text = block.get("training_goal")
+        label = resolve_goal_distance(goal_text)
+        if label:
+            targets.add(int(resolve_category_targets(goal_text, label, median_speed_ms=median_speed_ms)["weekly_km"]))
+    if not targets and proven_km:
+        targets.update((proven_km + LEVEL_STEP_KM, proven_km + 2 * LEVEL_STEP_KM))
+    return sorted(targets)
 
-    `status` and `proven_km` feed the web badges only. No build-time estimate: how fast this runner can safely close the gap is the coach's judgement.
-    """
+
+def capacity_outlook(
+    rows: list[dict],
+    levels: list[dict],
+    targets: Iterable[int] = (),
+) -> dict:
+    """Per weekly-km target: weeks at or above it, longest streak, factual status, and gap from current level."""
     complete = [r for r in rows if r["complete"]]
     proven = max((lv["level"] for lv in levels if lv["proven"]), default=None)
     max_km = max((r["km"] for r in complete), default=0.0)
@@ -115,17 +154,19 @@ def capacity_outlook(rows: list[dict], levels: list[dict], targets=DEFAULT_TARGE
     current = round(mean(recent), 1) if recent else 0.0
     out = []
     for t in targets:
-        if proven and t <= proven:
+        if proven is not None and t <= proven:
             status = "proven"
-        elif proven and t <= proven * WITHIN_REACH_FACTOR:
-            status = "within reach"
-        elif t > max_km:
-            status = "untested"
+        elif t <= max_km:
+            status = "run, not sustained"
         else:
-            status = "run, not proven"
-        out.append({"target": t, "status": status, "gap_km": round(max(0.0, t - current), 1),
-                    "weeks_at": sum(1 for r in complete if r["km"] >= t),
-                    "streak": _longest_streak([r["km"] >= t for r in complete])})
+            status = "untested"
+        out.append({
+            "target": t,
+            "status": status,
+            "gap_km": round(max(0.0, t - current), 1),
+            "weeks_at": sum(1 for r in complete if r["km"] >= t),
+            "streak": _longest_streak([r["km"] >= t for r in complete]),
+        })
     return {"proven_km": proven, "max_km": max_km, "current_km": current, "targets": out}
 
 
@@ -160,6 +201,6 @@ def format_outlook(outlook: dict, rho: Optional[float], n_pairs: int) -> str:
         gap = f", +{t['gap_km']:.1f} km/week above current" if t["gap_km"] > 0 else ""
         lines.append(f"- {t['target']} km/week: {t['weeks_at']} weeks at or above "
                      f"(longest streak {t['streak']}){gap}")
-    lines.append(f"Load ratio (weekly TSS / prior 4-week mean) vs next-week HRV: "
+    lines.append(f"Load ratio (weekly TSS / prior 4-week complete mean) vs next-week HRV: "
                  f"{'rho ' + str(rho) if rho is not None else 'insufficient'} (n={n_pairs})")
     return "\n".join(lines)

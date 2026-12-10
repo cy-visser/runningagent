@@ -9,11 +9,10 @@ import {
   Info,
   Timer,
   TrendingDown,
-  TrendingUp,
   XCircle,
 } from "lucide-react";
 import {
-  extractLeadingStatus,
+  formatChartTickDate,
   formatDuration,
   formatShortDate,
   formatSignedGap,
@@ -24,6 +23,7 @@ import type {
   CheckinLtPaces,
   CheckinReportData,
   CheckinRunningDynamics,
+  CheckinWeekItem,
 } from "../../shared/types";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { LazyChartBoundary, lazyWithRetry } from "../../shared/LazyChartBoundary";
@@ -78,17 +78,31 @@ function CtlProgressRing({ percent }: { percent: number }) {
   );
 }
 
-/** Signed s/km change vs the previous 4 weeks; faster (negative) is good. */
-function PaceDelta({ now, prev }: { now?: number | null; prev?: number | null }) {
-  if (now == null || prev == null) {
-    return <span className="text-xs text-slate-400">no prior 4-wk fit</span>;
+/** Neutral signed s/km change vs the previous 4 weeks (negative = faster). */
+function PaceDelta({
+  now,
+  prev,
+  layoffDays,
+}: {
+  now?: number | null;
+  prev?: number | null;
+  layoffDays?: number | null;
+}) {
+  if (now == null) {
+    return <span className="text-xs text-slate-400">not reached in 4 wk</span>;
+  }
+  if (prev == null) {
+    return (
+      <span className="text-xs text-slate-400">
+        {layoffDays ? `post-${layoffDays}d layoff` : "no prior 4-wk fit"}
+      </span>
+    );
   }
   const delta = Math.round(now - prev);
-  const stable = Math.abs(delta / prev) < 0.01;
-  const tone = stable ? "text-slate-500" : delta < 0 ? "text-emerald-600" : "text-rose-600";
+  const arrow = delta === 0 ? "→" : delta < 0 ? "↓" : "↑";
   return (
-    <span className={`text-xs font-semibold tabular-nums ${tone}`}>
-      {delta > 0 ? `+${delta}` : delta} s/km
+    <span className="text-xs font-semibold tabular-nums text-slate-600">
+      {arrow} {delta > 0 ? `+${delta}` : delta} s/km
     </span>
   );
 }
@@ -98,7 +112,7 @@ function ThresholdPacesCard({ lt }: { lt: CheckinLtPaces }) {
     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-          Threshold Paces
+          Observed LT Paces
         </p>
         <Gauge className="h-4 w-4 text-pink-500" />
       </div>
@@ -108,11 +122,10 @@ function ThresholdPacesCard({ lt }: { lt: CheckinLtPaces }) {
         </span>
         <span className="text-sm font-medium text-slate-500">
           LT2{lt.lthr != null ? ` · ${lt.lthr} bpm` : ""}
-          {lt.lt2_extrapolated ? " ⚠️" : ""}
         </span>
       </div>
       <div className="mt-0.5">
-        <PaceDelta now={lt.lt2_pace_s} prev={lt.lt2_prev_s} />
+        <PaceDelta now={lt.lt2_pace_s} prev={lt.lt2_prev_s} layoffDays={lt.layoff_days} />
       </div>
       <div className="mt-2 flex flex-wrap items-baseline gap-x-2 text-sm text-slate-600 tabular-nums">
         <span>
@@ -121,10 +134,45 @@ function ThresholdPacesCard({ lt }: { lt: CheckinLtPaces }) {
             {lt.lt1_pace_s != null ? `${formatDuration(lt.lt1_pace_s)}/km` : "—"}
           </strong>
           {lt.lt1_hr != null ? ` · ${lt.lt1_hr} bpm` : ""}
-          {lt.lt1_extrapolated ? " ⚠️" : ""}
         </span>
-        <PaceDelta now={lt.lt1_pace_s} prev={lt.lt1_prev_s} />
+        <PaceDelta now={lt.lt1_pace_s} prev={lt.lt1_prev_s} layoffDays={lt.layoff_days} />
       </div>
+    </div>
+  );
+}
+
+function AerobicEfficiencyCard({ weeks }: { weeks: CheckinWeekItem[] }) {
+  const withEf = weeks.filter((w) => w.aerobic_ef != null);
+  const latest = withEf[withEf.length - 1];
+  if (!latest || latest.aerobic_ef == null) return null;
+  const prevClean = [...withEf.slice(0, -1)].reverse().find((w) => !w.ef_confounded);
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          Aerobic Efficiency
+        </p>
+        <Gauge className="h-4 w-4 text-pink-500" />
+      </div>
+      <div className="mt-1 flex items-baseline gap-2">
+        <span className="font-display text-2xl font-bold text-slate-900 tabular-nums">
+          {latest.aerobic_ef.toFixed(2)}
+          {latest.ef_confounded ? "*" : ""}
+        </span>
+        <span className="text-sm font-medium text-slate-500">
+          EF{latest.week ? ` · wk ${formatChartTickDate(latest.week)}` : ""}
+        </span>
+      </div>
+      <p className="mt-0.5 text-xs text-slate-500">
+        {latest.ef_confounded && latest.ef_confound_reason
+          ? `confounded: ${latest.ef_confound_reason}`
+          : "calm/cool median (m/min per bpm)"}
+      </p>
+      {prevClean?.aerobic_ef != null && (
+        <p className="mt-2 text-sm text-slate-600 tabular-nums">
+          Prior clean <strong className="text-slate-900">{prevClean.aerobic_ef.toFixed(2)}</strong>
+        </p>
+      )}
     </div>
   );
 }
@@ -278,27 +326,20 @@ function RunningDynamicsCard({ dynamics }: { dynamics: CheckinRunningDynamics })
   );
 }
 
-/** Leading status emoji in a driver cell ("🟢 readiness") renders as a small badge. */
-function ImpliedCell({ text }: { text: string }) {
-  const status = text ? extractLeadingStatus(text) : null;
-  if (!status || status.restText) return <>{text}</>;
-  return <StatusBadge tone={status.tone} icon={status.icon} label={status.badgeText} size="sm" />;
-}
-
-/** Evidence behind the race projection (rendered from the payload, never typed by the coach). */
+/** Evidence behind the race prediction (rendered from the payload, never typed by the coach). */
 function ProjectionDrivers({ drivers }: { drivers: CheckinDriver[] }) {
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
       <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-        Projection Drivers
+        Prediction Evidence
       </p>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
             <tr className="text-xs uppercase tracking-wider text-slate-500">
-              <th className="py-1.5 pr-3 font-semibold">Driver</th>
+              <th className="py-1.5 pr-3 font-semibold">Category</th>
               <th className="py-1.5 pr-3 font-semibold">Evidence</th>
-              <th className="py-1.5 font-semibold">Implied pace / effect</th>
+              <th className="py-1.5 font-semibold">Status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -309,7 +350,7 @@ function ProjectionDrivers({ drivers }: { drivers: CheckinDriver[] }) {
                 </td>
                 <td className="py-1.5 pr-3 text-slate-600">{d.evidence}</td>
                 <td className="py-1.5 text-slate-700 tabular-nums whitespace-nowrap">
-                  <ImpliedCell text={d.implied} />
+                  {d.implied}
                 </td>
               </tr>
             ))}
@@ -321,20 +362,29 @@ function ProjectionDrivers({ drivers }: { drivers: CheckinDriver[] }) {
 }
 
 export function CheckinReport({ data, markdown }: CheckinReportProps) {
-  const { ctl, projection, recovery, lt, dynamics } = data;
+  const { ctl, projection, recovery, lt, dynamics, layoff } = data;
+  const hasEfCard = !lt && data.weeks.some((w) => w.aerobic_ef != null);
+  const hasSecondCard = Boolean(lt) || hasEfCard;
 
-  const rampBadge =
-    ctl.ramp_tier === "safe"
-      ? { tone: "emerald" as const, label: "Safe Ramp", icon: TrendingUp }
-      : ctl.ramp_tier === "aggressive"
-        ? { tone: "amber" as const, label: "Aggressive Ramp", icon: AlertTriangle }
-        : ctl.ramp_tier === "high_risk"
-          ? { tone: "rose" as const, label: "High-Risk Ramp", icon: XCircle }
-          : {
-              tone: "slate" as const,
-              label: ctl.phase ? `${ctl.phase} phase` : "Active Block",
-              icon: Info,
-            };
+  const rampLabel =
+    ctl.phase === "taper"
+      ? "Taper phase"
+      : ctl.required_ramp != null
+        ? ctl.required_ramp <= 0
+          ? "At target CTL"
+          : `+${ctl.required_ramp.toFixed(1)} CTL/wk needed`
+        : ctl.phase
+          ? `${ctl.phase} phase`
+          : "Active Block";
+
+  const ctlSubtitle =
+    ctl.phase === "taper" && ctl.pre_taper_ctl != null
+      ? `Peak banked ${ctl.pre_taper_ctl.toFixed(1)} · taper`
+      : ctl.required_ramp != null
+        ? ctl.required_ramp <= 0
+          ? "At target CTL"
+          : `Req. +${ctl.required_ramp.toFixed(2)} CTL/wk`
+        : `Ref range ${ctl.range[0]}–${ctl.range[1]}`;
 
   const gapInfo = formatSignedGap(projection?.gap_s);
   const gapTone =
@@ -372,7 +422,7 @@ export function CheckinReport({ data, markdown }: CheckinReportProps) {
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-display text-lg font-bold text-slate-900">
-                  14-Day Coaching Check-In
+                  Coaching Check-In
                 </h3>
                 {ctl.phase && (
                   <span className="rounded-full bg-white/85 px-2.5 py-0.5 text-xs font-semibold capitalize text-orange-800 border border-orange-200">
@@ -390,13 +440,18 @@ export function CheckinReport({ data, markdown }: CheckinReportProps) {
             </div>
           </div>
 
-          <StatusBadge tone={rampBadge.tone} label={rampBadge.label} icon={rampBadge.icon} />
+          <div className="flex flex-wrap items-center gap-2">
+            {layoff && (
+              <StatusBadge tone="slate" label={`Post-${layoff.days}d layoff`} icon={Info} />
+            )}
+            <StatusBadge tone="slate" label={rampLabel} icon={Info} />
+          </div>
         </div>
       </div>
 
-      {/* KPI Cards (4 with threshold paces) */}
+      {/* KPI Cards (4 with observed LT paces or weekly aerobic efficiency) */}
       <div
-        className={`grid grid-cols-1 gap-4 ${lt ? "md:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3"}`}
+        className={`grid grid-cols-1 gap-4 ${hasSecondCard ? "md:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3"}`}
       >
         {/* Card 1: CTL Ring */}
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card flex items-center justify-between gap-3">
@@ -412,17 +467,17 @@ export function CheckinReport({ data, markdown }: CheckinReportProps) {
                 / {ctl.target.toFixed(0)} target
               </span>
             </div>
-            <p className="mt-1.5 text-sm text-slate-500 tabular-nums">
-              {ctl.required_ramp != null
-                ? `Req. +${ctl.required_ramp.toFixed(2)} CTL/wk`
-                : `Ref range ${ctl.range[0]}–${ctl.range[1]}`}
-            </p>
+            <p className="mt-1.5 text-sm text-slate-500 tabular-nums">{ctlSubtitle}</p>
           </div>
           <CtlProgressRing percent={ctl.pct} />
         </div>
 
-        {/* Card 2: Threshold paces (LT1 / LT2) */}
-        {lt && <ThresholdPacesCard lt={lt} />}
+        {/* Card 2: Observed LT paces (LT1 / LT2) or weekly aerobic efficiency when LT is blank */}
+        {lt ? (
+          <ThresholdPacesCard lt={lt} />
+        ) : hasEfCard ? (
+          <AerobicEfficiencyCard weeks={data.weeks} />
+        ) : null}
 
         {/* Card 3: Race Projection */}
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card">
@@ -432,11 +487,11 @@ export function CheckinReport({ data, markdown }: CheckinReportProps) {
             </p>
             <Timer className="h-4 w-4 text-orange-500" />
           </div>
-          {projection?.race_day_s != null ? (
+          {projection?.estimate_s != null ? (
             <>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="font-display text-2xl font-bold text-slate-900 tabular-nums">
-                  {formatDuration(projection.race_day_s)}
+                  {formatDuration(projection.estimate_s)}
                 </span>
                 {projection.goal_s != null && (
                   <span className="text-sm text-slate-500 tabular-nums">
@@ -446,20 +501,16 @@ export function CheckinReport({ data, markdown }: CheckinReportProps) {
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <StatusBadge tone={gapTone} label={gapInfo.label} icon={gapIcon} />
-                {projection.today_s != null && (
-                  <span className="text-xs text-slate-500 tabular-nums">
-                    Today eq. {formatDuration(projection.today_s)}
-                  </span>
-                )}
               </div>
             </>
           ) : (
             <div className="mt-2">
               <p className="font-display text-base font-bold text-slate-800">
-                {projection?.goal_label || "Building Race Estimate"}
+                Building evidence
               </p>
               <p className="mt-1 text-sm text-slate-500">
-                Log a threshold or benchmark effort to unlock time projection.
+                {projection?.met_count ?? 0} of {projection?.total_categories ?? 5} categories met for{" "}
+                {projection?.goal_label || "your goal"}.
               </p>
             </div>
           )}

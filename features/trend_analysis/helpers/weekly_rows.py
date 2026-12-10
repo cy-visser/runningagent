@@ -4,12 +4,11 @@ from statistics import mean, median
 from typing import Optional
 
 from ....shared.calendar_notes import truncate_note
-from ....shared.hr_pace_fit import (
-    is_hot,
-    is_run,
-    lt_paces,
-)
+from ....shared.dates import parse_date
+from ....shared.goal_projection.predictor import LAYOFF_RUN_FREE_DAYS
+from ....shared.goal_projection.projection_evidence import QUALITY_MIN_LAP_S, _record_has_quality
 from ....shared.health_metrics import HEALTH_BASELINE_DAYS
+from ....shared.hr_pace_fit import is_race_record, is_run, lt_paces, week_aerobic_ef
 from ....shared.running_dynamics import form_at_speed
 from ....shared.units import fmt_clock
 
@@ -20,6 +19,12 @@ NIGGLE_RE = re.compile(r"\b(pain|painful|sore|soreness|niggle|tight|tightness|ca
 # The coach sees weekly rows and comments for the most recent weeks only; progress, capacity,
 # pacing and patterns are computed over the full window, and the web charts show every week.
 LLM_RECENT_WEEKS = 8
+
+# Key-run Pa:Hr: which sessions carry the goal-specific durability signal.
+KEY_BAND_PCT = (87.0, 102.0)                     # tempo/marathon + threshold bands (% threshold pace)
+KEY_REP_MIN_S = 300                              # 5K/10K: shorter reps are too noisy for Pa:Hr
+KEY_BLOCK_MIN_S = 600                            # HM/marathon: race-specific blocks inside the long run
+TEMPO_TITLE_RE = re.compile(r"tempo|threshold|cruise|\blt\b", re.IGNORECASE)
 
 
 def llm_comments(rows: list[dict], recent_weeks: int = LLM_RECENT_WEEKS) -> list[str]:
@@ -32,12 +37,6 @@ def llm_comments(rows: list[dict], recent_weeks: int = LLM_RECENT_WEEKS) -> list
         for c in r["comments"]
         if i >= cutoff or NIGGLE_RE.search(c)
     ]
-
-# Key-run Pa:Hr: which sessions carry the goal-specific durability signal.
-KEY_BAND_PCT = (87.0, 102.0)                     # tempo/marathon + threshold bands (% threshold pace)
-KEY_REP_MIN_S = 300                              # 5K/10K: shorter reps are too noisy for Pa:Hr
-KEY_BLOCK_MIN_S = 600                            # HM/marathon: race-specific blocks inside the long run
-TEMPO_TITLE_RE = re.compile(r"tempo|threshold|cruise|\blt\b", re.IGNORECASE)
 
 
 def _avg(values: list) -> Optional[float]:
@@ -52,6 +51,20 @@ def _median(values: list) -> Optional[float]:
 
 def _window(dated: list[tuple[date, float]], start: date, end: date) -> list[float]:
     return [v for d, v in dated if start <= d <= end]
+
+
+def _layoff_spans(run_dates: list[date], end: date) -> list[tuple[date, date]]:
+    """Inclusive `[gap_start, gap_end]` date spans of >= LAYOFF_RUN_FREE_DAYS consecutive run-free days."""
+    ordered = sorted(set(run_dates))
+    if not ordered:
+        return []
+    spans: list[tuple[date, date]] = []
+    for prev_d, next_d in zip(ordered, ordered[1:]):
+        if (next_d - prev_d).days - 1 >= LAYOFF_RUN_FREE_DAYS:
+            spans.append((prev_d + timedelta(days=1), next_d - timedelta(days=1)))
+    if (end - ordered[-1]).days >= LAYOFF_RUN_FREE_DAYS:
+        spans.append((ordered[-1] + timedelta(days=1), end))
+    return spans
 
 
 def key_run_label(goal_label: Optional[str]) -> str:
@@ -73,8 +86,11 @@ def _key_steps(record: dict, min_s: float) -> list[dict]:
 
 
 def _has_pace_targets(record: dict) -> bool:
-    return any((iv.get("target") or {}).get("metric") == "percentOfThresholdPace"
-               for iv in record.get("work_intervals") or [])
+    return any(
+        (iv.get("target") or {}).get("metric") == "percentOfThresholdPace"
+        and (iv.get("duration_s") or 0) >= QUALITY_MIN_LAP_S
+        for iv in record.get("work_intervals") or []
+    )
 
 
 def _weighted_decoupling(steps: list[dict]) -> Optional[float]:
@@ -83,18 +99,11 @@ def _weighted_decoupling(steps: list[dict]) -> Optional[float]:
 
 
 def key_run_decoupling(record: dict, goal_label: Optional[str]) -> Optional[float]:
-    """Pa:Hr % of a goal-specific key session, or None when the run is not a key session.
-
-    5K/10K: tempo/threshold work steps (87-102% threshold pace, reps >= 5 min), duration-weighted;
-    an unstructured run titled tempo/threshold uses its session Pa:Hr. VO2/short reps never count.
-    Longer goals: the long run; its race-specific blocks (same bands, >= 10 min) when present,
-    otherwise the whole-run Pa:Hr (warm-up/cool-down excluded).
-    """
-    if not is_run(record):
+    """Pa:Hr % of a goal-specific key session, or None when the run is not a key session."""
+    if not is_run(record) or is_race_record(record):
         return None
-    kind = record.get("kind")
     if goal_label in SHORT_GOALS:
-        if kind != "quality":
+        if not _record_has_quality(record):
             return None
         steps = _key_steps(record, KEY_REP_MIN_S)
         if steps:
@@ -102,7 +111,7 @@ def key_run_decoupling(record: dict, goal_label: Optional[str]) -> Optional[floa
         if not _has_pace_targets(record) and TEMPO_TITLE_RE.search(record.get("title") or ""):
             return record.get("session_decoupling")
         return None
-    if kind != "long":
+    if record.get("kind") != "long":
         return None
     steps = _key_steps(record, KEY_BLOCK_MIN_S)
     return _weighted_decoupling(steps) if steps else record.get("session_decoupling")
@@ -112,25 +121,29 @@ def weekly_rows(
     records: list[dict], daily_pmc: list[dict], dated_metrics: dict, start: date, end: date,
     unrecorded_dates: Optional[list[str]] = None, goal_label: Optional[str] = None,
     lthr: Optional[float] = None, lt1_hr: Optional[float] = None,
-    ref_speed_ms: Optional[float] = None,
+    ref_speed_ms: Optional[float] = None, threshold_speed: Optional[float] = None,
 ) -> list[dict]:
     """One row per ISO week (Monday) from `start` to `end`.
 
-    `complete` is False for the current week and for weeks with completed workouts that are not
-    in the training log yet (`unrecorded`): their totals would be undercounted, so they are
-    excluded from progress, capacity and pattern conclusions.
-    `easy_ef` is kept as an internal tolerance/pattern signal; it is not a displayed progress marker.
+    `complete` is False for the current week and for weeks with completed workouts not yet in
+    the training log (`unrecorded`). `aerobic_ef` reflects all non-race, non-interval runs using
+    calm/cool runs when available and flags `ef_confounded` otherwise.
     """
     pmc = {str(r.get("date", ""))[:10]: r for r in daily_pmc or []}
     metrics = dated_metrics or {}
+    all_run_dates = [
+        d for r in records
+        if is_run(r) and (d := parse_date(r.get("date"))) is not None and d <= end
+    ]
+    layoffs = _layoff_spans(all_run_dates, end)
     rows = []
     week = start - timedelta(days=start.weekday())
     while week <= end:
         week_end = week + timedelta(days=6)
         recs = [r for r in records if week.isoformat() <= (r.get("date") or "") <= week_end.isoformat()]
         runs = [r for r in recs if is_run(r)]
-        easy = [r for r in runs if r.get("kind") == "easy" and r.get("ef")]
-        cool_easy = [r for r in easy if not is_hot(r)]
+        aerobic_ef, clean_ef, ef_confounded, ef_reason = week_aerobic_ef(runs, lthr, threshold_speed)
+        is_layoff = not runs and any(s <= week_end and e >= week for s, e in layoffs)
         key_decs = [d for d in (key_run_decoupling(r, goal_label) for r in runs) if d is not None]
         comments = [f"{r['date']}: {r['athlete']['comment']}" for r in recs
                     if (r.get("athlete") or {}).get("comment")]
@@ -144,16 +157,18 @@ def weekly_rows(
             health[key] = now
             health[f"{key}_base"] = base
         unrecorded = sum(week.isoformat() <= d[:10] <= week_end.isoformat() for d in unrecorded_dates or [])
-        form = form_at_speed(records, min(week_end, end), ref_speed_ms) if ref_speed_ms else None
+        capped_end = min(week_end, end)
+        form = form_at_speed(records, capped_end, ref_speed_ms) if (ref_speed_ms and runs) else None
         fades = [r["late_drift"] for r in runs if isinstance(r.get("late_drift"), dict)]
         rows.append({
             "week": week,
             "complete": week_end <= end and not unrecorded,
             "unrecorded": unrecorded,
+            "is_layoff": is_layoff,
             "km": round(sum(r.get("distance_km") or 0 for r in runs), 1),
             "tss": round(sum(r.get("tss") or 0 for r in recs), 1),
             "runs": len(runs),
-            "quality": sum(r.get("kind") in ("quality", "race") for r in runs),
+            "quality": sum(is_race_record(r) or _record_has_quality(r) for r in runs),
             "long_km": max((r.get("distance_km") or 0 for r in runs), default=0.0),
             "ctl": last_pmc.get("ctl"),
             "tsb": last_pmc.get("tsb"),
@@ -165,11 +180,13 @@ def weekly_rows(
             "sleep_h": health["sleep"],
             "sleep_delta_min": (health["sleep"] - health["sleep_base"]) * 60
             if health["sleep"] and health["sleep_base"] else None,
-            "easy_ef": _median([r["ef"] for r in cool_easy]),
-            "hot_easy_runs": len(easy) - len(cool_easy),
+            "aerobic_ef": aerobic_ef,
+            "easy_ef": clean_ef,
+            "ef_confounded": ef_confounded,
+            "ef_confound_reason": ef_reason,
             "key_decoupling": _median(key_decs),
             "key_sessions": len(key_decs),
-            **lt_paces(records, min(week_end, end), lthr, lt1_hr),
+            **lt_paces(records, capped_end, lthr, lt1_hr, threshold_speed=threshold_speed),
             "rd_gct_ms": form["gct_ms"] if form else None,
             "rd_vert_ratio_pct": form["vert_ratio_pct"] if form else None,
             "rd_vert_osc_cm": form["vert_osc_cm"] if form else None,
@@ -189,23 +206,30 @@ def _f(value: Optional[float], fmt: str = "{:.0f}", suffix: str = "") -> str:
     return fmt.format(value) + suffix if value is not None else "-"
 
 
+def _ef(r: dict) -> str:
+    val = r.get("aerobic_ef")
+    return f"{val:.2f}{'*' if r.get('ef_confounded') else ''}" if val is not None else "-"
+
+
 def _lt(r: dict, key: str) -> str:
     pace = r.get(f"{key}_pace_s")
-    return f"{fmt_clock(pace)}{'*' if r.get(f'{key}_extrapolated') else ''}" if pace else "-"
+    return fmt_clock(pace) if pace else "-"
 
 
 def format_weekly_table(rows: list[dict]) -> str:
-    lines = ["| Week | km | TSS | Runs (Q) | Long km | CTL | HRV Δ | RHR Δ | Sleep | LT1 | LT2 | Key Pa:Hr | RPE | Niggle |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| Week | km | TSS | Runs (Q) | Long km | CTL | EF | HRV Δ | RHR Δ | Sleep | LT1 | LT2 | Key Pa:Hr | RPE | Niggle |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        partial = (f" ({r['unrecorded']} unrecorded)" if r.get("unrecorded") else
-                   "" if r["complete"] else " (partial)")
+        tag = (" (layoff)" if r.get("is_layoff") else
+               f" ({r['unrecorded']} unrecorded)" if r.get("unrecorded") else
+               "" if r["complete"] else " (partial)")
         lines.append(
-            f"| {r['week'].isoformat()}{partial} | {r['km']:.0f} | {r['tss']:.0f} | {r['runs']} ({r['quality']}) "
-            f"| {r['long_km']:.0f} | {_f(r['ctl'], '{:.1f}')} | {_f(r['hrv_delta_pct'], '{:+.0f}', '%')} "
+            f"| {r['week'].isoformat()}{tag} | {r['km']:.0f} | {r['tss']:.0f} | {r['runs']} ({r['quality']}) "
+            f"| {r['long_km']:.0f} | {_f(r['ctl'], '{:.1f}')} | {_ef(r)} | {_f(r['hrv_delta_pct'], '{:+.0f}', '%')} "
             f"| {_f(r['rhr_delta'], '{:+.0f}')} | {_f(r['sleep_h'], '{:.1f}', 'h')} "
             f"| {_lt(r, 'lt1')} | {_lt(r, 'lt2')} | {_f(r.get('key_decoupling'), '{:.1f}', '%')} "
             f"| {_f(r['rpe'], '{:.1f}')} | {'yes' if r['niggle'] else ''} |")
-    lines += ["", "LT1/LT2 = pace (min/km) at top of zone 2 / at LTHR from a rolling 4-week HR->pace fit; "
-              "* = extrapolated beyond the fitted HR range."]
+    lines += ["", "EF = median aerobic efficiency (m/min per bpm; * = windy, warm, or < 2 runs). "
+              "LT1/LT2 = strictly interpolated pace at top of zone 2 / at LTHR (rolling 4-wk calm/cool fit; "
+              "no extrapolation)."]
     return "\n".join(lines)

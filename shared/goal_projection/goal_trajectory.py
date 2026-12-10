@@ -22,10 +22,6 @@ TAPER_WEEKS_BY_DISTANCE = {
 }
 # CTL can't be meaningfully built in a partial week: floor the ramp divisor.
 MIN_BUILD_WEEKS = 1.0
-# Weekly CTL ramp tiers (pts/week). SAFE is the ramp the race projection assumes for race-day CTL;
-# SAFE/MAX also drive the web ramp badge. Never rendered into the coach's tool text.
-SAFE_RAMP_PER_WEEK = 3.5
-MAX_RAMP_PER_WEEK = 5.0
 # Banked fitness: peak CTL from this many days before the taper start up to today.
 PRE_TAPER_PEAK_WINDOW_DAYS = 7
 

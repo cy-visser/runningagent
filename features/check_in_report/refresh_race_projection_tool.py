@@ -1,4 +1,4 @@
-"""Internal tool for computing and caching the 12-week Race Predictor projection (zero LLM calls)."""
+"""Internal tool for computing and caching the evidence-based Race Predictor (zero LLM calls)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ async def refresh_race_projection(
     tool_context: ToolContext,
     refresh_analysis_cache: bool = False,
 ) -> str:
-    """Computes the 12-week key-session race projection for the active goal and caches it in Firestore.
+    """Computes the evidence-based race prediction for the active goal and caches it in Firestore.
 
     Args:
         refresh_analysis_cache: Re-analyse key workouts instead of reusing cached summaries.
@@ -36,8 +36,9 @@ async def refresh_race_projection(
     )
     if not doc:
         return json.dumps({"status": "unavailable"})
+    proj = doc.get("projection") if isinstance(doc.get("projection"), dict) else {}
     return json.dumps({
-        "status": "ready" if doc.get("projection") else "insufficient_data",
+        "status": "ready" if proj.get("status") == "ready" else "insufficient_data",
         "goal_key": doc.get("goal_key"),
     })
 

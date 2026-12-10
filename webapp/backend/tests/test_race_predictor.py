@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from fastapi.testclient import TestClient
 
 from conftest import EMAIL, build_test_app
@@ -40,11 +42,19 @@ def _plan_user() -> dict:
     }
 
 
-def _sample_cache_doc(goal_key: str = "sub_goal:sub-43 10k:2027-02-14", trigger: str = "workout_analysis") -> dict:
+def _sample_cache_doc(
+    goal_key: str = "sub_goal:sub-43 10k:2027-02-14",
+    trigger: str = "workout_analysis",
+    version: int = 3,
+    as_of_date: str | None = None,
+    status: str = "ready",
+) -> dict:
+    day = as_of_date or date.today().isoformat()
+    ready = status == "ready"
     return {
-        "version": 1,
-        "updated_at": "2026-11-15T09:00:00Z",
-        "as_of_date": "2026-11-15",
+        "version": version,
+        "updated_at": f"{day}T09:00:00Z",
+        "as_of_date": day,
         "trigger": trigger,
         "trigger_workout": {
             "workout_id": "w102",
@@ -53,6 +63,7 @@ def _sample_cache_doc(goal_key: str = "sub_goal:sub-43 10k:2027-02-14", trigger:
             "quality_km": 6.4,
         },
         "goal_key": goal_key,
+        "status": status,
         "active_goal": {
             "kind": "sub_goal",
             "training_goal": "Sub-43 10K",
@@ -72,27 +83,40 @@ def _sample_cache_doc(goal_key: str = "sub_goal:sub-43 10k:2027-02-14", trigger:
             "race_name": "London Marathon 2028",
             "race_date": "2028-04-23",
             "target_s": 11700,
-            "equivalent_s": 11910,
-            "gap_s": 210,
         },
-        "window_weeks": 12,
+        "window_weeks": 6,
         "key_sessions_count": 9,
         "projection": {
+            "status": status,
             "goal_label": "10K",
-            "today_s": 2610,
-            "race_day_s": 2565,
-            "today_pace_s_per_km": 261.0,
-            "race_pace_s_per_km": 256.5,
+            "estimate_s": 2565 if ready else None,
+            "pace_s_per_km": 256.5 if ready else None,
             "goal_s": 2580,
-            "gap_s": -15,
-            "range_s": [2535, 2595],
-            "confidence": "High",
-            "stale": False,
+            "gap_s": -15 if ready else None,
+            "unlocked_by": "categories" if ready else None,
+            "anchor_summary": "Anchored W3 on 2 threshold sessions (vLT2 4:16/km × 1.00)" if ready else None,
+            "targets_source": "Targets derived from Sub-43 10K (CTL 48, Coggan rTSS · Daniels 30% min LR)",
+            "window_weeks": 6,
+            "effective_start": "2026-10-05",
+            "layoff_days": None,
+            "met_count": 5 if ready else 2,
+            "total_categories": 5,
+            "categories": [],
+            "effort_summary": {
+                "current_ef": 1.42,
+                "baseline_ef": 1.40,
+                "delta_pct": 1.4,
+                "direction": "up",
+                "held_reason": None,
+                "label": "Efficiency +1.4% since W3",
+            },
+            "timeline": [],
+            "taper_weeks": 0.5,
             "readiness": "🟢",
-            "durability": "strong",
-            "signals": ["Threshold", "Goal-pace", "HR efficiency"],
+            "sessions_used_count": 0,
+            "sessions_audit": [],
             "drivers": [
-                {"driver": "Threshold", "evidence": "4:16/km @ 171 bpm", "implied": "42:45"},
+                {"driver": "Anchor", "evidence": "4:16/km @ 171 bpm", "implied": "42:45"},
             ],
         },
     }
@@ -113,7 +137,24 @@ def test_race_predictor_returns_cached_subgoal_projection_without_calling_agent(
     assert body["active_goal"]["kind"] == "sub_goal"
     assert body["active_goal"]["training_goal"] == "Sub-43 10K"
     assert body["data"]["north_star"]["training_goal"] == "Sub-3:15 Marathon"
-    assert body["data"]["projection"]["race_day_s"] == 2565
+    assert "equivalent_s" not in body["data"]["north_star"]
+    assert body["data"]["projection"]["estimate_s"] == 2565
+    assert agent.ephemeral_calls == []
+
+
+def test_race_predictor_returns_doc_payload_when_building_evidence():
+    app, store, agent = build_test_app()
+    store.users["cyrille_visser"] = _plan_user()
+    store.creds["cyrille_visser"] = {"tp_name": "Cyrille Visser", "updated_at": "2026-11-15T08:00:00Z"}
+    store.race_projections["cyrille_visser"] = _sample_cache_doc(status="insufficient_data")
+
+    client = TestClient(app)
+    res = client.get("/api/race-predictor", headers=HEADERS)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "insufficient_data"
+    assert body["data"]["projection"]["estimate_s"] is None
+    assert body["data"]["projection"]["met_count"] == 2
     assert agent.ephemeral_calls == []
 
 
@@ -148,6 +189,21 @@ def test_race_predictor_cold_cache_and_manual_refresh_invoke_ephemeral_quick_act
     assert refreshed.status_code == 200
     assert refreshed.json()["cached"] is False
     assert len(agent.ephemeral_calls) == 2
+
+    # Legacy v2 doc triggers transparent refresh
+    store.race_projections["cyrille_visser"] = _sample_cache_doc(version=2)
+    upgraded = client.get("/api/race-predictor", headers=HEADERS)
+    assert upgraded.status_code == 200
+    assert upgraded.json()["cached"] is False
+    assert len(agent.ephemeral_calls) == 3
+
+    # Previous-day cache triggers refresh when TrainingPeaks is connected
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    store.race_projections["cyrille_visser"] = _sample_cache_doc(as_of_date=yesterday)
+    rolled = client.get("/api/race-predictor", headers=HEADERS)
+    assert rolled.status_code == 200
+    assert rolled.json()["cached"] is False
+    assert len(agent.ephemeral_calls) == 4
 
 
 def test_race_predictor_no_goal_past_race_and_non_race_goal_states():

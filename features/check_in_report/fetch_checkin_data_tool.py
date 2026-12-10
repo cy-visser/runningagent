@@ -11,7 +11,7 @@ from ...shared.dates import get_today_date, iso_date, parse_date
 from ...shared.goal_distance import resolve_goal_distance
 from ...shared.goal_plan import current_goal, goal_race_dates
 from ...shared.health_metrics import HEALTH_BASELINE_DAYS, extract_health_metrics_dated
-from ...shared.hr_pace_fit import LT_FIT_WEEKS
+from ...shared.hr_pace_fit import LT_FIT_WEEKS, is_run, week_aerobic_ef
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.running_dynamics import (
@@ -28,8 +28,7 @@ from ...shared.goal_projection.health_flag import health_readiness, recent_hard_
 from ...shared.goal_projection.projection_cache import save_projection_to_cache
 from .helpers.lt_paces import checkin_lt_paces
 from .helpers.north_star_progress import north_star_progress
-from ...shared.goal_projection.projection_evidence import PROJECTION_WINDOW_DAYS
-from ...shared.goal_projection.race_projection import build_goal_projection
+from ...shared.goal_projection.predictor import build_goal_prediction, effective_window_start, required_history_start
 from .helpers.run_weather import fetch_checkin_weather_map
 from .helpers.web_report import CHECKIN_REPORT_STATE_KEY, checkin_report_data
 from .helpers.weekly_totals import annotate_week_progression
@@ -55,7 +54,7 @@ async def fetch_checkin_data(
 
     start_str, end_str = iso_date(q_start), iso_date(q_end)
     recovery_end_str = iso_date(min(q_end, today_date))
-    workouts_start = min(q_start, today_date - timedelta(days=PROJECTION_WINDOW_DAYS))
+    workouts_start = min(q_start, required_history_start(profile, today_date))
     metrics_start = min(q_start, today_date - timedelta(days=HEALTH_BASELINE_DAYS))
     history_start = min(q_start, today_date - timedelta(days=PROJECTION_LOOKBACK_DAYS))
 
@@ -95,7 +94,10 @@ async def fetch_checkin_data(
 
     dated_metrics = extract_health_metrics_dated(raw["recovery metrics"]) if raw["recovery metrics"] else None
     metrics_data = (
-        {k: [v for d, v in vals if d >= q_start] for k, vals in dated_metrics.items()}
+        {
+            k: [v for d, v in sorted(vals, key=lambda x: x[0]) if d >= q_start]
+            for k, vals in dated_metrics.items()
+        }
         if dated_metrics else None
     )
     fitness_data = summarize_fitness(raw["fitness PMC"], profile, today_date, window_start=q_start)
@@ -123,7 +125,7 @@ async def fetch_checkin_data(
 
     # Phase 2: project the goal race (cache-first analyses) while fetching run-time weather.
     race_projection, weather_map = await asyncio.gather(
-        build_goal_projection(
+        build_goal_prediction(
             tool_context, goal_label, profile, all_workouts, fitness_data,
             raw.get("athlete settings"), dated_metrics, today_date,
             refresh_cache=refresh_analysis_cache,
@@ -133,21 +135,41 @@ async def fetch_checkin_data(
     )
     await save_projection_to_cache(profile, race_projection, today_date, trigger="check_in")
 
-    # LT1 (top of TP HR zone 2) / LT2 (LTHR) paces, same fit as the trend report.
+    # LT1 (top of TP HR zone 2) / LT2 (LTHR) paces and weekly aerobic EF, shared with Trend Analysis.
     records = raw.get("training records") or []
+    run_dates = [
+        d for r in records
+        if is_run(r) and (d := parse_date(r.get("date"))) is not None and d <= today_date
+    ]
+    layoff_info = effective_window_start(run_dates, today_date, 2 * LT_FIT_WEEKS * 7)
+    layoff_days = layoff_info[1]
+    thresholds = extract_thresholds(raw["athlete settings"])
+    lthr = thresholds.get("lthr")
+    threshold_speed = thresholds.get("threshold_speed")
     zones = extract_hr_zones(raw["athlete settings"])
     lt = checkin_lt_paces(
-        records, today_date,
-        extract_thresholds(raw["athlete settings"]).get("lthr"),
+        records,
+        today_date,
+        lthr,
         zones[1]["max"] if len(zones) >= 2 else None,
+        threshold_speed=threshold_speed,
+        layoff_info=layoff_info,
     )
+    for w in weekly_totals:
+        w_start_iso, w_end_iso = w["start_date"].isoformat(), w["end_date"].isoformat()
+        w_runs = [r for r in records if is_run(r) and w_start_iso <= (r.get("date") or "") <= w_end_iso]
+        ef, _, ef_confounded, ef_reason = week_aerobic_ef(w_runs, lthr, threshold_speed)
+        w["aerobic_ef"] = ef
+        w["ef_confounded"] = ef_confounded
+        w["ef_confound_reason"] = ef_reason
 
-    # Pace-matched running dynamics (4-wk vs prior 4-wk) + 14d late-run drift from existing training_log.
+    # Pace-matched running dynamics (4-wk vs prior 4-wk, never crossing a layoff) + 14d late-run drift.
     ref_speed = reference_easy_speed(records)
     now_form = form_at_speed(records, today_date, ref_speed)
+    prev_form_end = today_date - timedelta(weeks=FORM_FIT_WEEKS)
     prev_form = (
-        form_at_speed(records, today_date - timedelta(weeks=FORM_FIT_WEEKS), ref_speed)
-        if now_form else None
+        form_at_speed(records, prev_form_end, ref_speed)
+        if now_form and not (layoff_days and prev_form_end < layoff_info[0]) else None
     )
     fade_14d = late_fade_summary(records, since_date=q_start)
     checkin_dynamics = (
@@ -159,7 +181,7 @@ async def fetch_checkin_data(
     # coach reasons over the same numbers in the summary below and writes only the judgement.
     tool_context.state[CHECKIN_REPORT_STATE_KEY] = checkin_report_data(
         q_start, q_end, fitness_data, race_projection, weekly_totals, dated_metrics,
-        lt_paces=lt, dynamics=checkin_dynamics,
+        lt_paces=lt, dynamics=checkin_dynamics, layoff_info=layoff_info,
     )
 
     summary = compile_checkin_summary(
@@ -176,6 +198,7 @@ async def fetch_checkin_data(
         recovery_baseline=recovery_baseline,
         lt_paces=lt,
         dynamics=checkin_dynamics,
+        layoff_info=layoff_info,
     )
     ns_progress = north_star_progress(profile, race_projection, today_date)
     return f"{summary}\n\n{ns_progress}" if ns_progress else summary

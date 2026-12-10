@@ -36,7 +36,7 @@ class CheckinAction(_Action):
 
 
 class ProjectRaceAction(_Action):
-    """Internal zero-LLM 12-week race projection calculation writing to Firestore."""
+    """Internal zero-LLM evidence-based race prediction calculation writing to Firestore."""
 
     skill: Literal["check-in-report:project"]
     refresh_analysis_cache: Optional[bool] = None

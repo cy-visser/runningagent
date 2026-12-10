@@ -4,7 +4,7 @@ from ....shared.goal_distance import DEFAULT_PEAK_CTL, DEFAULT_PEAK_RANGE
 from ....shared.hr_pace_fit import LT_FIT_WEEKS
 from ....shared.units import fmt_clock
 from ....shared.goal_projection.goal_trajectory import TAPER_WEEKS
-from ....shared.goal_projection.race_projection import format_drivers_table, format_projection_row
+from ....shared.goal_projection.predictor import format_drivers_table, format_prediction_row
 
 
 def _lt_change(now_s: float, prev_s: float) -> str:
@@ -15,10 +15,11 @@ def _lt_change(now_s: float, prev_s: float) -> str:
 
 
 def format_lt_rows(lt: Optional[dict]) -> str:
-    """Pace @ LT1 / LT2 rows (current 4-week HR->pace fit vs the previous 4 weeks)."""
+    """Strictly interpolated Pace @ LT1 / LT2 rows (current 4-week calm/cool fit vs previous 4 weeks)."""
     if not lt:
         return ""
     now, prev = lt.get("now") or {}, lt.get("prev") or {}
+    layoff_days = lt.get("layoff_days")
     rows = ""
     for key, label, hr_label in (
         ("lt1", "Pace @ LT1", f"top Z2, {round(lt['lt1_hr'])} bpm" if lt.get("lt1_hr") else "top Z2"),
@@ -30,11 +31,11 @@ def format_lt_rows(lt: Optional[dict]) -> str:
         if prev_s is not None:
             ref = f"prev {LT_FIT_WEEKS} wks `{fmt_clock(prev_s)}/km`"
             trend = _lt_change(now_s, prev_s)
+        elif layoff_days:
+            ref, trend = f"post-{layoff_days}d layoff (prior {LT_FIT_WEEKS} wk excluded)", "n/a"
         else:
             ref, trend = f"no prior {LT_FIT_WEEKS}-wk fit", "n/a"
-        if now.get(f"{key}_extrapolated"):
-            trend += " (HR outside the fitted HR range: extrapolated)"
-        rows += f"| **{label}** ({hr_label}) | `{fmt_clock(now_s)}/km` | {ref} | {trend} |\n"
+        rows += f"| **{label}** ({hr_label}, observed) | `{fmt_clock(now_s)}/km` | {ref} | {trend} |\n"
     return rows
 
 
@@ -87,7 +88,7 @@ def format_fitness_pmc(
     range_str = f" (Range: `{ref_range[0]}-{ref_range[1]}`)" if ref_range and len(ref_range) == 2 else ""
 
     race_projection = race_projection or {}
-    projection_row = format_projection_row(
+    projection_row = format_prediction_row(
         race_projection.get("projection"), race_projection.get("goal_label"), weeks_str
     )
     drivers = format_drivers_table(race_projection.get("projection"))

@@ -18,8 +18,8 @@ from ..sports import RUN_SPORTS, is_quality_title, is_race_title
 
 logger = logging.getLogger(__name__)
 
-PROJECTION_WINDOW_DAYS = 84   # 12 weeks of training history
-MAX_ANALYSES = 14             # uncached key-session cap across 12 weeks (cached/logged runs are free)
+PROJECTION_WINDOW_DAYS = 56   # 8-week max rolling evidence window (6 wk for 5K/10K)
+MAX_ANALYSES = 14             # uncached key-session cap (cached/logged runs are free)
 # Runs this long are long runs whatever the goal (their MP blocks are not threshold work).
 ABSOLUTE_LONG_KM = 20.0
 
@@ -28,6 +28,7 @@ QUALITY_MIN_LAP_S = 60.0
 QUALITY_MIN_KM = 0.5
 QUALITY_STEP_TARGET_PCT = 87.0
 QUALITY_HR_RATIO = 0.88
+QUALITY_HR_MIN_SPEED_RATIO = 0.85  # blocks walk recoveries and drifted cool-downs from HR-only credit
 QUALITY_SPEED_RATIO = 0.92
 QUALITY_GOAL_SPEED_RATIO = 0.95
 
@@ -91,7 +92,8 @@ def quality_distance_km(
             dkm = speed * dur / 1000.0
         if not dkm or dkm <= 0:
             continue
-        hr_qual = bool(lthr and hr and hr >= QUALITY_HR_RATIO * lthr)
+        speed_ok = not (threshold_speed and speed and speed < QUALITY_HR_MIN_SPEED_RATIO * threshold_speed)
+        hr_qual = bool(lthr and hr and hr >= QUALITY_HR_RATIO * lthr and speed_ok)
         thr_qual = bool(threshold_speed and speed and speed >= QUALITY_SPEED_RATIO * threshold_speed)
         goal_qual = bool(goal_speed and speed and speed >= QUALITY_GOAL_SPEED_RATIO * goal_speed)
         if hr_qual or thr_qual or goal_qual:
@@ -135,7 +137,7 @@ def has_quality_kms(
 def _record_has_quality(record: Optional[dict]) -> bool:
     if not isinstance(record, dict):
         return False
-    if record.get("kind") in ("quality", "race"):
+    if record.get("kind") == "race":
         return True
     thr = record.get("thresholds") or {}
     return has_quality_kms(
@@ -148,8 +150,13 @@ def _record_has_quality(record: Optional[dict]) -> bool:
     )
 
 
-def classify_run(workout: dict, goal_label: str, record: Optional[dict] = None) -> str:
-    """Returns 'race', 'long', 'quality' or 'easy' from title, distance and recorded intervals/laps.
+def classify_run(
+    workout: dict,
+    goal_label: str,
+    record: Optional[dict] = None,
+    race_dates: Any = (),
+) -> str:
+    """Returns 'race', 'long', 'quality' or 'easy' from title, distance, race dates and recorded intervals/laps.
 
     Precedence: race > clearly long (titled 'long' or >= ABSOLUTE_LONG_KM) >
     quality (title or recorded quality intervals/laps) > goal-relative long distance > easy.
@@ -157,7 +164,9 @@ def classify_run(workout: dict, goal_label: str, record: Optional[dict] = None) 
     title = str(workout.get("title") or (record or {}).get("title") or "")
     km = _num(workout.get("distance_actual_km")) or _num(workout.get("distance_km")) or 0.0
     long_km = DISTANCE_PROFILES[goal_label]["long_km"]
-    if is_race_title(title) or (record or {}).get("kind") == "race":
+    run_date = parse_date(workout.get("date") or workout.get("start_time") or (record or {}).get("date"))
+    race_days = set(race_dates or ())
+    if (run_date is not None and run_date in race_days) or is_race_title(title) or (record or {}).get("kind") == "race":
         return "race"
     if km >= ABSOLUTE_LONG_KM or "long" in title.lower():
         return "long"
@@ -188,13 +197,14 @@ def select_for_analysis(
     goal_label: str,
     max_n: int = MAX_ANALYSES,
     records_by_id: Optional[dict[str, dict]] = None,
+    race_dates: Any = (),
 ) -> list[dict]:
-    """Picks the most informative runs in the 12-week window to analyse: races, quality, long runs."""
+    """Picks the most informative runs in the rolling evidence window to analyse: races, quality, long runs."""
     records_by_id = records_by_id or {}
     buckets: dict[str, list[dict]] = {"race": [], "quality": [], "long": []}
     for w in runs:
         wid = str(w.get("id") or "")
-        kind = classify_run(w, goal_label, records_by_id.get(wid))
+        kind = classify_run(w, goal_label, records_by_id.get(wid), race_dates=race_dates)
         if kind in buckets:
             buckets[kind].append(w)
     picked = buckets["race"][:3] + buckets["quality"][:7] + buckets["long"][:4]
@@ -217,9 +227,13 @@ def summary_from_training_record(record: Optional[dict]) -> Optional[dict]:
         "title": record.get("title") or "",
         "distance_km": _num(record.get("distance_km")),
         "duration_s": _num(record.get("duration_s")),
+        "ef": _num(record.get("ef")),
+        "avg_hr": _num(record.get("avg_hr")),
         "pa_hr": _num(record.get("pa_hr")),
+        "session_decoupling": _num(record.get("session_decoupling")),
         "laps": record["laps"],
         "weather": record.get("weather"),
+        "context": record.get("context"),
         "work_intervals": record.get("work_intervals"),
         "kind": record.get("kind"),
     }
@@ -232,8 +246,9 @@ async def load_workout_summaries(
     refresh: bool = False,
     training_records: Optional[list[dict]] = None,
     goal_label: Optional[str] = None,
+    race_dates: Any = (),
 ) -> list[dict]:
-    """Training-log-first workout summaries across the 12-week window.
+    """Training-log-first workout summaries across the rolling evidence window.
 
     Any run already recorded in `training_records` (from `analyze_workout` or trend gap-fill) is
     included at zero TrainingPeaks API cost; `workouts` (from `select_for_analysis`) fills any
@@ -269,7 +284,7 @@ async def load_workout_summaries(
             wid = str(s.get("workout_id") or "")
             rec = records_by_id.get(wid)
             s["session_kind"] = classify_run(
-                s | {"distance_actual_km": s.get("distance_km")}, goal_label, rec
+                s | {"distance_actual_km": s.get("distance_km")}, goal_label, rec, race_dates=race_dates
             )
     out.sort(key=lambda s: str(s.get("date") or ""), reverse=True)
     logger.info(
