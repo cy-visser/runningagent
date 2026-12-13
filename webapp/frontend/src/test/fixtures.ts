@@ -858,33 +858,6 @@ export const DEMO_PLAN: StagedTrainingPlan = {
   weeks: DEMO_PLAN_WEEK_LIST,
 };
 
-/** Demo coach opener after Build Plan: proposes a block and asks questions; nothing is built yet. */
-export const DEMO_BLOCK_OPENER = `Hey Cyrille! 👋 Let's shape your next block together.
-
-You're heading for **Sub-1:26 at CPC Loop Den Haag on 14 Mar**, then the Rotterdam Marathon. With your 1:27:40 half PR and a steady ~45 km/week lately, here's what I'd propose:
-
-- **16 weeks**, 23 Nov → 14 Mar: base (5) → build (6) → HM-specific (3) → taper (2)
-- Peak around **60 km/week**, long run up to **24 km** with HM-pace blocks
-- Two quality sessions a week (threshold + HM pace), strength 2x in base and build
-
-Before I put it together, a few things only you can tell me:
-1. How many days a week can you run, and which day suits the long run?
-2. Any holidays, travel or work peaks between now and March?
-3. How's the body feeling right now — any niggles I should plan around?`;
-
-export const DEMO_PLAN_MARKDOWN = `### Block Strategy
-
-16-week build from aerobic base into HM-specific endurance for **CPC Loop Den Haag** (3:1 cycle, 2-week taper).
-
-1. **Volume & Long Runs:** Ramps from ~45 km to **60 km/week** (W11–W13), peaking at a **23 km** (\`+6@HM\`) long run before taper.
-2. **Intensity & Rhythm:** Tuesday VO2max/hills and Thursday threshold stay separated by easy Wednesday km and Saturday rest (~80/20 split).
-3. **Strength & Cross-Training:** Monday heavy lower and Thursday PM core/hips taper to 1x in peak; Friday's Z1 spin adds low-impact load.
-4. **Watchpoints:**
-   - Keep Wednesday easy runs below LT1 (141 bpm) once HM-pace long runs start in W9.
-   - Maintain single-leg calf raises to protect Achilles resilience before 6x1 km work.
-
-- **${DEMO_PLAN_WEEKS}-week plan staged:** ${DEMO_PLAN.totals.sessions} sessions (${DEMO_PLAN.totals.create} new · ${DEMO_PLAN.totals.update} updated · ${DEMO_PLAN.totals.delete} removed). Review the weeks below and press **Apply to TrainingPeaks**.`;
-
 function buildDemoYearHeatmap(): Array<{ week: string; days: YearReviewHeatmapDay[] }> {
   const raceMap: Record<string, string> = {
     "2026-01-18": "Winter 10-Mile Benchmark",

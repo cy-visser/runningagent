@@ -5,12 +5,8 @@ import asyncio
 import copy
 from datetime import date
 
-from google.adk.models.llm_request import LlmRequest
-from google.genai import types
-
 from running_coach.coach.coaching.goal_plan_summary import format_goal_plan
 from running_coach.coach.coaching.instruction import build_profile_context
-from running_coach.coach.coaching.model_callbacks import apply_thinking_policy
 from running_coach.coach.onboarding import profile_creation
 from running_coach.features.plan_builder.apply_training_plan_tool import apply_training_plan
 from running_coach.features.plan_builder.stage_training_plan_tool import stage_training_plan
@@ -83,11 +79,7 @@ def test_profile_block_and_goal_plan_table_show_the_planning_status():
     assert "(Timeline: 2026-12-06; planned)" in build_profile_context({**SINGLE_PROFILE, "planned": True}, TODAY)
 
 
-def test_uniform_medium_thinking_and_later_planned_blocks_collapse():
-    req = LlmRequest(model="gemini-4-argon", contents=[], config=types.GenerateContentConfig())
-    apply_thinking_policy(None, req)
-    assert req.config.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
-
+def test_later_planned_blocks_collapse_in_goal_plan():
     multi = copy.deepcopy(PLAN_PROFILE)
     multi["sub_goals"].extend([
         {"goal": "Sub-1:32 HM", "start_date": "2027-03-01", "race_date": "2027-05-16", "planned": True},

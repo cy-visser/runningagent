@@ -23,11 +23,11 @@ export const SHOE_SLOTS: ReadonlyArray<{
   label: string;
   placeholder: string;
 }> = [
-  { key: "easy", label: "Easy", placeholder: "Superblast 2" },
-  { key: "tempo", label: "Tempo/Threshold", placeholder: "Magic Speed 4" },
-  { key: "interval", label: "Interval", placeholder: "Takumi Sen 10" },
-  { key: "long_run", label: "Long run", placeholder: "Superblast 2" },
-  { key: "race", label: "Race", placeholder: "Metaspeed Sky Paris" },
+  { key: "easy", label: "Easy", placeholder: "Daily / recovery trainer" },
+  { key: "tempo", label: "Tempo/Threshold", placeholder: "Tempo / threshold shoe" },
+  { key: "interval", label: "Interval", placeholder: "Lightweight speed / track shoe" },
+  { key: "long_run", label: "Long run", placeholder: "Cushioned long-run shoe" },
+  { key: "race", label: "Race", placeholder: "Race-day shoe" },
 ];
 
 export type EditablePersonalRecords = Record<

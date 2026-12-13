@@ -3,35 +3,27 @@
 from __future__ import annotations
 
 from datetime import date
-import re
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-# Mirrors running_coach/shared/race_time.py (the web backend is deployed without the coach package).
-_RACE_TIME_RE = re.compile(r"^(?:(\d{1,2}):)?(\d{1,3}):(\d{2})$")
-# Mirrors running_coach/shared/training_times.py: preferred part of the day to run / do strength.
+from running_coach.shared.dates import parse_date
+from running_coach.shared.goal_distance import resolve_goal_distance as resolve_web_goal_distance
+from running_coach.shared.goal_plan import (
+    KIND_SUB_GOAL,
+    active_race_goal,
+    all_future_goals_planned,
+    blocks,
+    goal_key,
+    is_plan,
+    normalize_timeline,
+    north_star,
+)
+from running_coach.shared.race_time import parse_race_time
+
 TimeOfDay = Literal["morning", "afternoon", "evening"]
 # Legacy profile fields deleted on every save.
 LEGACY_PROFILE_FIELDS = ("cross_training_strength", "taper_weeks")
-
-
-def parse_race_time(raw: Optional[str]) -> tuple[str, int]:
-    """Parses 'MM:SS' or 'H:MM:SS' into `(normalised, seconds)`; raises ValueError when invalid."""
-    text = str(raw or "").strip()
-    match = _RACE_TIME_RE.match(text)
-    if not match:
-        raise ValueError(f"Race time must be MM:SS or H:MM:SS, got {raw!r}.")
-    hours = int(match.group(1) or 0)
-    minutes, seconds = int(match.group(2)), int(match.group(3))
-    if seconds >= 60 or (match.group(1) is not None and minutes >= 60):
-        raise ValueError(f"Race time {raw!r} has minutes or seconds out of range.")
-    total = hours * 3600 + minutes * 60 + seconds
-    if total <= 0:
-        raise ValueError("Race time must be greater than zero.")
-    h, rem = divmod(total, 3600)
-    m, s = divmod(rem, 60)
-    return (f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"), total
 
 
 def _parse_iso_date(raw: Optional[str], field_label: str) -> date:
@@ -202,33 +194,6 @@ class ProfileUpdatePayload(BaseModel):
         return self
 
 
-# Mirrors running_coach/shared/goal_distance.py so the standalone web BFF resolves race distances identically.
-_WEB_DISTANCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("ultra", re.compile(r"\bultra\b|\b(50|100)\s?(k|km|mi|miles?)\b")),
-    ("half", re.compile(r"\bhalf\b|\b21(\.1)?\s?km?\b")),
-    ("10mi", re.compile(r"\b(10|ten)[\s-]?mi(les?)?\b|\b16(\.1)?\s?km?\b")),
-    ("marathon", re.compile(r"\bmarathon\b|\b42(\.2)?\s?km?\b")),
-    ("10k", re.compile(r"\b10\s?km?\b")),
-    ("5k", re.compile(r"\b5\s?km?\b")),
-)
-_WEB_GOAL_LABELS = {
-    "5k": "5K",
-    "10k": "10K",
-    "10mi": "10 Mile",
-    "half": "Half Marathon",
-    "marathon": "Marathon",
-}
-
-
-def resolve_web_goal_distance(goal_text: Optional[str]) -> Optional[str]:
-    """Returns '5K' | '10K' | '10 Mile' | 'Half Marathon' | 'Marathon' for supported race goals, else None."""
-    text = str(goal_text or "").lower()
-    for key, pattern in _WEB_DISTANCE_PATTERNS:
-        if pattern.search(text):
-            return _WEB_GOAL_LABELS.get(key)
-    return None
-
-
 def _sub_goal_key(goal: Optional[str], race_date: Optional[str]) -> tuple[str, str]:
     return ((goal or "").strip().lower(), (race_date or "").strip()[:10])
 
@@ -340,99 +305,51 @@ def profile_state_for(profile: Optional[dict[str, Any]]) -> Literal["none", "nee
     return "ready" if (has_single or has_plan) else "needs_onboarding"
 
 
-def _race(goal_date: Any) -> Optional[date]:
-    try:
-        return date.fromisoformat(str(goal_date or "")[:10])
-    except ValueError:
-        return None
-
-
-def _norm_iso(goal_date: Any) -> str:
-    parsed = _race(goal_date)
-    return parsed.isoformat() if parsed else str(goal_date or "").strip()
-
-
 def resolve_active_race_goal(
     profile: Optional[dict[str, Any]],
     today: Optional[date] = None,
 ) -> dict[str, Any]:
-    """Resolves the active goal/sub-goal and cache `goal_key` (mirrors `running_coach.shared.goal_plan`)."""
+    """Resolves the active goal/sub-goal and cache `goal_key` using `running_coach.shared.goal_plan`."""
     ref = today or date.today()
     if not profile or profile.get("goal_type") == "none":
         return {"status": "no_goal", "goal_key": "none::", "active_goal": None, "north_star": None}
 
-    is_plan_mode = profile.get("goal_type") == "plan" and isinstance(profile.get("north_star"), dict)
-    if is_plan_mode:
-        subs = [s for s in (profile.get("sub_goals") or []) if isinstance(s, dict)]
-        subs.sort(key=lambda s: _race(s.get("race_date")) or date.max)
-        ns = profile.get("north_star") or {}
-        chosen_idx: Optional[int] = None
-        for idx, sg in enumerate(subs):
-            rd = _race(sg.get("race_date"))
-            if (rd or date.max) >= ref:
-                chosen_idx = idx
-                break
-        if chosen_idx is not None:
-            sg = subs[chosen_idx]
-            kind = "sub_goal"
-            goal_text = sg.get("goal")
-            race_name = sg.get("race_name")
-            race_date_raw = sg.get("race_date")
-            start_date_raw = sg.get("start_date")
-            planned = bool(sg.get("planned"))
-            step, total_subs = chosen_idx + 1, len(subs)
-        else:
-            kind = "north_star"
-            goal_text = ns.get("goal")
-            race_name = ns.get("race_name")
-            race_date_raw = ns.get("race_date")
-            start_date_raw = ns.get("start_date")
-            planned = bool(ns.get("planned"))
-            step, total_subs = None, len(subs) or None
-        ns_summary = {
-            "goal": ns.get("goal"),
-            "race_name": ns.get("race_name"),
-            "race_date": ns.get("race_date"),
-        }
-    else:
-        kind = "single"
-        goal_text = profile.get("training_goal")
-        race_name = None
-        race_date_raw = profile.get("timeline")
-        start_date_raw = profile.get("goal_set_date")
-        planned = bool(profile.get("planned"))
-        step, total_subs = None, None
-        ns_summary = None
+    goal, label, status = active_race_goal(profile, ref)
+    kind = goal["kind"]
+    clean_goal = str(goal.get("training_goal") or "").strip()
+    norm_race = normalize_timeline(goal.get("timeline")) or ""
+    g_key = goal_key(goal)
+    r_day = parse_date(goal.get("timeline"))
+    start_raw = (profile.get("north_star") or {}).get("start_date") if kind == "north_star" else goal.get("goal_set_date")
+    s_day = parse_date(start_raw)
+    step = total_subs = None
+    ns_summary = None
+    if is_plan(profile) and isinstance(profile.get("north_star"), dict):
+        subs = [b for b in blocks(profile) if b["kind"] == KIND_SUB_GOAL]
+        total_subs = len(subs) or None
+        if kind == KIND_SUB_GOAL:
+            step = next((i + 1 for i, b in enumerate(subs) if b["index"] == goal.get("index")), None)
+        ns = north_star(profile)
+        if ns:
+            ns_summary = {"goal": ns["training_goal"], "race_name": ns["race_name"], "race_date": ns["timeline"]}
 
-    clean_goal = str(goal_text or "").strip()
-    norm_race = _norm_iso(race_date_raw)
-    g_key = f"{kind}:{clean_goal.lower()}:{norm_race}"
-    r_day = _race(race_date_raw)
-    s_day = _race(start_date_raw)
-    weeks_remaining = round(max(0.0, (r_day - ref).days / 7.0), 1) if r_day else None
-    label = resolve_web_goal_distance(clean_goal)
+    if status == "no_goal":
+        return {"status": "no_goal", "goal_key": g_key, "active_goal": None, "north_star": ns_summary}
 
     active_payload = {
         "kind": kind,
         "training_goal": clean_goal or None,
-        "race_name": race_name,
+        "race_name": goal.get("race_name") if kind != "single" else None,
         "race_date": norm_race or None,
-        "start_date": s_day.isoformat() if s_day else (str(start_date_raw).strip() or None),
+        "start_date": s_day.isoformat() if s_day else (str(start_raw or "").strip() or None),
         "goal_label": label,
-        "planned": planned,
+        "planned": bool(goal.get("planned")),
         "before_start": bool(s_day and ref < s_day),
-        "weeks_remaining": weeks_remaining,
+        "weeks_remaining": round(max(0.0, (r_day - ref).days / 7.0), 1) if r_day else None,
         "sub_goal_step": step,
         "sub_goal_total": total_subs,
     }
-
-    if not clean_goal:
-        return {"status": "no_goal", "goal_key": g_key, "active_goal": None, "north_star": ns_summary}
-    if kind != "sub_goal" and r_day and ref > r_day:
-        return {"status": "race_passed", "goal_key": g_key, "active_goal": active_payload, "north_star": ns_summary}
-    if not label:
-        return {"status": "non_race_goal", "goal_key": g_key, "active_goal": active_payload, "north_star": ns_summary}
-    return {"status": "ok", "goal_key": g_key, "active_goal": active_payload, "north_star": ns_summary}
+    return {"status": status, "goal_key": g_key, "active_goal": active_payload, "north_star": ns_summary}
 
 
 def summarize_profile(profile: Optional[dict[str, Any]], today: Optional[date] = None) -> Optional[dict[str, Any]]:
@@ -472,16 +389,5 @@ def summarize_profile(profile: Optional[dict[str, Any]], today: Optional[date] =
 
 
 def all_goals_planned(profile: Optional[dict[str, Any]], today: Optional[date] = None) -> bool:
-    """At least one goal races today or later and every such goal is planned (Build Plan has nothing to do).
-    Mirrors `running_coach.shared.goal_plan.all_future_goals_planned`."""
-    profile = profile or {}
-    if profile.get("goal_type") == "none":
-        return False
-    ref = today or date.today()
-    if profile.get("goal_type") == "plan" and isinstance(profile.get("north_star"), dict):
-        goals = [(s.get("race_date"), s.get("planned")) for s in profile.get("sub_goals") or [] if isinstance(s, dict)]
-        goals.append((profile["north_star"].get("race_date"), profile["north_star"].get("planned")))
-    else:
-        goals = [(profile.get("timeline"), profile.get("planned"))]
-    future = [bool(planned) for race, planned in goals if (r := _race(race)) and r >= ref]
-    return bool(future) and all(future)
+    """At least one goal races today or later and every such goal is planned."""
+    return all_future_goals_planned(profile, today or date.today())

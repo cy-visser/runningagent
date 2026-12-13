@@ -20,7 +20,7 @@ async def gapfill_one(
     async with sem:
         wid = str(workout.get("id"))
         is_run = str(workout.get("sport") or "").lower() in RUN_SPORTS
-        fetches = {"meta": tp_calls.run_tp_tool(tool_context, "tp_get_workout", workout_id=wid)}
+        fetches = {"meta": tp_calls.fetch_workout_detail(tool_context, wid)}
         if is_run:
             fetches["analysis"] = tp_calls.run_tp_tool(tool_context, "tp_analyze_workout", workout_id=wid)
         raw = await gather_labeled(fetches)

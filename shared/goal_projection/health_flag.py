@@ -14,7 +14,6 @@ SLEEP_DROP_H = 0.75
 HEAVY_TSB = -10.0
 HEAVY_ATL_CTL = 1.15
 RACE_WEEK_DAYS = 7
-MAX_HEALTH_PENALTY = 0.02
 # A recent race or unusually big day explains suppressed HRV/RHR during its recovery window, even
 # when the PMC looks fresh (one session after a taper barely moves ATL/TSB).
 HARD_EFFORT_LOOKBACK_DAYS = 21
@@ -113,7 +112,7 @@ def health_readiness(
     verdict-free text for the coach (deltas, the recent hard effort, TSB and ATL:CTL).
     """
     if not dated_metrics:
-        return {"flag": "⚪", "markers": 0, "confidence_drop": False, "penalty": 0.0, "detail": "no health data",
+        return {"flag": "⚪", "markers": 0, "confidence_drop": False, "detail": "no health data",
                 "facts": "no health data"}
     recent_start = today - timedelta(days=HEALTH_WINDOW_DAYS - 1)
     base_start = today - timedelta(days=HEALTH_BASELINE_DAYS)
@@ -141,7 +140,7 @@ def health_readiness(
         markers += bool(sl_b) and (sl_b - sl_r) >= SLEEP_DROP_H
 
     if not parts:
-        return {"flag": "⚪", "markers": 0, "confidence_drop": False, "penalty": 0.0, "detail": "no health data",
+        return {"flag": "⚪", "markers": 0, "confidence_drop": False, "detail": "no health data",
                 "facts": "no health data"}
 
     heavy = (tsb is not None and tsb <= HEAVY_TSB) or (bool(atl) and bool(ctl) and atl / ctl >= HEAVY_ATL_CTL)
@@ -156,23 +155,22 @@ def health_readiness(
 
 def _readiness_verdict(markers: int, race_week: bool, heavy: bool, recent_effort: Optional[dict],
                        detail: str) -> dict:
-    """Web flag/detail and model penalty/confidence_drop (never rendered into the coach's text)."""
+    """Web flag/detail and confidence_drop (never rendered into the coach's text)."""
     if markers >= 2:
         if race_week:
-            penalty = min(MAX_HEALTH_PENALTY, MAX_HEALTH_PENALTY * markers / 3)
-            return {"flag": "🔴", "markers": markers, "confidence_drop": True, "penalty": penalty,
-                    "detail": f"{detail} — poor trend in race week (+{penalty * 100:.1f}% race-day)"}
+            return {"flag": "🔴", "markers": markers, "confidence_drop": True,
+                    "detail": f"{detail} — poor trend in race week"}
         if recent_effort:
             e = recent_effort
             ago = "today" if e["days_ago"] == 0 else f"{e['days_ago']} day{'s' if e['days_ago'] != 1 else ''} ago"
-            return {"flag": "🟡", "markers": markers, "confidence_drop": False, "penalty": 0.0,
+            return {"flag": "🟡", "markers": markers, "confidence_drop": False,
                     "detail": f"{detail} — recovery after '{e['title']}' ({_fmt_day(e['date'])}, {ago}; "
                               f"typically ~{e['recovery_days']} days)"}
         if heavy:
-            return {"flag": "🟡", "markers": markers, "confidence_drop": False, "penalty": 0.0,
+            return {"flag": "🟡", "markers": markers, "confidence_drop": False,
                     "detail": f"{detail} — training-induced, expected to clear in taper"}
-        return {"flag": "🔴", "markers": markers, "confidence_drop": True, "penalty": 0.0,
+        return {"flag": "🔴", "markers": markers, "confidence_drop": True,
                 "detail": f"{detail} — not explained by training load (illness/stress?)"}
     if markers == 1:
-        return {"flag": "🟡", "markers": 1, "confidence_drop": False, "penalty": 0.0, "detail": detail}
-    return {"flag": "🟢", "markers": 0, "confidence_drop": False, "penalty": 0.0, "detail": detail}
+        return {"flag": "🟡", "markers": 1, "confidence_drop": False, "detail": detail}
+    return {"flag": "🟢", "markers": 0, "confidence_drop": False, "detail": detail}

@@ -92,6 +92,7 @@ def test_coaching_instruction_notices_and_uniform_medium_thinking(runner):
     assert "never write paces yourself" not in get_skill_instructions("plan-builder")
     assert "@M:SS" in get_skill_instructions("plan-builder")
     assert "trend-analysis" not in plan_instr and "fetch_trend_data" not in plan_instr
+    assert "ONE `lookup_shoes` call/turn" in plan_instr
     assert "⚠️ (caution/watch) or 🔴 (high risk/conflict)" in plan_instr
 
 
@@ -220,16 +221,17 @@ def test_baseline_prompt_and_tool_schemas_stay_lean_and_static(monkeypatch):
         "stage_training_plan",
         "request_new_goal",
         "get_weather",
+        "lookup_shoes",
     }
     assert all("response_json_schema" not in d for d in decls)
 
     stage_chars = len(json.dumps(by_name["stage_workout_changes"], ensure_ascii=False))
     total_tool_chars = sum(len(json.dumps(d, ensure_ascii=False)) for d in decls)
     assert stage_chars <= 850
-    assert total_tool_chars <= 3550
+    assert total_tool_chars <= 3850
 
     plan_si_chars = len(plan_req.config.system_instruction)
     single_si_chars = len(single_req.config.system_instruction)
-    assert plan_si_chars <= 3650
-    assert (single_si_chars + total_tool_chars) <= 6700
-    assert (plan_si_chars + total_tool_chars) <= 7150
+    assert plan_si_chars <= 3705
+    assert (single_si_chars + total_tool_chars) <= 7050
+    assert (plan_si_chars + total_tool_chars) <= 7510

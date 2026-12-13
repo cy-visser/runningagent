@@ -20,6 +20,7 @@ from ...shared.runner_identity import profile_user_id
 from ...shared.running_dynamics import (
     DYNAMICS_SCHEMA_VERSION,
     dynamics_by_band,
+    format_late_fade_lines,
     format_pace_band_table,
     format_ref_pace,
     late_fade_summary,
@@ -76,34 +77,11 @@ def _format_dynamics_section(
     table = format_pace_band_table(band_info)
     if table:
         parts.append(table)
-    fade = dynamics_summary.get("late_fade") if dynamics_summary else None
-    if isinstance(fade, dict) and fade.get("checked"):
-        meds = []
-        if fade.get("median_gct_delta_ms") is not None:
-            meds.append(f"median GCT `{fade['median_gct_delta_ms']:+.0f} ms`")
-        if fade.get("median_vr_delta_pp") is not None:
-            meds.append(f"median Vert Ratio `{fade['median_vr_delta_pp']:+.2f} pp`")
-        med_str = f" ({', '.join(meds)})" if meds else ""
-        fade_lines = [
-            f"- Late-run mechanical durability (window): `{fade['faded']}/{fade['checked']}` runs flagged{med_str}"
-        ]
-        for item in fade.get("flagged_runs") or []:
-            deltas = []
-            if item.get("gct_delta_ms") is not None:
-                deltas.append(f"GCT {item['gct_delta_ms']:+.0f} ms")
-            if item.get("vr_delta_pp") is not None:
-                deltas.append(f"Vert Ratio {item['vr_delta_pp']:+.2f} pp")
-            if item.get("cadence_delta") is not None:
-                deltas.append(f"Cadence {item['cadence_delta']:+.0f} spm")
-            if item.get("stride_delta_pct") is not None:
-                deltas.append(f"Stride {item['stride_delta_pct']:+.1f}%")
-            if item.get("speed_delta_pct") is not None:
-                deltas.append(f"speed {item['speed_delta_pct']:+.1f}%")
-            if deltas:
-                fade_lines.append(
-                    f"  - {item.get('date') or ''} '{item.get('title') or 'Run'}' "
-                    f"({item.get('scope') or 'session'}): " + ", ".join(deltas)
-                )
+    fade_lines = format_late_fade_lines(
+        dynamics_summary.get("late_fade") if dynamics_summary else None,
+        "Late-run mechanical durability (window)",
+    )
+    if fade_lines:
         parts.append("\n".join(fade_lines))
     if pending_dynamics > 0:
         parts.append(
@@ -139,11 +117,11 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     health_start = start - timedelta(days=HEALTH_BASELINE_DAYS)
 
     raw = await gather_labeled({
-        "workouts": tp_calls.fetch_workouts_range(tool_context, start, today),
+        "workouts": tp_calls.fetch_workouts(tool_context, start, today),
         "records": firestore.list_training_records(user_id, iso_date(start), iso_date(today)),
-        "fitness PMC": tp_calls.run_tp_tool(tool_context, "tp_get_fitness", start_date=iso_date(start), end_date=iso_date(today)),
+        "fitness PMC": tp_calls.fetch_fitness(tool_context, iso_date(start), iso_date(today)),
         "health": tp_calls.fetch_metrics_range(tool_context, health_start, today),
-        "athlete settings": tp_calls.run_tp_tool(tool_context, "tp_get_athlete_settings"),
+        "athlete settings": tp_calls.fetch_athlete_settings(tool_context),
     })
     if raw["records"] is None:
         return "Error: Could not read the training log from Firestore; try again later."

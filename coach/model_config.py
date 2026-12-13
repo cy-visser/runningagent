@@ -10,13 +10,15 @@ from google.genai import types
 from google.genai.errors import ClientError
 from opentelemetry import trace
 
+from ..integrations import config
+
 logger = logging.getLogger(__name__)
 
 # Set in .env (agents-cli passes it to the Agent Runtime); the defaults only serve tests and local runs.
-COACH_MODEL = os.getenv("COACH_MODEL", "gemini-4-argon")
+COACH_MODEL = config.coach_model()
 COACH_THINKING_LEVEL = os.getenv("COACH_THINKING_LEVEL", "MEDIUM").upper()
-COACH_FALLBACK_MODEL = os.getenv("COACH_FALLBACK_MODEL", "gemini-4-hydrogen")
-ONBOARDING_MODEL = os.getenv("ONBOARDING_MODEL", "gemini-3.1-flash-lite")
+COACH_FALLBACK_MODEL = config.coach_fallback_model()
+ONBOARDING_MODEL = config.onboarding_model()
 
 # Pre-first-chunk (TTFC) failover guards against Vertex AI EU capacity queue stalls (empirical max normal:
 # 14.0s on turn-start routing calls, 33.1s on post-tool synthesis calls; queue stalls hang 55s-218s).

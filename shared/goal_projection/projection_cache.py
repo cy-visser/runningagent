@@ -210,16 +210,12 @@ async def recompute_and_cache_race_projection(
 
     fetches: dict[str, Any] = {
         "workouts": tp_calls.fetch_workouts(tool_context, window_start, today_str),
-        "fitness PMC": tp_calls.run_tp_tool(
-            tool_context, "tp_get_fitness", start_date=pmc_start, end_date=today_str
-        ),
-        "recovery metrics": tp_calls.run_tp_tool(
-            tool_context, "tp_get_metrics", start_date=metrics_start, end_date=today_str
-        ),
+        "fitness PMC": tp_calls.fetch_fitness(tool_context, pmc_start, today_str),
+        "recovery metrics": tp_calls.fetch_metrics(tool_context, metrics_start, today_str),
         "training records": firestore.list_training_records(user_id, window_start, today_str),
     }
     if settings_raw is None:
-        fetches["athlete settings"] = tp_calls.run_tp_tool(tool_context, "tp_get_athlete_settings")
+        fetches["athlete settings"] = tp_calls.fetch_athlete_settings(tool_context)
 
     raw = await gather_labeled(fetches)
     if raw.get("workouts") is None:

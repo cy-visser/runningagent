@@ -57,17 +57,12 @@ async def fetch_plan_context(
 
     w_start, w_end = iso_date(monday_of(start)), iso_date(end)
     raw = await gather_labeled({
-        "settings": tp_calls.run_tp_tool(tool_context, "tp_get_athlete_settings"),
+        "settings": tp_calls.fetch_athlete_settings(tool_context),
         "volume cache": read_cached_volume_history(user_id),
         "workouts": tp_calls.fetch_workouts(tool_context, w_start, w_end),
         "events": tp_calls.fetch_events(tool_context, w_start, w_end),
         "notes": tp_calls.fetch_notes(tool_context, w_start, w_end),
-        "fitness": tp_calls.run_tp_tool(
-            tool_context,
-            "tp_get_fitness",
-            start_date=iso_date(today - timedelta(days=7)),
-            end_date=iso_date(today),
-        ),
+        "fitness": tp_calls.fetch_fitness(tool_context, iso_date(today - timedelta(days=7)), iso_date(today)),
     })
     history_entries = await get_or_fetch_volume_history(
         tool_context,

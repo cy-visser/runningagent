@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
-import { DEMO_TREND_DATA, DEMO_TREND_MARKDOWN } from "../../demo/fixtures";
+import { DEMO_TREND_DATA, DEMO_TREND_MARKDOWN } from "../../test/fixtures";
 import {
-  extractLeadingStatus,
   formatDuration,
   parseAsciiProgressBar,
 } from "../../shared/format";
@@ -20,26 +19,13 @@ vi.mock("./DynamicsCharts", () => ({
 }));
 
 describe("trend analysis feature", () => {
-  it("formats durations, status badges, and progress bars, and renders TrendReport", async () => {
+  it("formats durations and progress bars, and renders TrendReport", async () => {
     expect(formatDuration(5124)).toBe("1:25:24");
     expect(formatDuration(2352)).toBe("39:12");
     expect(formatDuration(null)).toBe("—");
 
     expect(parseAsciiProgressBar("[████████░░]")?.percent).toBe(80);
     expect(parseAsciiProgressBar("Production_tpAuth")).toBeNull();
-
-    expect(extractLeadingStatus("🟢 On track — 36s buffer")).toEqual({
-      tone: "emerald",
-      badgeText: "On track",
-      restText: "36s buffer",
-      icon: "check",
-    });
-    expect(extractLeadingStatus("⚠️ Watch: Achilles")).toMatchObject({
-      tone: "amber",
-      badgeText: "Watch",
-      icon: "alert",
-    });
-    expect(extractLeadingStatus("❌ Missed")).toMatchObject({ tone: "rose", icon: "x" });
 
     render(
       <TrendReport data={DEMO_TREND_DATA} markdown={DEMO_TREND_MARKDOWN} />,

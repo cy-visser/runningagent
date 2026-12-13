@@ -12,10 +12,9 @@ Invariants for zero-config Vertex AI Implicit Prefix Caching:
    drop their signatures (never part of the prior turn's cached prefix; rationale is in `args["message"]`).
 4. Feature `SKILL.md` / `PROMPT.md` rubrics attach transiently at the tail of `contents` (`_append_transient`)
    only on the active step—never persisted to `session.events` and never mutating `system_instruction`.
-   Note: `gemini-4-argon` implicit caching enforces `input_tokens - cached_tokens >= 2049` (host DRAM
-   activates at 2,048 tokens; durable SSD activates at 6,144 tokens with 8K-chunk alignment); if dropping
-   a transient rubric leaves a very short Turn 2 with `L_2 < L_1`, Turn 2 logs `cached_tokens=0` and
-   caching unlocks once `L_k >= L_1`.
+   Note: `gemini-4-argon` implicit caching requires a 4,096-token minimum (durable caching enabled
+   by default; explicit caching unsupported). Short Turn-1 prompts below 4,096 tokens log
+   `cached_tokens=0` until the shared prefix reaches 4,096 tokens on subsequent calls/turns.
 """
 
 import os
@@ -52,6 +51,7 @@ SKILL_FEATURES = (
     "bike_workout_analysis",
     "plan_audit",
     "plan_builder",
+    "shoe_advisor",
 )
 
 PLAN_BUILDER_SKILL = "plan-builder"
@@ -67,6 +67,7 @@ _TOOL_TO_SKILL = {
     "fetch_checkin_data": "check-in-report",
     "fetch_plan_audit_data": "plan-audit",
     "fetch_nutrition_context": "nutrition-planner",
+    "lookup_shoes": "shoe-advisor",
 }
 _TERMINAL_STAGE_TOOLS = frozenset({"stage_workout_changes", "stage_training_plan"})
 _PLAN_INTAKE_PROMPT = (

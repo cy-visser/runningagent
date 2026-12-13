@@ -19,3 +19,26 @@ def sync_profile_to_state(ctx: Any, profile: dict) -> None:
     profile when the instruction is built, so it is not duplicated in state.
     """
     ctx.state["user_profile"] = profile
+
+
+def count_invocation_attempts(tool_context: Any, state_key: str) -> int:
+    """Increments and returns a per-invocation retry counter stored in temporary session state."""
+    invocation = getattr(tool_context, "invocation_id", None)
+    seen = tool_context.state.get(state_key) or {}
+    count = (seen.get("count", 0) if seen.get("invocation") == invocation else 0) + 1
+    tool_context.state[state_key] = {"invocation": invocation, "count": count}
+    return count
+
+
+def wrote_text_this_turn(tool_context: Any) -> bool:
+    """True when the coach already emitted visible non-thought text in the current invocation."""
+    invocation = getattr(tool_context, "invocation_id", None)
+    session = getattr(tool_context, "session", None)
+    for event in reversed(getattr(session, "events", None) or []):
+        if event.invocation_id != invocation:
+            break
+        if event.author == "user" or event.partial or not event.content:
+            continue
+        if any(p.text and p.text.strip() and not p.thought for p in event.content.parts or []):
+            return True
+    return False

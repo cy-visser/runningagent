@@ -4,6 +4,9 @@ from ....shared.athlete_settings import sport_family
 from ....shared.running_dynamics import extract_session_dynamics, has_running_dynamics
 from ....shared.units import fmt_clock, fmt_pace
 from ....shared.workout_structure import (
+    COOLDOWN_INTENSITY,
+    REST_INTENSITY,
+    WARMUP_INTENSITY,
     Alignment,
     ExecutedStep,
     PlannedStep,
@@ -161,24 +164,54 @@ def format_structured_execution(
 
     step_dyns = [None if is_bike else extract_session_dynamics(None, e.laps) for e in alignment.steps]
     show_rd = not is_bike and any(has_running_dynamics(d) for d in step_dyns)
-    actual_col = "Power" if is_bike else "Pace"
-    mech_col = "Form (Cad · SL · GCT · VR)" if show_rd else "Cad"
-    lines = [header, f"| Step | Planned | Target | {actual_col} | HR avg/max | {mech_col} | Δ vs target |",
-             "|---|---|---|---|---|---|---|"]
+    actual_col = "Power (W)" if is_bike else "Pace (/km)"
+    mech_col = "Form (Cad/SL/GCT/VR)" if show_rd else "Cad"
+    delta_unit = {
+        "percentOfThresholdPace": "s/km",
+        "percentOfThresholdHr": "bpm",
+        "percentOfFtp": "W",
+    }.get(metric or "")
+    delta_col = f"Δ ({delta_unit})" if delta_unit else "Δ vs target"
+    lines = [header, f"| Step | Target | {actual_col} | HR | {mech_col} | {delta_col} |", "|---|---|---|---|---|---|"]
+    seen_targets: set[tuple[int, int]] = set()
     for e, dyn in zip(alignment.steps, step_dyns):
-        actual = f"{round(e.power)} W" if is_bike and e.power else fmt_pace(e.pace_s)
-        hr = f"{round(e.hr_avg)}/{round(e.hr_max)}" if e.hr_avg and e.hr_max else (f"{round(e.hr_avg)}" if e.hr_avg else "-")
-        if show_rd:
-            d = dyn or {}
-            cad_s = f"{round(d['cadence'])}" if d.get("cadence") else (f"{round(e.cadence)}" if e.cadence else "-")
-            sl_s = f"{d['stride_m']:.2f}m" if d.get("stride_m") else "-"
-            gct_s = f"{round(d['gct_ms'])}ms" if d.get("gct_ms") else "-"
-            vr_s = f"{d['vert_ratio_pct']:.1f}%" if d.get("vert_ratio_pct") else "-"
-            mech = f"{cad_s} · {sl_s} · {gct_s} · {vr_s}" if has_running_dynamics(d) else cad_s
+        key = (e.step.block, e.step.pos)
+        if e.step.block_reps > 1 and e.step.rep > 1 and key in seen_targets and not is_short_step(e):
+            tgt_cell = "″"
         else:
-            mech = f"{round(e.cadence)}" if e.cadence else "-"
-        lines.append(f"| {_step_label(e.step)} | {_fmt_planned_length(e)} | {format_target(e.step, metric, thr)} "
-                     f"| {actual} | {hr} | {mech} | {format_target_delta(target_delta(e, metric, thr))} |")
+            seen_targets.add(key)
+            planned_s = _fmt_planned_length(e)
+            tgt_raw = format_target(e.step, metric, thr)
+            tgt_clean = tgt_raw.removesuffix("/km") if not is_bike else tgt_raw
+            tgt_cell = f"{planned_s} @ {tgt_clean}" if tgt_clean != "no target" else planned_s
+
+        actual = f"{round(e.power)}" if is_bike and e.power else fmt_pace(e.pace_s).removesuffix("/km")
+        hr = f"{round(e.hr_avg)}/{round(e.hr_max)}" if e.hr_avg and e.hr_max else (f"{round(e.hr_avg)}" if e.hr_avg else "-")
+        d = dyn or {}
+        cad_v = d.get("cadence") or e.cadence
+        cad_s = f"{round(cad_v)}" if cad_v else "-"
+        is_non_work = (
+            e.step.intensity in (WARMUP_INTENSITY, COOLDOWN_INTENSITY, REST_INTENSITY)
+            or "stride" in (e.step.name or "").lower()
+        )
+        if show_rd and not is_non_work and has_running_dynamics(d):
+            sl_s = f"{d['stride_m']:.2f}" if d.get("stride_m") else "-"
+            gct_s = f"{round(d['gct_ms'])}" if d.get("gct_ms") else "-"
+            vr_s = f"{d['vert_ratio_pct']:.1f}" if d.get("vert_ratio_pct") else "-"
+            mech = f"{cad_s}/{sl_s}/{gct_s}/{vr_s}"
+        else:
+            mech = cad_s
+
+        raw_delta = target_delta(e, metric, thr)
+        if raw_delta is None:
+            delta_s = ""
+        elif round(raw_delta[0]) == 0:
+            delta_s = "0"
+        elif delta_unit and raw_delta[1] == delta_unit:
+            delta_s = f"{round(raw_delta[0]):+d}"
+        else:
+            delta_s = f"{round(raw_delta[0]):+d} {raw_delta[1]}"
+        lines.append(f"| {_step_label(e.step)} | {tgt_cell} | {actual} | {hr} | {mech} | {delta_s} |")
     for lap in alignment.extra_laps:
         lines.append(f"Extra lap (not in plan): {lap.get('Name') or 'lap'} {fmt_clock(lap_time(lap))}, {lap_km(lap):.2f} km")
 

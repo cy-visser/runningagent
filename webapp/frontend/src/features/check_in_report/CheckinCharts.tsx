@@ -1,4 +1,4 @@
-import { rem } from "../../shared/chartFont";
+import { chartTooltipStyle, rem } from "../../shared/chartFont";
 import {
   Area,
   Bar,
@@ -93,14 +93,7 @@ export default function CheckinCharts({ pmc, weeks }: CheckinChartsProps) {
                   axisLine={false}
                   tickLine={false}
                 />
-                <Tooltip
-                  contentStyle={{
-                    borderRadius: 12,
-                    border: "1px solid #E2E8F0",
-                    boxShadow: "0 8px 20px rgba(15,23,42,0.08)",
-                    fontSize: rem(14),
-                  }}
-                />
+                <Tooltip contentStyle={chartTooltipStyle(14)} />
                 <Area
                   type="monotone"
                   dataKey="ctl"
@@ -181,12 +174,7 @@ export default function CheckinCharts({ pmc, weeks }: CheckinChartsProps) {
                 />
                 <Tooltip
                   cursor={{ fill: "#FFF7ED" }}
-                  contentStyle={{
-                    borderRadius: 12,
-                    border: "1px solid #E2E8F0",
-                    boxShadow: "0 8px 20px rgba(15,23,42,0.08)",
-                    fontSize: rem(14),
-                  }}
+                  contentStyle={chartTooltipStyle(14)}
                   formatter={(value: number, _name: string, props) => {
                     const row = props?.payload as CheckinWeekItem | undefined;
                     const suffix = row?.in_progress

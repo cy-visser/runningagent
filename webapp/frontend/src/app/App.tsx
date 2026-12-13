@@ -74,22 +74,6 @@ export function App() {
       setSessionId(null);
       setMessages([]);
       lastActivityRef.current = 0;
-      if (import.meta.env.VITE_DEMO_MODE === "true") {
-        const demoView = new URLSearchParams(window.location.search).get("view");
-        if (demoView === "checkin" || demoView === "trend" || demoView === "audit" || demoView === "workout" || demoView === "plan") {
-          const mod = await import("../demo/mockApi");
-          const demoSess = await mod.demoFetchSession();
-          setSessionId(demoSess.session_id);
-          setMessages(demoSess.messages);
-        } else if (demoView === "profile") {
-          setProfileDrawerMode("view");
-          setProfileDrawerOpen(true);
-        } else if (demoView === "predictor") {
-          setRacePredictorOpen(true);
-        } else if (demoView === "year-review") {
-          setYearReviewOpen(true);
-        }
-      }
     } catch (err) {
       setBootError(
         err instanceof Error

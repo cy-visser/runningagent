@@ -123,7 +123,22 @@ def _missing_intervals(s: date, e: date, covered: list[tuple[date, date]]) -> li
 
 
 def _item_date(item: dict) -> Optional[date]:
-    return parse_date(item.get("date") or item.get("start_time") or item.get("eventDate") or item.get("noteDate"))
+    return parse_date(
+        item.get("date") or item.get("start_time") or item.get("eventDate")
+        or item.get("noteDate") or item.get("timeStamp")
+    )
+
+
+def _item_store_key(item: dict, key: str, fallback_idx: int) -> str:
+    item_id = item.get("id")
+    if item_id is not None:
+        return str(item_id)
+    if key == "daily_data" and item.get("date"):
+        return str(item["date"])
+    if key == "metrics" and item.get("timeStamp"):
+        types = ",".join(str(d.get("type")) for d in (item.get("details") or []) if isinstance(d, dict))
+        return f"{item['timeStamp']}:{types}"
+    return f"_{fallback_idx}_{item.get('date')}_{item.get('title')}"
 
 
 async def _fetch_list_chunk(tool_context: ToolContext, tool_name: str, key: str, start: str, end: str) -> list[dict]:
@@ -145,9 +160,10 @@ async def fetch_list(
     end: Any,
     *,
     bypass_cache: bool = False,
+    chunk: bool = True,
 ) -> list[dict]:
-    """Fetches a dated TP list payload (workouts / notes / events) over any range, subtracting any
-    subranges already cached in the active session so no day is fetched twice before a write/refresh."""
+    """Fetches a dated TP list payload over any range, subtracting subranges already cached in
+    the active session so no day is fetched twice before a write/refresh."""
     s, e = parse_date(start), parse_date(end)
     if s is None or e is None:
         raise TPFetchError(f"{tool_name}: invalid date range {start!r}..{end!r}")
@@ -161,23 +177,24 @@ async def fetch_list(
         else None
     )
     subranges = _missing_intervals(s, e, bucket["intervals"]) if bucket is not None else [(s, e)]
-    chunks = [chunk for ms, me in subranges for chunk in date_chunks(ms, me)]
+    chunks = (
+        [c for ms, me in subranges for c in date_chunks(ms, me)]
+        if chunk
+        else [(ms.strftime(ISO_DATE_FMT), me.strftime(ISO_DATE_FMT)) for ms, me in subranges]
+    )
     parts = await asyncio.gather(*(_fetch_list_chunk(tool_context, tool_name, key, cs, ce) for cs, ce in chunks)) if chunks else []
 
     if bucket is None:
         merged: dict[str, dict] = {}
         for item in (i for part in parts for i in part):
-            item_id = item.get("id") if isinstance(item, dict) else None
-            merged.setdefault(str(item_id) if item_id is not None else f"_{len(merged)}", item)
+            if isinstance(item, dict):
+                merged.setdefault(_item_store_key(item, key, len(merged)), item)
         return list(merged.values())
 
     store: dict[str, dict] = bucket["items"]
     for item in (i for part in parts for i in part):
-        if not isinstance(item, dict):
-            continue
-        item_id = item.get("id")
-        store_key = str(item_id) if item_id is not None else f"_{len(store)}_{item.get('date')}_{item.get('title')}"
-        store[store_key] = item
+        if isinstance(item, dict):
+            store[_item_store_key(item, key, len(store))] = item
     bucket["intervals"] = _merge_intervals(bucket["intervals"], (s, e))
     return [dict(item) for item in store.values() if (d := _item_date(item)) is not None and s <= d <= e]
 
@@ -237,17 +254,21 @@ def date_chunks(start: Any, end: Any) -> list[tuple[str, str]]:
     return chunks
 
 
-async def fetch_workouts_range(tool_context: ToolContext, start: Any, end: Any) -> list[dict]:
-    """Alias of fetch_workouts (which now chunks any range itself)."""
-    return await fetch_workouts(tool_context, start, end)
+async def fetch_fitness(
+    tool_context: ToolContext, start: Any, end: Any, *, bypass_cache: bool = False
+) -> dict:
+    """Fetches `tp_get_fitness` daily PMC rows via the session interval cache."""
+    rows = await fetch_list(tool_context, "tp_get_fitness", "daily_data", start, end, bypass_cache=bypass_cache, chunk=False)
+    return {"daily_data": sorted(rows, key=lambda r: str(r.get("date") or ""))}
+
+
+async def fetch_metrics(
+    tool_context: ToolContext, start: Any, end: Any, *, bypass_cache: bool = False
+) -> dict:
+    """Fetches `tp_get_metrics` entries (chunked at 89 days) via the session interval cache."""
+    rows = await fetch_list(tool_context, "tp_get_metrics", "metrics", start, end, bypass_cache=bypass_cache)
+    return {"metrics": sorted(rows, key=lambda r: str(r.get("timeStamp") or ""))}
 
 
 async def fetch_metrics_range(tool_context: ToolContext, start: Any, end: Any) -> dict:
-    raws = await asyncio.gather(*(
-        run_tp_tool(tool_context, "tp_get_metrics", start_date=s, end_date=e) for s, e in date_chunks(start, end)
-    ))
-    merged: dict[str, list] = {"sleep": [], "hrv": [], "rhr": []}
-    for raw in raws:
-        for key, values in extract_health_metrics_dated(raw).items():
-            merged[key].extend(values)
-    return merged
+    return extract_health_metrics_dated(await fetch_metrics(tool_context, start, end))

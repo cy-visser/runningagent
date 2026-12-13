@@ -10,14 +10,13 @@ from ....shared.athlete_settings import sport_thresholds
 from ....shared.calendar_notes import format_day_notes
 from ....shared.dates import get_today_date, iso_date, parse_date, parse_iso_timestamp
 from ....shared.parallel_fetch import gather_labeled
-from ....shared.sports import BIKE_SPORTS, NON_TRAINING_SPORTS, RUN_SPORTS, STRENGTH_SPORTS
+from ....shared.sports import BIKE_SPORTS, NON_TRAINING_SPORTS, RUN_SPORTS, STRENGTH_SPORTS, sport_tier
 from ....shared.tp_payloads import coerce_mcp_payload
 from ....shared.units import as_float
-from ....shared.weekly_buckets import clean_description_lines, compact_prescription
+from ....shared.weekly_buckets import clean_description_lines, compact_prescription, start_hhmm
 from ....shared.workout_builder import builder_summary, format_builder_steps, has_builder
 from ....shared.workout_status import is_workout_completed
 
-_SPORT_TIERS = ((RUN_SPORTS, 0), (BIKE_SPORTS, 1), (STRENGTH_SPORTS, 3))
 _SPORT_FAMILIES = {"run": RUN_SPORTS, "bike": BIKE_SPORTS, "strength": STRENGTH_SPORTS}
 _NON_TRAINING = {s.lower() for s in NON_TRAINING_SPORTS}
 
@@ -37,24 +36,6 @@ def resolve_workout_date(date_str: Optional[str] = None, today: Optional[date] =
 
 def _sport_key(workout: dict) -> str:
     return (workout.get("sport") or "Run").strip().lower()
-
-
-def _sport_tier(workout: dict) -> int:
-    s = _sport_key(workout)
-    if s in _NON_TRAINING:
-        return 4
-    for family, tier in _SPORT_TIERS:
-        if s in family:
-            return tier
-    return 2
-
-
-def _start_hhmm(start_time: Any) -> Optional[str]:
-    raw = str(start_time or "")
-    if "T" not in raw:
-        return None
-    hhmm = raw.split("T", 1)[1][:5]
-    return hhmm if len(hhmm) == 5 and hhmm[2] == ":" and hhmm != "00:00" else None
 
 
 def _start_ts(workout: dict) -> float:
@@ -99,7 +80,7 @@ def _select_workout(
         completed = is_workout_completed(w)
         tss = as_float(w.get("tss_actual" if completed else "tss_planned")) or as_float(w.get("tss")) or 0.0
         dur = as_float(w.get("duration_actual" if completed else "duration_planned")) or 0.0
-        return (_sport_tier(w), -tss, -dur, _start_ts(w))
+        return (sport_tier(w, default_sport="Run"), -tss, -dur, _start_ts(w))
 
     primary = min(pool, key=rank_key)
     return primary, [w for w in day_workouts if w is not primary], sport_matched
@@ -114,7 +95,7 @@ def _format_metrics(workout: dict, *, completed: bool) -> str:
         as_float(workout.get("tss")),
     )
     parts = ["Completed" if completed else "Planned"]
-    if hhmm := _start_hhmm(workout.get("start_time")):
+    if hhmm := start_hhmm(workout.get("start_time")):
         parts.append(hhmm)
     if dist and dist > 0:
         parts.append(f"{round(dist, 2):g} km")

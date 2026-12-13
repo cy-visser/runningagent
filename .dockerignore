@@ -1,0 +1,18 @@
+# Non-runtime directories & dev/deploy artifacts (mirrors .gcloudignore)
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.env
+.env.*
+terraform/
+trainingpeaks-mcp/
+tests/
+evals/
+webapp/
+docs/
+*.log
+deploy_help.txt
+deploy.sh
+deployment_metadata.json*

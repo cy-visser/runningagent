@@ -235,3 +235,42 @@ def test_checkin_recovery_latest_sorts_by_date_weekly_ef_and_skill_clean():
     assert "Today -> Race day" not in skill
 
 
+def test_tp_calls_caches_fitness_and_metrics_subranges(monkeypatch):
+    from types import SimpleNamespace
+    from running_coach.integrations.trainingpeaks import tp_calls
+    from running_coach.shared.parallel_fetch import gather_labeled
+
+    tp_calls.clear_session_tp_cache()
+    calls: list[tuple[str, str, str]] = []
+
+    async def fake_run(ctx, name, /, **kw):
+        calls.append((name, kw["start_date"], kw["end_date"]))
+        if name == "tp_get_fitness":
+            if kw["start_date"] == "2025-01-01":
+                return {"isError": True, "message": "boom"}
+            return {"daily_data": [{"date": "2026-12-01", "ctl": 50.0}, {"date": "2026-12-08", "ctl": 52.0}]}
+        return {"metrics": [
+            {"timeStamp": "2026-12-08", "details": [{"type": 60, "value": 68.0}]},
+            {"timeStamp": "2026-12-08", "details": [{"type": 6, "value": 7.8}]},
+        ]}
+
+    monkeypatch.setattr(tp_calls, "run_tp_tool", fake_run)
+    ctx = SimpleNamespace(session=SimpleNamespace(id="s1", user_id="u@example.com"), state={})
+
+    fit1 = asyncio.run(tp_calls.fetch_fitness(ctx, "2026-11-01", "2026-12-10"))
+    fit2 = asyncio.run(tp_calls.fetch_fitness(ctx, "2026-12-05", "2026-12-10"))
+    assert len(fit1["daily_data"]) == 2 and [r["date"] for r in fit2["daily_data"]] == ["2026-12-08"]
+
+    m1 = asyncio.run(tp_calls.fetch_metrics(ctx, "2026-12-01", "2026-12-10"))
+    m2 = asyncio.run(tp_calls.fetch_metrics(ctx, "2026-12-07", "2026-12-10"))
+    assert len(m1["metrics"]) == 2 and len(m2["metrics"]) == 2
+    assert calls == [
+        ("tp_get_fitness", "2026-11-01", "2026-12-10"),
+        ("tp_get_metrics", "2026-12-01", "2026-12-10"),
+    ]
+
+    degraded = asyncio.run(gather_labeled({"fit": tp_calls.fetch_fitness(ctx, "2025-01-01", "2025-01-05")}))
+    assert degraded["fit"] is None
+    tp_calls.clear_session_tp_cache()
+
+

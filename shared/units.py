@@ -138,3 +138,13 @@ def parse_length_spec(
         value = float(m[1])
         return "m", value * 1000.0 if value < bare_km_below else value
     return None
+
+
+def longest_streak(flags: list[bool]) -> int:
+    """Length of the longest contiguous run of truthy entries in `flags`."""
+    best = cur = 0
+    for active in flags:
+        cur = cur + 1 if active else 0
+        if cur > best:
+            best = cur
+    return best

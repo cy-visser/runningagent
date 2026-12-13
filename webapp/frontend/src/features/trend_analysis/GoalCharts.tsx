@@ -1,4 +1,4 @@
-import { rem } from "../../shared/chartFont";
+import { chartTooltipStyle, rem } from "../../shared/chartFont";
 import type { ReactElement } from "react";
 import {
   Bar,
@@ -22,12 +22,7 @@ interface GoalChartsProps {
   provenKm?: number | null;
 }
 
-const TOOLTIP_STYLE = {
-  borderRadius: 12,
-  border: "1px solid #E2E8F0",
-  boxShadow: "0 8px 20px rgba(15,23,42,0.08)",
-  fontSize: rem(12),
-};
+const TOOLTIP_STYLE = chartTooltipStyle(12);
 const AXIS_TICK = { fontSize: rem(11), fill: "#64748B" };
 
 function ChartCard({

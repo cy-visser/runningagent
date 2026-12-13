@@ -13,6 +13,7 @@ from opentelemetry import trace
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.dates import get_today_date, iso_date, parse_date
 from ...shared.session_codes.session_codes import code_sport, normalize as normalize_code
+from ...shared.session_state import count_invocation_attempts, wrote_text_this_turn
 from ...shared.sports import RUN_SPORTS
 from ...shared.tp_payloads import coerce_mcp_payload
 from ...shared.ui_channel import reply
@@ -79,39 +80,16 @@ def builder_not_staged_text(needs_structure: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _wrote_text_this_turn(tool_context: ToolContext) -> bool:
-    """The coach already wrote visible text in this invocation (e.g. alongside this call)."""
-    invocation = getattr(tool_context, "invocation_id", None)
-    session = getattr(tool_context, "session", None)
-    for event in reversed(getattr(session, "events", None) or []):
-        if event.invocation_id != invocation:
-            break
-        if event.author == "user" or event.partial or not event.content:
-            continue
-        if any(p.text and p.text.strip() and not p.thought for p in event.content.parts or []):
-            return True
-    return False
-
-
 def staged_reply(tool_context: ToolContext, message: str, staged: list[dict]) -> str:
     """The turn's closing reply: the coach's message (if not already written as text) + the coded line."""
     text = (message or "").strip()
-    if _wrote_text_this_turn(tool_context):
+    if wrote_text_this_turn(tool_context):
         text = ""  # already shown above the table; never twice
     elif not text and not is_edit_only(staged):
         # Content changes without reasoning: still one call (no follow-up), but visible in traces.
         trace.get_current_span().set_attribute("coach.staged_without_message", True)
     line = staged_text(len(staged))
     return f"{text}\n\n{line}" if text else line
-
-
-def _rejected_attempts(tool_context: ToolContext) -> int:
-    """Counts needs_structure results in the current invocation (temp: state is not persisted)."""
-    invocation = getattr(tool_context, "invocation_id", None)
-    seen = tool_context.state.get(_ATTEMPTS_STATE_KEY) or {}
-    count = (seen.get("count", 0) if seen.get("invocation") == invocation else 0) + 1
-    tool_context.state[_ATTEMPTS_STATE_KEY] = {"invocation": invocation, "count": count}
-    return count
 
 
 def _slot_key(item: dict) -> tuple:
@@ -143,7 +121,7 @@ async def _planned_workouts(tool_context: ToolContext, days: list[date], cache: 
     ):
         return cache["workouts"]
     try:
-        workouts = await tp_calls.fetch_workouts_range(tool_context, min(days), max(days))
+        workouts = await tp_calls.fetch_workouts(tool_context, min(days), max(days))
         cache.update({"workouts": workouts, "w_start": start_s, "w_end": end_s})
         return workouts
     except Exception as e:  # resolution falls back to creating; never block staging
@@ -318,7 +296,7 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
     if needs_structure:
         # Never stage a partial set the runner could apply: keep ready items in temp draft and re-stage only fixes.
         result.update({"needs_structure": needs_structure, "ready": len(staged), "message": _NEEDS_STRUCTURE_MESSAGE})
-        if _rejected_attempts(tool_context) >= MAX_NEEDS_STRUCTURE_ATTEMPTS:
+        if count_invocation_attempts(tool_context, _ATTEMPTS_STATE_KEY) >= MAX_NEEDS_STRUCTURE_ATTEMPTS:
             result["give_up"] = True
             tool_context.state[_TP_CACHE_STATE_KEY] = None
             tool_context.state[_READY_DRAFT_STATE_KEY] = None

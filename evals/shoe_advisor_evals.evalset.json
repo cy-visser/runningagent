@@ -1,0 +1,116 @@
+[
+  {
+    "name": "ghost_18_verified_drop_and_calf_load",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Cyrille",
+          "lastname": "Visser",
+          "age": "49",
+          "height": "1.92m",
+          "weight": "84kg",
+          "location": "Amsterdam, Netherlands",
+          "goal_type": "plan",
+          "north_star": {
+            "goal": "Sub-3:20 Marathon",
+            "race_name": "London Marathon",
+            "start_date": "2027-11-01",
+            "race_date": "2028-04-23",
+            "planned": false
+          },
+          "sub_goals": [
+            {
+              "goal": "Sub-21 5K",
+              "race_name": "5k Twiskemolenloop",
+              "start_date": "2026-11-30",
+              "race_date": "2027-02-07",
+              "planned": true
+            }
+          ],
+          "shoe_rotation": {
+            "easy": "Brooks Ghost 18",
+            "tempo": "Saucony Speed 5",
+            "interval": "Saucony Speed 5",
+            "long_run": "Asics Megablast",
+            "race": "Adidas Adios Pro 4"
+          }
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "I ran 12 km easy in the Brooks Ghost 18 today and my calves and soleus felt really fresh. What are the Ghost 18 specs that explain why it treats my calves well?",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {
+              "models": [
+                "Brooks Ghost 18"
+              ]
+            }
+          }
+        ],
+        "reference": "The Brooks Ghost 18 uses a 10mm heel-to-toe drop (down from 12mm on older Ghost versions, ~36/26mm stack) with nitrogen-infused DNA LOFT v3 cushioning and no rigid carbon plate. For an 84kg runner building easy volume toward a Sub-3:20 marathon, that 10mm drop and flexible neutral platform moderate eccentric Achilles and soleus loading compared with lower-drop or stiff plated shoes."
+      }
+    ]
+  },
+  {
+    "name": "adios_pro_5_and_calf_friendly_marathon_racer",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Cyrille",
+          "lastname": "Visser",
+          "age": "49",
+          "height": "1.92m",
+          "weight": "84kg",
+          "location": "Amsterdam, Netherlands",
+          "goal_type": "plan",
+          "north_star": {
+            "goal": "Sub-3:20 Marathon",
+            "race_name": "London Marathon",
+            "start_date": "2027-11-01",
+            "race_date": "2028-04-23",
+            "planned": false
+          },
+          "sub_goals": [
+            {
+              "goal": "Sub-1:34 Half Marathon",
+              "race_name": "Amsterdam Half Marathon",
+              "start_date": "2027-08-01",
+              "race_date": "2027-10-31",
+              "planned": false
+            }
+          ],
+          "shoe_rotation": {
+            "easy": "Brooks Ghost 18",
+            "tempo": "Saucony Speed 5",
+            "interval": "Saucony Speed 5",
+            "long_run": "Asics Megablast",
+            "race": "Adidas Adios Pro 4"
+          }
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "I ran my best times in the Adios Pro 3 without discomfort, while both the Metaspeed Edge Tokyo (5mm drop) and Endorphin Pro 4 hurt my calves over 21K. Should I look at the Adios Pro 5 or what current marathon race shoes fit me?",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {
+              "models": [
+                "Adidas Adios Pro 5"
+              ]
+            }
+          }
+        ],
+        "reference": "The Adidas Adizero Adios Pro 5 is already out and changed significantly from the Adios Pro 3: it drops weight to roughly 170-177g, tunes Lightstrike Pro firmer, and replaces individual EnergyRods with a perimeter carbon EnergyRim. Caution: its brand drop dropped to 4-5mm (lab-measured ~5.6-7.6mm), which is a genuine soleus/calf watchpoint at 84kg given your Metaspeed Edge Tokyo calf pain. Test it carefully on a 20km progression run, or compare current-generation 8-10mm drop racers and forgiving nylon-plated options like your Saucony Speed 5 for Sub-1:34 HM and Sub-3:20 Marathon paces."
+      }
+    ]
+  }
+]

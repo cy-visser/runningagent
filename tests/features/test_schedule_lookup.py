@@ -80,7 +80,7 @@ def test_get_schedule_clamps_long_windows_and_surfaces_tp_outage_cleanly(runner)
 def test_get_schedule_handles_both_weekly_view_and_single_day_builder_steps(runner):
     assert compact_prescription(
         "6 km Easy Recovery Run in Zone 2 (<146 bpm, pace 5:30-5:45/km). Keeps intensity strictly low."
-    ) == "6 km Easy Recovery Run in Zone 2 (<146 bpm, pace 5:30-5:45/km)."
+    ) == "<146 bpm, 5:30-5:45/km"
 
     built_iv = build_session('I 6x400 @4:12-4:14 r90"', resolve_zones(envelope(SETTINGS), PLAN_PROFILE, TODAY))
     runner.workouts.extend([

@@ -214,7 +214,7 @@ async def analyze_workout(
     try:
         # Workout details and telemetry.
         meta_raw, analysis_raw = await asyncio.gather(
-            tp_calls.run_tp_tool(tool_context, "tp_get_workout", workout_id=workout_id),
+            tp_calls.fetch_workout_detail(tool_context, workout_id),
             tp_calls.run_tp_tool(tool_context, "tp_analyze_workout", workout_id=workout_id),
             return_exceptions=True,
         )
@@ -246,15 +246,13 @@ async def analyze_workout(
         # Thresholds, recovery and PMC are always fetched: the training-log record needs them
         # regardless of what this reply displays.
         extras: dict[str, Any] = {
-            "athlete settings": tp_calls.run_tp_tool(tool_context, "tp_get_athlete_settings"),
-            "recovery metrics": tp_calls.run_tp_tool(
-                tool_context, "tp_get_metrics",
-                start_date=iso_date(workout_date - timedelta(days=RECOVERY_LOOKBACK_DAYS)),
-                end_date=iso_date(workout_date),
+            "athlete settings": tp_calls.fetch_athlete_settings(tool_context),
+            "recovery metrics": tp_calls.fetch_metrics(
+                tool_context,
+                iso_date(workout_date - timedelta(days=RECOVERY_LOOKBACK_DAYS)),
+                iso_date(workout_date),
             ),
-            "fitness PMC": tp_calls.run_tp_tool(
-                tool_context, "tp_get_fitness", start_date=iso_date(workout_date), end_date=iso_date(workout_date),
-            ),
+            "fitness PMC": tp_calls.fetch_fitness(tool_context, iso_date(workout_date), iso_date(workout_date)),
         }
         if include_weather and not indoor:
             extras["weather"] = fetch_weather_text(

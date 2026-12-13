@@ -15,7 +15,7 @@ from ....shared.sports import (
     is_quality_title,
     is_race_title,
 )
-from ....shared.units import as_float
+from ....shared.units import as_float, longest_streak as calc_longest_streak
 from ....shared.workout_status import is_workout_completed
 
 _MONTH_ABBR = ("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -57,18 +57,6 @@ def _heatmap_level(km: float) -> int:
     if km < 20.0:
         return 3
     return 4
-
-
-def _longest_streak(flags: list[bool]) -> int:
-    best = cur = 0
-    for active in flags:
-        if active:
-            cur += 1
-            if cur > best:
-                best = cur
-        else:
-            cur = 0
-    return best
 
 
 def _week_mondays(start: date, end: date) -> list[date]:
@@ -326,7 +314,7 @@ def aggregate_year(
     active_flags = [w["sessions"] > 0 for w in weekly]
     active_weeks = sum(active_flags)
     total_weeks_elapsed = max(1, len(weekly))
-    longest_streak = _longest_streak(active_flags)
+    longest_streak = calc_longest_streak(active_flags)
     peak_week = max(weekly, key=lambda w: w["km"]) if weekly else None
     elapsed_months = [m for m in monthly if not m.get("future")]
     peak_month = max(elapsed_months, key=lambda m: m["km"]) if elapsed_months else None

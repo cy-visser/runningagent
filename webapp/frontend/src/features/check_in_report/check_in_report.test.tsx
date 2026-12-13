@@ -1,12 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { DEMO_CHECKIN_DATA, DEMO_CHECKIN_MARKDOWN } from "../../demo/fixtures";
+import { DEMO_CHECKIN_DATA, DEMO_CHECKIN_MARKDOWN } from "../../test/fixtures";
 import {
   formatSignedGap,
   sectionTeaser,
   splitMarkdownSections,
-  splitReportPlaceholders,
 } from "../../shared/format";
 import { CheckinReport } from "./CheckinReport";
 
@@ -34,15 +33,7 @@ describe("check-in report feature", () => {
       tone: "danger",
     });
 
-    // 2. Placeholder & markdown section splitting + teaser generation
-    expect(
-      splitReportPlaceholders("Intro\n\n{{CHECKIN_TABLES}}\n\nOutro"),
-    ).toEqual([
-      { type: "markdown", content: "Intro\n\n" },
-      { type: "placeholder", token: "{{CHECKIN_TABLES}}" },
-      { type: "markdown", content: "\n\nOutro" },
-    ]);
-
+    // 2. Markdown section splitting + teaser generation
     const md = [
       "### Check-In Overview",
       "Solid block.",

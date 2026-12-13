@@ -7,6 +7,24 @@ DEFAULT_FIRESTORE_DATABASE = "running-coach"
 DEFAULT_KMS_LOCATION = "europe-west4"
 DEFAULT_KMS_KEY_RING = "running-coach"
 DEFAULT_TP_COOKIE_KMS_KEY = "tp-cookie"
+DEFAULT_COACH_MODEL = "gemini-4-argon"
+DEFAULT_COACH_FALLBACK_MODEL = "gemini-4-hydrogen"
+DEFAULT_ONBOARDING_MODEL = "gemini-3.5-flash-lite"
+
+
+def coach_model() -> str:
+    """Primary Gemini model configured in `.env` (`COACH_MODEL`)."""
+    return (os.environ.get("COACH_MODEL") or DEFAULT_COACH_MODEL).strip()
+
+
+def coach_fallback_model() -> str:
+    """Fallback Gemini model configured in `.env` (`COACH_FALLBACK_MODEL`)."""
+    return (os.environ.get("COACH_FALLBACK_MODEL") or DEFAULT_COACH_FALLBACK_MODEL).strip()
+
+
+def onboarding_model() -> str:
+    """Lightweight Gemini model configured in `.env` (`ONBOARDING_MODEL`)."""
+    return (os.environ.get("ONBOARDING_MODEL") or DEFAULT_ONBOARDING_MODEL).strip()
 
 
 def gcp_project_id() -> Optional[str]:

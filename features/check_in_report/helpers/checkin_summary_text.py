@@ -4,7 +4,7 @@ from typing import Optional
 from ....shared.calendar_notes import truncate_note
 from ....shared.dates import format_display_date
 from ....shared.health_metrics import format_recovery_metrics
-from ....shared.running_dynamics import FORM_FIT_WEEKS, format_ref_pace
+from ....shared.running_dynamics import FORM_FIT_WEEKS, format_late_fade_lines, format_ref_pace
 from .metrics_tables import format_fitness_pmc
 from .weekly_totals import format_weekly_totals
 
@@ -111,34 +111,7 @@ def format_checkin_dynamics(dynamics: Optional[dict]) -> str:
             at = f" @ `{ref}`" if ref else ""
             lines.append(f"- Pace-matched form{at} (last {FORM_FIT_WEEKS} wk): " + " | ".join(bits))
 
-    fade = dynamics.get("late_fade")
-    if isinstance(fade, dict) and fade.get("checked"):
-        meds = []
-        if fade.get("median_gct_delta_ms") is not None:
-            meds.append(f"median GCT `{fade['median_gct_delta_ms']:+.0f} ms`")
-        if fade.get("median_vr_delta_pp") is not None:
-            meds.append(f"median Vert Ratio `{fade['median_vr_delta_pp']:+.2f} pp`")
-        med_str = f" ({', '.join(meds)})" if meds else ""
-        lines.append(
-            f"- Late-run mechanical drift (last 14d): `{fade['faded']}/{fade['checked']}` runs flagged{med_str}"
-        )
-        for item in fade.get("flagged_runs") or []:
-            deltas = []
-            if item.get("gct_delta_ms") is not None:
-                deltas.append(f"GCT {item['gct_delta_ms']:+.0f} ms")
-            if item.get("vr_delta_pp") is not None:
-                deltas.append(f"Vert Ratio {item['vr_delta_pp']:+.2f} pp")
-            if item.get("cadence_delta") is not None:
-                deltas.append(f"Cadence {item['cadence_delta']:+.0f} spm")
-            if item.get("stride_delta_pct") is not None:
-                deltas.append(f"Stride {item['stride_delta_pct']:+.1f}%")
-            if item.get("speed_delta_pct") is not None:
-                deltas.append(f"speed {item['speed_delta_pct']:+.1f}%")
-            if deltas:
-                lines.append(
-                    f"  - {item.get('date') or ''} '{item.get('title') or 'Run'}' ({item.get('scope') or 'session'}): "
-                    + ", ".join(deltas)
-                )
+    lines.extend(format_late_fade_lines(dynamics.get("late_fade"), "Late-run mechanical drift (last 14d)"))
     return "\n".join(lines)
 
 

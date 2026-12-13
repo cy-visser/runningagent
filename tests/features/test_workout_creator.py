@@ -97,13 +97,16 @@ def test_staging_resolves_create_update_and_ambiguity_with_one_lookup_and_no_wri
 
 def test_apply_writes_every_staged_change_clears_staging_and_handles_stale_buttons(runner):
     ctx = runner.ctx()
-    staged_id = _stage(ctx, CHANGES)["staged_id"]
+    staged_id = _stage(_fresh(ctx), CHANGES)["staged_id"]
 
-    stale = json.loads(asyncio.run(apply_staged_changes(ctx, staged_id="00000000-0000-0000-0000-000000000000")))
+    stale = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx), staged_id="00000000-0000-0000-0000-000000000000")))
     assert stale == {"success": False, "reason": "replaced"} and _writes(runner) == []
+    assert ctx.reply_text() == REPLACED_TEXT and ctx.actions.skip_summarization is True
 
-    applied = json.loads(asyncio.run(apply_staged_changes(ctx, staged_id=staged_id)))
+    applied = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx), staged_id=staged_id)))
     assert applied["success"] is True and applied["applied"] == 4 and len(applied["results"]) == 4
+    assert ctx.reply_text().startswith("✅ **TrainingPeaks updated:**") and ctx.actions.skip_summarization is True
+    assert "| Change | Date | Before | After |" in ctx.reply_text() and "Workout builder" not in ctx.reply_text()
     assert all(r["ok"] and r.get("id") for r in applied["results"])
     assert sorted(_writes(runner)) == ["tp_create_note", "tp_create_workout", "tp_create_workout", "tp_update_workout"]
     update_kw = next(kw for name, kw in runner.tp_calls if name == "tp_update_workout")
@@ -116,7 +119,8 @@ def test_apply_writes_every_staged_change_clears_staging_and_handles_stale_butto
     assert ctx.state[STAGED_CHANGES_STATE_KEY] is None
     assert ctx.state["applied_workout_changes"] == {"staged_id": staged_id, "applied": 4, "failed": 0}
 
-    assert json.loads(asyncio.run(apply_staged_changes(ctx))) == {"success": False, "reason": "nothing_staged"}
+    assert json.loads(asyncio.run(apply_staged_changes(_fresh(ctx)))) == {"success": False, "reason": "nothing_staged"}
+    assert ctx.reply_text() == NOTHING_STAGED_TEXT
 
 
 # ------------------------------------------------------------------------------
@@ -160,17 +164,6 @@ def test_staging_ends_the_turn_in_one_call_with_the_coaching_message(runner):
 
     ambiguous = _stage_with(_fresh(ctx), new + [{"date_str": "2026-11-09", "workout_id": "nope"}], why)
     assert ambiguous["not_found"] and ctx.actions.skip_summarization is None  # the coach fixes it first
-
-
-def test_apply_replies_with_the_coded_confirmation_and_ends_the_turn(runner):
-    ctx = runner.ctx()
-    staged_id = _stage(_fresh(ctx), CHANGES)["staged_id"]
-    asyncio.run(apply_staged_changes(_fresh(ctx), staged_id="00000000-0000-0000-0000-000000000000"))
-    assert ctx.reply_text() == REPLACED_TEXT and ctx.actions.skip_summarization is True
-    asyncio.run(apply_staged_changes(_fresh(ctx), staged_id=staged_id))
-    assert ctx.reply_text().startswith("✅ **TrainingPeaks updated:**") and ctx.actions.skip_summarization is True
-    asyncio.run(apply_staged_changes(_fresh(ctx)))
-    assert ctx.reply_text() == NOTHING_STAGED_TEXT
 
 
 def test_a_builder_far_from_the_stated_distance_goes_back_to_the_coach(runner):
@@ -227,14 +220,6 @@ def test_completed_workouts_are_never_deleted_and_several_matches_ask(runner):
                             "type": "planned"})
     (ambiguous,) = _stage(_fresh(ctx, "text"), [{"date_str": "2026-11-06", "delete": True}])["ambiguous"]
     assert {c["title"] for c in ambiguous["candidates"]} == {"Easy Run", "PM Shakeout"}
-
-
-def test_the_confirmation_is_only_the_table_without_a_builder_block(runner):
-    ctx = runner.ctx()
-    staged_id = _stage(_fresh(ctx), CHANGES)["staged_id"]
-    asyncio.run(apply_staged_changes(_fresh(ctx), staged_id=staged_id))
-    assert "| Change | Date | Before | After |" in ctx.reply_text()
-    assert "Workout builder" not in ctx.reply_text()
 
 
 def test_compact_session_codes_stage_multi_week_audit_changes_in_one_call(runner):

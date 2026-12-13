@@ -52,15 +52,19 @@ WEB_SERVICE_NAME="${WEB_SERVICE_NAME:-running-coach-web}"
 TRACES_BUCKET="${TRACES_BUCKET:-traces_runningagent}"
 AGENT_DISPLAY_NAME="Running Coach"
 DRY_RUN=false
+DEPLOY_AGENT=true
+DEPLOY_WEB=true
 
 usage() {
     cat <<EOF
-Usage: ./deploy.sh [--dry-run]
+Usage: ./deploy.sh [--dry-run] [--agent-only | --web-only]
 
 Deploys the Running Coach ADK agent to Vertex AI Agent Runtime and the Cloud Run Web App (IAP).
 
 Options:
-  --dry-run   Validate preflight and print planned deployment actions without mutating resources
+  --dry-run      Validate preflight and print planned deployment actions without mutating resources
+  --agent-only   Deploy only the ADK agent to Vertex AI Agent Runtime (skip Cloud Run Web App)
+  --web-only     Deploy only the Cloud Run Web App (skip Vertex AI Agent Runtime)
 EOF
 }
 
@@ -68,6 +72,12 @@ while [[ "$#" -gt 0 ]]; do
     case $1 in
         --dry-run)
             DRY_RUN=true
+            ;;
+        --agent-only)
+            DEPLOY_WEB=false
+            ;;
+        --web-only)
+            DEPLOY_AGENT=false
             ;;
         -h|--help)
             usage
@@ -81,6 +91,11 @@ while [[ "$#" -gt 0 ]]; do
     esac
     shift
 done
+
+if [ "$DEPLOY_AGENT" = false ] && [ "$DEPLOY_WEB" = false ]; then
+    echo "Error: --agent-only and --web-only cannot be combined." >&2
+    exit 1
+fi
 
 # Preflight: ensure the pre-built tp_mcp wheel matches trainingpeaks-mcp/src and requirements.txt.
 TP_MCP_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' trainingpeaks-mcp/pyproject.toml | head -n 1)
@@ -108,67 +123,25 @@ then
     exit 1
 fi
 
-# Preflight: verify all shipped agent .py files conform to Dockerfile's Python version (e.g. Python 3.11 pre-PEP-701 f-strings).
+# Preflight: verify all shipped agent .py files parse under Dockerfile's Python version.
 if ! python3 - <<'PY'
-import ast, io, pathlib, re, sys, tokenize
+import ast, pathlib, re, sys
 
 dockerfile = pathlib.Path("Dockerfile").read_text(encoding="utf-8")
 m = re.findall(r"^FROM\s+python:(\d+)\.(\d+)", dockerfile, re.MULTILINE)
-target = (int(m[-1][0]), int(m[-1][1])) if m else (3, 11)
+target = (int(m[-1][0]), int(m[-1][1])) if m else (3, 12)
 files = [pathlib.Path("__init__.py"), pathlib.Path("agent.py"), pathlib.Path("agents_dir_services.py")]
 for sub in ("coach", "features", "shared", "integrations"):
     files.extend(sorted(pathlib.Path(sub).rglob("*.py")))
 
 errors = []
 for p in files:
-    src = p.read_text(encoding="utf-8")
     try:
-        tree = ast.parse(src, filename=str(p), feature_version=target)
+        ast.parse(p.read_text(encoding="utf-8"), filename=str(p), feature_version=target)
     except SyntaxError as exc:
         errors.append(f"{p}:{exc.lineno}: SyntaxError for Python {target[0]}.{target[1]}: {exc.msg}")
-        continue
-    if target >= (3, 12):
-        continue
-    def walk(node, quotes):
-        if hasattr(ast, "TypeAlias") and isinstance(node, ast.TypeAlias):
-            errors.append(f"{p}:{node.lineno}: PEP 695 'type' statement requires Python 3.12+")
-        if getattr(node, "type_params", None):
-            errors.append(f"{p}:{node.lineno}: PEP 695 generic type parameters require Python 3.12+")
-        if isinstance(node, ast.JoinedStr):
-            seg = ast.get_source_segment(src, node) or ""
-            i = 0
-            while i < len(seg) and seg[i] in "fFrRuUbB":
-                i += 1
-            q = seg[i:i+3] if seg[i:i+3] in ('"""', "'''") else seg[i:i+1]
-            enc = [*quotes, *([q] if q else [])]
-            for val in node.values:
-                if isinstance(val, ast.FormattedValue):
-                    fseg = ast.get_source_segment(src, val) or ""
-                    vseg = ast.get_source_segment(src, val.value) or ""
-                    for eq in enc:
-                        if eq and eq in vseg:
-                            errors.append(f"{p}:{val.lineno}: PEP 701 quote reuse ({eq!r}) in f-string requires Python 3.12+")
-                    if "\\" in fseg:
-                        errors.append(f"{p}:{val.lineno}: backslash in f-string expression requires Python 3.12+")
-                    if "#" in fseg:
-                        try:
-                            if any(t.type == tokenize.COMMENT for t in tokenize.generate_tokens(io.StringIO(vseg).readline)):
-                                errors.append(f"{p}:{val.lineno}: '#' comment in f-string requires Python 3.12+")
-                        except tokenize.TokenError:
-                            pass
-                    if q in ("'", '"') and "\n" in fseg:
-                        errors.append(f"{p}:{val.lineno}: newline in single-quoted f-string requires Python 3.12+")
-                    walk(val.value, enc)
-                    if val.format_spec:
-                        walk(val.format_spec, enc)
-            return
-        for ch in ast.iter_child_nodes(node):
-            walk(ch, quotes)
-    walk(tree, [])
-
 if errors:
-    for err in errors:
-        print(err, file=sys.stderr)
+    print("\n".join(errors), file=sys.stderr)
     sys.exit(1)
 PY
 then
@@ -231,44 +204,59 @@ echo "Traces Bucket: gs://${TRACES_BUCKET}/completions"
 echo "======================================================================="
 
 if [ "$DRY_RUN" = true ]; then
+    if [ "$DEPLOY_AGENT" = true ]; then
+        agents-cli deploy \
+            --project "${PROJECT_ID}" \
+            --region "${REGION}" \
+            --service-name "${AGENT_DISPLAY_NAME}" \
+            --service-account "${IDENTITY}" \
+            --update-env-vars "${RUNTIME_ENV_CSV}" \
+            --dry-run
+    fi
+
+    if [ "$DEPLOY_WEB" = true ]; then
+        EXISTING_RUNTIME_ID=""
+        if [ -f deployment_metadata.json ]; then
+            EXISTING_RUNTIME_ID=$(jq -r '.remote_agent_runtime_id // empty' deployment_metadata.json)
+        fi
+        EXISTING_RUNTIME_ID="${EXISTING_RUNTIME_ID:-projects/${PROJECT_NUMBER}/locations/${REGION}/reasoningEngines/PENDING}"
+
+        bash ./webapp/deploy.sh --dry-run --agent-runtime-id "${EXISTING_RUNTIME_ID}"
+    fi
+    exit 0
+fi
+
+AGENT_RUNTIME_ID=""
+if [ "$DEPLOY_AGENT" = true ]; then
+    # 1. Deploy the ADK agent to Vertex AI Agent Runtime
+    echo "Deploying agent to Vertex AI Agent Runtime via agents-cli..."
     agents-cli deploy \
         --project "${PROJECT_ID}" \
         --region "${REGION}" \
         --service-name "${AGENT_DISPLAY_NAME}" \
         --service-account "${IDENTITY}" \
-        --update-env-vars "${RUNTIME_ENV_CSV}" \
-        --dry-run
+        --update-env-vars "${RUNTIME_ENV_CSV}"
+fi
 
-    EXISTING_RUNTIME_ID=""
-    if [ -f deployment_metadata.json ]; then
-        EXISTING_RUNTIME_ID=$(jq -r '.remote_agent_runtime_id // empty' deployment_metadata.json)
+if [ -f deployment_metadata.json ]; then
+    AGENT_RUNTIME_ID=$(jq -r '.remote_agent_runtime_id // empty' deployment_metadata.json)
+fi
+
+if [ "$DEPLOY_WEB" = true ]; then
+    if [ -z "$AGENT_RUNTIME_ID" ]; then
+        echo "Error: Could not read remote_agent_runtime_id from deployment_metadata.json." >&2
+        exit 1
     fi
-    EXISTING_RUNTIME_ID="${EXISTING_RUNTIME_ID:-projects/${PROJECT_NUMBER}/locations/${REGION}/reasoningEngines/PENDING}"
-
-    bash ./webapp/deploy.sh --dry-run --agent-runtime-id "${EXISTING_RUNTIME_ID}"
-    exit 0
+    # 2. Deploy the Cloud Run Web App
+    bash ./webapp/deploy.sh --agent-runtime-id "${AGENT_RUNTIME_ID}"
 fi
-
-# 1. Deploy the ADK agent to Vertex AI Agent Runtime
-echo "Deploying agent to Vertex AI Agent Runtime via agents-cli..."
-agents-cli deploy \
-    --project "${PROJECT_ID}" \
-    --region "${REGION}" \
-    --service-name "${AGENT_DISPLAY_NAME}" \
-    --service-account "${IDENTITY}" \
-    --update-env-vars "${RUNTIME_ENV_CSV}"
-
-AGENT_RUNTIME_ID=$(jq -r '.remote_agent_runtime_id // empty' deployment_metadata.json)
-if [ -z "$AGENT_RUNTIME_ID" ]; then
-    echo "Error: Could not read remote_agent_runtime_id from deployment_metadata.json." >&2
-    exit 1
-fi
-
-# 2. Deploy the Cloud Run Web App
-bash ./webapp/deploy.sh --agent-runtime-id "${AGENT_RUNTIME_ID}"
 
 echo "======================================================================="
 echo "Deployment completed successfully!"
-echo "  Agent Runtime: ${AGENT_RUNTIME_ID}"
-echo "  Cloud Run Web Service: ${WEB_SERVICE_NAME} (${REGION})"
+if [ "$DEPLOY_AGENT" = true ]; then
+    echo "  Agent Runtime: ${AGENT_RUNTIME_ID}"
+fi
+if [ "$DEPLOY_WEB" = true ]; then
+    echo "  Cloud Run Web Service: ${WEB_SERVICE_NAME} (${REGION})"
+fi
 echo "======================================================================="

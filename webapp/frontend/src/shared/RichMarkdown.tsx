@@ -17,7 +17,6 @@ import {
   matchLeadingStatusEmoji,
   normalizeCoachMarkdown,
   parseAsciiProgressBar,
-  splitReportPlaceholders,
   type StatusEmojiInfo,
   type StatusIconKey,
   type StatusPillTone,
@@ -478,31 +477,15 @@ export function SunsetProgressBar({ percent }: { percent: number }) {
 }
 
 export function RichMarkdown({ content, spacing = "normal" }: RichMarkdownProps) {
-  const segments = splitReportPlaceholders(normalizeCoachMarkdown(content));
+  const normalized = normalizeCoachMarkdown(content);
   const sp = SECTION_CLASS[spacing];
 
   return (
     <BulletContext.Provider value={{ depth: 0, ordered: false, insideListItem: false }}>
       <div data-spacing={spacing} className={`${sp.root} text-base leading-relaxed text-slate-700`}>
-        {segments.map((seg, idx) => {
-          if (seg.type === "placeholder") {
-            return (
-              <div
-                key={`ph-${idx}`}
-                className="rounded-2xl border border-orange-200/70 p-4 animate-shimmer"
-              >
-                <div className="h-3 w-44 rounded-full bg-orange-200/60 mb-2.5" />
-                <div className="h-2.5 w-full rounded-full bg-slate-200/70 mb-2" />
-                <div className="h-2.5 w-4/5 rounded-full bg-slate-200/70" />
-              </div>
-            );
-          }
-
-          return (
-            <ReactMarkdown
-              key={`md-${idx}`}
-              remarkPlugins={[remarkGfm]}
-              rehypePlugins={[rehypeBrOnly]}
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          rehypePlugins={[rehypeBrOnly]}
               components={{
                 h1: ({ children }) => (
                   <h1 className="font-display text-lg font-bold text-slate-900 mt-4 mb-2 first:mt-0">
@@ -600,10 +583,8 @@ export function RichMarkdown({ content, spacing = "normal" }: RichMarkdownProps)
                 },
               }}
             >
-              {seg.content}
+              {normalized}
             </ReactMarkdown>
-          );
-        })}
       </div>
     </BulletContext.Provider>
   );

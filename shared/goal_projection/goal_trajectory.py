@@ -5,7 +5,7 @@ from typing import Any, Optional
 from ..dates import get_today_date, parse_date
 from ..goal_distance import goal_distance_key, resolve_target_peak_ctl
 from ..goal_plan import KIND_SUB_GOAL, current_goal
-from ..tp_payloads import parse_mcp_response
+from ..tp_payloads import coerce_mcp_payload
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +116,7 @@ def summarize_fitness(
     if not fitness_raw:
         return None
 
-    fit_parsed = parse_mcp_response(fitness_raw) or {}
+    fit_parsed = coerce_mcp_payload(fitness_raw)
     history = fit_parsed.get("daily_data", [])
     if not isinstance(history, list):
         history = []

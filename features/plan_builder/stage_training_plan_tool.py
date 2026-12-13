@@ -12,6 +12,7 @@ from ...integrations.trainingpeaks import tp_calls
 from ...shared.dates import get_today_date, iso_date, parse_date
 from ...shared.goal_plan import current_goal
 from ...shared.parallel_fetch import gather_labeled
+from ...shared.session_state import count_invocation_attempts, wrote_text_this_turn
 from ...shared.training_times import default_session_times
 from ...shared.ui_channel import reply
 from ...shared.session_codes.pace_zones import resolve_zones
@@ -38,32 +39,10 @@ def _rejected(tool_context: ToolContext, errors: list[dict]) -> str:
     result: dict[str, Any] = {"staged": 0, "errors": errors[:MAX_ERRORS_SHOWN], "message": ERRORS_MESSAGE}
     if len(errors) > MAX_ERRORS_SHOWN:
         result["more_errors"] = len(errors) - MAX_ERRORS_SHOWN
-    if _rejected_attempts(tool_context) >= MAX_PLAN_ATTEMPTS:
+    if count_invocation_attempts(tool_context, _ATTEMPTS_STATE_KEY) >= MAX_PLAN_ATTEMPTS:
         result["give_up"] = True
         reply(tool_context, give_up_text(errors))  # stops the retries
     return json.dumps(result)
-
-
-def _rejected_attempts(tool_context: ToolContext) -> int:
-    """Counts rejected plans in the current invocation (temp: state is not persisted)."""
-    invocation = getattr(tool_context, "invocation_id", None)
-    seen = tool_context.state.get(_ATTEMPTS_STATE_KEY) or {}
-    count = (seen.get("count", 0) if seen.get("invocation") == invocation else 0) + 1
-    tool_context.state[_ATTEMPTS_STATE_KEY] = {"invocation": invocation, "count": count}
-    return count
-
-
-def _wrote_text_this_turn(tool_context: ToolContext) -> bool:
-    """The coach already wrote visible text in this invocation (then the message is not shown twice)."""
-    invocation = getattr(tool_context, "invocation_id", None)
-    for event in reversed(getattr(getattr(tool_context, "session", None), "events", None) or []):
-        if event.invocation_id != invocation:
-            break
-        if event.author == "user" or event.partial or not event.content:
-            continue
-        if any(p.text and p.text.strip() and not p.thought for p in event.content.parts or []):
-            return True
-    return False
 
 
 def _title(spec: dict, profile: dict, weeks: int) -> str:
@@ -146,7 +125,7 @@ async def stage_training_plan(
     if reuse_events is None:
         fetches["events"] = tp_calls.fetch_events(tool_context, start_s, end_s)
     if not base and cached_zones is None:
-        fetches["settings"] = tp_calls.run_tp_tool(tool_context, "tp_get_athlete_settings")
+        fetches["settings"] = tp_calls.fetch_athlete_settings(tool_context)
     raw = await gather_labeled(fetches) if fetches else {}
     workouts = reuse_workouts if reuse_workouts is not None else raw.get("workouts")
     existing_events = reuse_events if reuse_events is not None else (raw.get("events") or [])
@@ -176,7 +155,7 @@ async def stage_training_plan(
     )
     state[STAGED_PLAN_STATE_KEY] = staged
 
-    wrote_text = _wrote_text_this_turn(tool_context)
+    wrote_text = wrote_text_this_turn(tool_context)
     text = "" if wrote_text else (message or "").strip()
     if not text and not wrote_text:
         trace.get_current_span().set_attribute("coach.staged_without_message", True)

@@ -238,6 +238,23 @@ def test_inject_active_skill_protocol_attaches_transiently_only_when_needed():
     inject_active_skill_protocol(SimpleNamespace(state={}), followup_after_audit)
     assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in followup_after_audit.contents for p in c.parts or [])
 
+    # Shoe lookup attaches `shoe-advisor` transiently on success, not on errors or follow-ups.
+    shoe_req = LlmRequest(contents=[
+        _user("Does the Brooks Ghost 18 still have a 12mm drop?"),
+        _model(_call("lookup_shoes")),
+        _resp("lookup_shoes", "### Verified Shoe Specs\n- **Brooks Ghost 18**: Drop 10mm brand"),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), shoe_req)
+    assert '<skill_protocol name="shoe-advisor">' in (shoe_req.contents[-1].parts[0].text or "")
+
+    shoe_err_req = LlmRequest(contents=[
+        _user("Tell me about Adios Pro 5"),
+        _model(_call("lookup_shoes")),
+        _resp("lookup_shoes", "Error: Live running shoe lookup is temporarily unavailable."),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), shoe_err_req)
+    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in shoe_err_req.contents for p in c.parts or [])
+
 
 def test_warm_staging_retries_keep_medium_thinking():
     ctx = SimpleNamespace(state={}, invocation_id="inv-warm")
@@ -304,9 +321,7 @@ def test_fallback_gemini_ttfc_timeout_429_and_signature_normalization(monkeypatc
     from google.adk.models.llm_response import LlmResponse
     from google.genai.errors import ClientError
     from running_coach.coach import model_config
-    from running_coach.coach.model_config import COACH_FALLBACK_MODEL, FallbackGemini, SKIP_SIGNATURE
-
-    assert COACH_FALLBACK_MODEL == "gemini-4-hydrogen"
+    from running_coach.coach.model_config import FallbackGemini, SKIP_SIGNATURE
 
     span_attrs: dict[str, object] = {}
 

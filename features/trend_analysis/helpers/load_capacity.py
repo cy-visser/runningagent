@@ -6,6 +6,7 @@ from ....shared.goal_distance import resolve_goal_distance
 from ....shared.goal_plan import current_goal, north_star
 from ....shared.goal_projection.health_flag import HRV_DROP, RHR_RISE, SLEEP_DROP_H
 from ....shared.goal_projection.predictor import resolve_category_targets
+from ....shared.units import longest_streak
 
 # Load ratio: weekly TSS / mean of the previous 4 complete weeks.
 RATIO_WEEKS = 4
@@ -79,14 +80,6 @@ def week_tolerated(row: dict, next_row: Optional[dict]) -> bool:
     return True
 
 
-def _longest_streak(flags: list[bool]) -> int:
-    best = cur = 0
-    for f in flags:
-        cur = cur + 1 if f else 0
-        best = max(best, cur)
-    return best
-
-
 def volume_levels(rows: list[dict]) -> list[dict]:
     """Per 10-km level L: weeks >= L, longest consecutive streak >= L, niggle weeks, tolerated share, medians."""
     weeks = [r for r in rows if r["complete"]]
@@ -101,7 +94,7 @@ def volume_levels(rows: list[dict]) -> list[dict]:
         if not at:
             continue
         tolerated = sum(r["tolerated"] for r in at) / len(at)
-        streak = _longest_streak([r["km"] >= level for r in weeks])
+        streak = longest_streak([r["km"] >= level for r in weeks])
 
         def med(key):
             vals = [r[key] for r in at if r.get(key) is not None]
@@ -165,7 +158,7 @@ def capacity_outlook(
             "status": status,
             "gap_km": round(max(0.0, t - current), 1),
             "weeks_at": sum(1 for r in complete if r["km"] >= t),
-            "streak": _longest_streak([r["km"] >= t for r in complete]),
+            "streak": longest_streak([r["km"] >= t for r in complete]),
         })
     return {"proven_km": proven, "max_km": max_km, "current_km": current, "targets": out}
 

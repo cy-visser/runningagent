@@ -43,11 +43,11 @@ app = App(
     # QuickActionPlugin: web quick actions arrive as a message part (Agent Runtime drops state_delta).
     plugins=[AutoTracingPlugin(), QuickActionPlugin()],
     # Token-threshold session compaction (retains the latest 6 raw events verbatim so warm sessions
-    # under 20k tokens keep their prefix KV cache intact and never summarize the active turn).
+    # under 24k tokens keep their 95%-discounted prefix KV cache intact and never compact mid-turn).
     # A Workflow root needs an explicit summarizer model; ReportMemorySummarizer preserves the
     # latest report output verbatim (coach/report_memory.py).
     events_compaction_config=EventsCompactionConfig(
-        token_threshold=12_000,
+        token_threshold=24_000,
         event_retention_size=6,
         summarizer=ReportMemorySummarizer(llm=build_model(ONBOARDING_MODEL)),
     ),

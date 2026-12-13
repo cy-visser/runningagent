@@ -80,6 +80,8 @@ WEB_ENV_VARS=(
     "TP_COOKIE_KMS_KEY=${KMS_KEY}"
 )
 WEB_ENV_CSV=$(IFS=,; echo "${WEB_ENV_VARS[*]}")
+IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${WEB_SERVICE_NAME}:latest"
+CACHE_IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${WEB_SERVICE_NAME}:buildcache"
 
 echo "======================================================================="
 echo " Deploying Running Coach Web App (Cloud Run + Direct IAP)"
@@ -96,8 +98,9 @@ echo "======================================================================="
 if [ "$DRY_RUN" = true ]; then
     echo "[DRY RUN] Would ensure IAP service identity (${IAP_SA})."
     echo "[DRY RUN] Would run:"
+    echo "  gcloud builds submit .. --project ${PROJECT_ID} --region ${REGION} --config ./cloudbuild.yaml --ignore-file=webapp/.gcloudignore --substitutions=_IMAGE=${IMAGE},_CACHE_IMAGE=${CACHE_IMAGE}"
     echo "  gcloud run deploy ${WEB_SERVICE_NAME} \\"
-    echo "    --source . \\"
+    echo "    --image ${IMAGE} \\"
     echo "    --project ${PROJECT_ID} \\"
     echo "    --region ${REGION} \\"
     echo "    --service-account ${WEB_SA} \\"
@@ -120,8 +123,16 @@ gcloud beta services identity create \
     --quiet </dev/null >/dev/null 2>&1 || true
 
 echo "Building & deploying Cloud Run service '${WEB_SERVICE_NAME}'..."
+gcloud builds submit .. \
+    --project "${PROJECT_ID}" \
+    --region "${REGION}" \
+    --config ./cloudbuild.yaml \
+    --ignore-file=webapp/.gcloudignore \
+    --substitutions="_IMAGE=${IMAGE},_CACHE_IMAGE=${CACHE_IMAGE}" \
+    --quiet
+
 gcloud run deploy "${WEB_SERVICE_NAME}" \
-    --source . \
+    --image "${IMAGE}" \
     --project "${PROJECT_ID}" \
     --region "${REGION}" \
     --service-account "${WEB_SA}" \

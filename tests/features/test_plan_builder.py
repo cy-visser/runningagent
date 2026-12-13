@@ -104,7 +104,7 @@ def test_every_code_type_builds_the_expected_session():
     assert _targets(controlled["structured_workout"]) == [tuple(ZONES["goal"]["M"]["pct"])]
     assert "Controlled event effort" in controlled["description"]
 
-    # Sub-marathon RACE at @M or @E automatically becomes a controlled Event so Riegel never treats it as an all-out race.
+    # Sub-marathon RACE at @M or @E automatically becomes a controlled Event so the race predictor never treats it as an all-out race.
     auto_event = build_session("RACE 16k @M Tilburg 10mi", ZONES, day=date(2027, 9, 26))
     assert (auto_event["title"], auto_event["distance_km"]) == ("Event: Tilburg 10mi (@M)", 16.0)
 

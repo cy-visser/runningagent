@@ -1,4 +1,5 @@
-import { CalendarPlus, Check, Loader2, RefreshCw, StickyNote, Trash2, Trophy } from "lucide-react";
+import { StickyNote, Trash2, Trophy } from "lucide-react";
+import { StagedApplyButton } from "../../shared/StagedApplyButton";
 import type { StagedChange, StagedChanges, StagedWorkoutSnapshot } from "../../shared/types";
 
 export type StagedStatus = "pending" | "applying" | "applied" | "replaced";
@@ -128,31 +129,15 @@ function CurrentCell({ change }: { change: StagedChange }) {
 }
 
 function ApplyButton({ status, busy, onClick }: { status: StagedStatus; busy?: boolean; onClick: () => void }) {
-  if (status === "applied") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2 text-sm font-semibold text-emerald-800">
-        <Check className="h-4 w-4" /> Applied to TrainingPeaks
-      </span>
-    );
-  }
-  if (status === "replaced") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-50 border border-slate-200 px-4 py-2 text-sm font-medium text-slate-500">
-        <RefreshCw className="h-4 w-4" /> Replaced by newer changes
-      </span>
-    );
-  }
-  const applying = status === "applying";
   return (
-    <button
-      type="button"
+    <StagedApplyButton
+      status={status}
+      busy={busy}
       onClick={onClick}
-      disabled={applying || busy}
-      className="inline-flex items-center gap-1.5 rounded-xl bg-sunset px-4 py-2 text-sm font-semibold text-white shadow-sunset cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      {applying ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarPlus className="h-4 w-4" />}
-      {applying ? "Updating…" : "Update TrainingPeaks"}
-    </button>
+      idleLabel="Update TrainingPeaks"
+      applyingLabel="Updating…"
+      replacedLabel="Replaced by newer changes"
+    />
   );
 }
 

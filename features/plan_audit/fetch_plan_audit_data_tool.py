@@ -45,12 +45,7 @@ async def fetch_plan_audit_data(
         "events": tp_calls.fetch_events(tool_context, start_str, end_str),
         "volume cache": read_cached_volume_history(user_id),
         "calendar notes": tp_calls.fetch_notes(tool_context, start_str, end_str),
-        "fitness PMC": tp_calls.run_tp_tool(
-            tool_context,
-            "tp_get_fitness",
-            start_date=iso_date(today_date - timedelta(days=7)),
-            end_date=iso_date(today_date),
-        ),
+        "fitness PMC": tp_calls.fetch_fitness(tool_context, iso_date(today_date - timedelta(days=7)), iso_date(today_date)),
     })
 
     if raw["workouts"] is None:

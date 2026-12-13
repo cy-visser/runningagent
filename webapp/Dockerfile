@@ -1,10 +1,10 @@
-# Stage 1: Build the Vite + React 19 SPA
+# Stage 1: Build the Vite + React 19 SPA (build context: repository root)
 FROM node:24-slim AS frontend-builder
 WORKDIR /build
-COPY frontend/package.json frontend/package-lock.json ./
+COPY webapp/frontend/package.json webapp/frontend/package-lock.json ./
 RUN node -e 'const fs=require("fs");const l=JSON.parse(fs.readFileSync("package-lock.json","utf8"));for(const v of Object.values(l.packages||{})){if(v&&typeof v.resolved==="string"&&!v.resolved.startsWith("https://registry.npmjs.org/"))delete v.resolved;}fs.writeFileSync("package-lock.json",JSON.stringify(l,null,2)+"\n");' && \
     npm ci --no-audit --no-fund
-COPY frontend/ ./
+COPY webapp/frontend/ ./
 RUN npm run build
 
 # Stage 2: FastAPI + Uvicorn runtime serving /api/* and static SPA
@@ -20,11 +20,13 @@ RUN groupadd --gid 10001 appuser && \
 
 WORKDIR /app
 
-COPY backend/requirements.txt ./requirements.txt
+COPY webapp/backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt && \
     pip uninstall -y pytest pytest-asyncio >/dev/null 2>&1 || true
 
-COPY backend/app ./app
+COPY webapp/backend/app ./app
+RUN mkdir -p ./running_coach/shared && touch ./running_coach/__init__.py ./running_coach/shared/__init__.py
+COPY shared/dates.py shared/units.py shared/race_time.py shared/goal_distance.py shared/goal_plan.py shared/runner_identity.py ./running_coach/shared/
 COPY --from=frontend-builder /build/dist ./static
 
 RUN chown -R appuser:appuser /app

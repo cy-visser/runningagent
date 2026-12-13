@@ -37,10 +37,6 @@ export function onSessionExpired(listener: SessionExpiredListener | null): void 
   sessionExpiredListener = listener;
 }
 
-function isDemoMode(): boolean {
-  return import.meta.env.VITE_DEMO_MODE === "true";
-}
-
 function buildHeaders(extra?: Record<string, string>): Record<string, string> {
   return {
     "X-Requested-With": "XMLHttpRequest",
@@ -71,135 +67,48 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
-export async function fetchMe(): Promise<MeResponse> {
-  if (isDemoMode()) {
-    const mod = await import("../demo/mockApi");
-    return mod.demoFetchMe();
-  }
-  const res = await fetch("/api/me", {
-    method: "GET",
+async function apiJson<T>(
+  path: string,
+  options: { method?: "GET" | "POST" | "PUT"; body?: unknown } = {},
+): Promise<T> {
+  const hasBody = options.body !== undefined;
+  const res = await fetch(path, {
+    method: options.method ?? "GET",
     credentials: "same-origin",
-    headers: buildHeaders(),
+    headers: buildHeaders(hasBody ? { "Content-Type": "application/json" } : undefined),
+    body: hasBody ? JSON.stringify(options.body) : undefined,
   });
-  return handleResponse<MeResponse>(res);
+  return handleResponse<T>(res);
 }
 
-export async function fetchProfile(): Promise<ProfileResponse> {
-  if (isDemoMode()) {
-    const mod = await import("../demo/mockApi");
-    return mod.demoFetchProfile();
-  }
-  const res = await fetch("/api/profile", {
-    method: "GET",
-    credentials: "same-origin",
-    headers: buildHeaders(),
-  });
-  return handleResponse<ProfileResponse>(res);
-}
+export const fetchMe = (): Promise<MeResponse> => apiJson("/api/me");
+export const fetchProfile = (): Promise<ProfileResponse> => apiJson("/api/profile");
+export const updateProfile = (payload: ProfileUpdatePayload): Promise<ProfileResponse> =>
+  apiJson("/api/profile", { method: "PUT", body: payload });
+export const fetchRacePredictor = (): Promise<RacePredictorResponse> =>
+  apiJson("/api/race-predictor");
+export const refreshRacePredictor = (): Promise<RacePredictorResponse> =>
+  apiJson("/api/race-predictor/refresh", { method: "POST" });
 
-export async function updateProfile(
-  payload: ProfileUpdatePayload,
-): Promise<ProfileResponse> {
-  if (isDemoMode()) {
-    const mod = await import("../demo/mockApi");
-    return mod.demoUpdateProfile(payload);
-  }
-  const res = await fetch("/api/profile", {
-    method: "PUT",
-    credentials: "same-origin",
-    headers: buildHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify(payload),
-  });
-  return handleResponse<ProfileResponse>(res);
-}
-
-export async function fetchRacePredictor(): Promise<RacePredictorResponse> {
-  if (isDemoMode()) {
-    const mod = await import("../demo/mockApi");
-    return mod.demoFetchRacePredictor();
-  }
-  const res = await fetch("/api/race-predictor", {
-    method: "GET",
-    credentials: "same-origin",
-    headers: buildHeaders(),
-  });
-  return handleResponse<RacePredictorResponse>(res);
-}
-
-export async function refreshRacePredictor(): Promise<RacePredictorResponse> {
-  if (isDemoMode()) {
-    const mod = await import("../demo/mockApi");
-    return mod.demoRefreshRacePredictor();
-  }
-  const res = await fetch("/api/race-predictor/refresh", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: buildHeaders(),
-  });
-  return handleResponse<RacePredictorResponse>(res);
-}
-
-export async function fetchYearReview(year?: number): Promise<YearReviewResponse> {
-  if (isDemoMode()) {
-    const mod = await import("../demo/mockApi");
-    return mod.demoFetchYearReview(year);
-  }
+export function fetchYearReview(year?: number): Promise<YearReviewResponse> {
   const qs = year != null ? `?year=${encodeURIComponent(String(year))}` : "";
-  const res = await fetch(`/api/year-review${qs}`, {
-    method: "GET",
-    credentials: "same-origin",
-    headers: buildHeaders(),
-  });
-  return handleResponse<YearReviewResponse>(res);
+  return apiJson(`/api/year-review${qs}`);
 }
 
-export async function refreshYearReview(
+export function refreshYearReview(
   year?: number,
   mode: "incremental" | "full" = "incremental",
 ): Promise<YearReviewResponse> {
-  if (isDemoMode()) {
-    const mod = await import("../demo/mockApi");
-    return mod.demoRefreshYearReview(year, mode);
-  }
   const params = new URLSearchParams();
   if (year != null) params.set("year", String(year));
   params.set("mode", mode);
-  const res = await fetch(`/api/year-review/refresh?${params.toString()}`, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: buildHeaders(),
-  });
-  return handleResponse<YearReviewResponse>(res);
+  return apiJson(`/api/year-review/refresh?${params.toString()}`, { method: "POST" });
 }
 
-export async function connectTrainingPeaks(
-  cookie: string,
-): Promise<ConnectTpResponse> {
-  if (isDemoMode()) {
-    const mod = await import("../demo/mockApi");
-    return mod.demoConnectTrainingPeaks(cookie);
-  }
-  const res = await fetch("/api/trainingpeaks/connect", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: buildHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({ cookie }),
-  });
-  return handleResponse<ConnectTpResponse>(res);
-}
-
-export async function createNewSession(): Promise<SessionResponse> {
-  if (isDemoMode()) {
-    const mod = await import("../demo/mockApi");
-    return mod.demoCreateNewSession();
-  }
-  const res = await fetch("/api/session/new", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: buildHeaders(),
-  });
-  return handleResponse<SessionResponse>(res);
-}
+export const connectTrainingPeaks = (cookie: string): Promise<ConnectTpResponse> =>
+  apiJson("/api/trainingpeaks/connect", { method: "POST", body: { cookie } });
+export const createNewSession = (): Promise<SessionResponse> =>
+  apiJson("/api/session/new", { method: "POST" });
 
 export function parseSseFrame(
   rawFrame: string,
@@ -239,11 +148,6 @@ export async function streamChat(
   },
   handlers: ChatStreamHandlers,
 ): Promise<void> {
-  if (isDemoMode()) {
-    const mod = await import("../demo/mockApi");
-    return mod.demoStreamChat(params, handlers);
-  }
-
   const res = await fetch("/api/chat", {
     method: "POST",
     credentials: "same-origin",

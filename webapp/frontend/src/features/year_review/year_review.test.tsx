@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { DEMO_AVAILABLE_YEARS, DEMO_YEAR_REVIEW_RESPONSE } from "../../demo/fixtures";
+import { DEMO_AVAILABLE_YEARS, DEMO_YEAR_REVIEW_RESPONSE } from "../../test/fixtures";
 import * as api from "../../shared/api";
 import type { YearReviewHeatmap, YearReviewResponse } from "../../shared/types";
 import { ActivityHeatmap } from "./ActivityHeatmap";

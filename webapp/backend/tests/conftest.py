@@ -7,10 +7,10 @@ import sys
 from typing import Any, AsyncIterator, Optional
 
 BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if BACKEND_ROOT not in sys.path:
-    sys.path.insert(0, BACKEND_ROOT)
-if os.path.dirname(__file__) not in sys.path:
-    sys.path.insert(0, os.path.dirname(__file__))
+REPO_PARENT = os.path.dirname(os.path.dirname(os.path.dirname(BACKEND_ROOT)))
+for path in (REPO_PARENT, BACKEND_ROOT, os.path.dirname(__file__)):
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
 from app.main import create_app
 from app.profile_model import (

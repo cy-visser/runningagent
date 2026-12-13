@@ -16,7 +16,7 @@ import {
   DEMO_PLAN,
   DEMO_RACE_PREDICTOR_RESPONSE,
   DEMO_YEAR_REVIEW_RESPONSE,
-} from "../demo/fixtures";
+} from "../test/fixtures";
 import * as api from "../shared/api";
 import { ApiError, fetchMe, onSessionExpired, parseSseFrame } from "../shared/api";
 import type { AppliedTrainingPlan, QuickAction, StagedTrainingPlan } from "../shared/types";

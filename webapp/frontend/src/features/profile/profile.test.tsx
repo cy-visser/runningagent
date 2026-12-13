@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { DEMO_PROFILE_RESPONSE } from "../../demo/fixtures";
+import { DEMO_PROFILE_RESPONSE } from "../../test/fixtures";
 import * as api from "../../shared/api";
 import { ProfilePanel } from "./ProfilePanel";
 

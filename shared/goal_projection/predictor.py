@@ -672,68 +672,25 @@ def _evaluate_window(
     spec_pct = min(100, round(spec_sessions / req_spec_s * 100))
     spec_met = spec_sessions >= req_spec_s
 
+    def _cat(key: str, label: str, current: float, target: float, unit: str, display: str, detail: str, pct: int, met: bool) -> dict[str, Any]:
+        return {
+            "key": key, "label": label, "color": CATEGORY_COLORS[key],
+            "current": current, "target": target, "unit": unit,
+            "display": display, "detail": detail, "pct": pct, "met": met,
+        }
+
+    spec_detail = f"≥ {min_spec_km:g} km/session" + (f" on ≥ {spec['min_run_km']:g} km run" if spec.get("min_run_km") else "")
     categories = [
-        {
-            "key": "volume",
-            "label": "Weekly km",
-            "color": CATEGORY_COLORS["volume"],
-            "current": round(avg_weekly_km, 1),
-            "target": round(target_km, 1),
-            "unit": "km/wk",
-            "display": f"{avg_weekly_km:.1f} / {int(target_km)} km/wk",
-            "detail": f"Rolling {window_weeks}-wk avg",
-            "pct": vol_pct,
-            "met": vol_met,
-        },
-        {
-            "key": "consistency",
-            "label": "Consistency",
-            "color": CATEGORY_COLORS["consistency"],
-            "current": consistent_weeks,
-            "target": req_weeks,
-            "unit": "wk",
-            "display": f"{consistent_weeks} / {req_weeks} wk",
-            "detail": f"≥ {min_runs_wk} runs & ≥ {round(min_week_km)} km/wk",
-            "pct": cons_pct,
-            "met": cons_met,
-        },
-        {
-            "key": "long_run",
-            "label": "Long run",
-            "color": CATEGORY_COLORS["long_run"],
-            "current": round(longest_km, 1),
-            "target": round(target_lr, 1),
-            "unit": "km",
-            "display": f"{longest_km:.1f} / ≥ {int(target_lr)} km",
-            "detail": "Min unlock floor",
-            "pct": lr_pct,
-            "met": lr_met,
-        },
-        {
-            "key": "threshold",
-            "label": "Threshold",
-            "color": CATEGORY_COLORS["threshold"],
-            "current": thr_sessions,
-            "target": req_thr_s,
-            "unit": "sessions",
-            "display": f"{thr_sessions}/{req_thr_s} · {round(thr_min)}/{int(req_thr_m)} min",
-            "detail": "93–102% LTHR blocks",
-            "pct": thr_pct,
-            "met": thr_met,
-        },
-        {
-            "key": "specific",
-            "label": spec["label"],
-            "color": CATEGORY_COLORS["specific"],
-            "current": spec_sessions,
-            "target": req_spec_s,
-            "unit": spec["unit"],
-            "display": f"{spec_sessions} / {req_spec_s} {spec['unit']}",
-            "detail": f"≥ {min_spec_km:g} km/session"
-            + (f" on ≥ {spec['min_run_km']:g} km run" if spec.get("min_run_km") else ""),
-            "pct": spec_pct,
-            "met": spec_met,
-        },
+        _cat("volume", "Weekly km", round(avg_weekly_km, 1), round(target_km, 1), "km/wk",
+             f"{avg_weekly_km:.1f} / {int(target_km)} km/wk", f"Rolling {window_weeks}-wk avg", vol_pct, vol_met),
+        _cat("consistency", "Consistency", consistent_weeks, req_weeks, "wk",
+             f"{consistent_weeks} / {req_weeks} wk", f"≥ {min_runs_wk} runs & ≥ {round(min_week_km)} km/wk", cons_pct, cons_met),
+        _cat("long_run", "Long run", round(longest_km, 1), round(target_lr, 1), "km",
+             f"{longest_km:.1f} / ≥ {int(target_lr)} km", "Min unlock floor", lr_pct, lr_met),
+        _cat("threshold", "Threshold", thr_sessions, req_thr_s, "sessions",
+             f"{thr_sessions}/{req_thr_s} · {round(thr_min)}/{int(req_thr_m)} min", "93–102% LTHR blocks", thr_pct, thr_met),
+        _cat("specific", spec["label"], spec_sessions, req_spec_s, spec["unit"],
+             f"{spec_sessions} / {req_spec_s} {spec['unit']}", spec_detail, spec_pct, spec_met),
     ]
 
     direct = _same_distance_race(active, float(targets["goal_km"]))
@@ -1078,6 +1035,40 @@ def _build_sessions_audit(
     return audit
 
 
+def _init_unlocked(
+    anchor: tuple[float, str, str], w_label: str, active_runs: list[dict[str, Any]], week_as_of: date
+) -> dict[str, Any]:
+    spd, by, summary_txt = anchor
+    return {
+        "speed_ms": spd, "anchor_speed_ms": spd, "anchor_week": w_label,
+        "unlocked_by": by, "anchor_summary": summary_txt,
+        "baselines": _seed_tier_baselines(active_runs), "down_streak": [], "last_as_of": week_as_of,
+    }
+
+
+def _timeline_point(
+    idx: int, w_label: str, w_mon: date, w_sun: date, *, is_taper: bool, status: str,
+    est_s: Optional[int] = None, goal_km: float = 0.0, km: float = 0.0, runs: int = 0,
+    ef: Optional[float] = None, ef_delta_pct: Optional[float] = None,
+    met_count: Optional[int] = None, is_current: bool = False, is_future: bool = False, held: bool = False,
+) -> dict[str, Any]:
+    return {
+        "week_index": idx, "week_label": w_label, "week_start": w_mon.isoformat(), "week_end": w_sun.isoformat(),
+        "estimate_s": est_s, "pace_s_per_km": round(est_s / goal_km, 1) if (est_s and goal_km) else None,
+        "km": km, "runs": runs, "ef": ef, "ef_delta_pct": ef_delta_pct, "met_count": met_count,
+        "is_taper": is_taper, "is_current": is_current, "is_future": is_future, "held": held, "status": status,
+    }
+
+
+def _apply_speed_step(unlocked: dict[str, Any], goal_km: float, step: float, updates: Any) -> int:
+    prev_s = round(goal_km * 1000.0 / unlocked["speed_ms"])
+    unlocked["speed_ms"] *= 1.0 + step
+    new_s = round(goal_km * 1000.0 / unlocked["speed_ms"])
+    _apply_baseline_updates(unlocked["baselines"], updates, seed_only=False)
+    unlocked["down_streak"] = []
+    return new_s - prev_s
+
+
 def predict_race(
     goal_label: str,
     profile: dict,
@@ -1139,24 +1130,10 @@ def predict_race(
         is_future = w_mon > today_mon
 
         if is_future:
-            timeline.append({
-                "week_index": idx,
-                "week_label": w_label,
-                "week_start": w_mon.isoformat(),
-                "week_end": w_sun.isoformat(),
-                "estimate_s": None,
-                "pace_s_per_km": None,
-                "km": 0.0,
-                "runs": 0,
-                "ef": None,
-                "ef_delta_pct": None,
-                "met_count": None,
-                "is_taper": is_taper,
-                "is_current": False,
-                "is_future": True,
-                "held": False,
-                "status": "Taper week (upcoming)" if is_taper else "Upcoming week",
-            })
+            timeline.append(_timeline_point(
+                idx, w_label, w_mon, w_sun, is_taper=is_taper, is_future=True,
+                status="Taper week (upcoming)" if is_taper else "Upcoming week",
+            ))
             continue
 
         week_as_of = min(w_sun, today)
@@ -1180,48 +1157,26 @@ def predict_race(
         new_race_this_week = bool(direct is not None and w_mon <= direct["date"] <= week_as_of)
         all_met = w_eval["met_count"] == len(w_eval["categories"])
 
-        if new_race_this_week:
+        if new_race_this_week or (unlocked is None and (direct is not None or all_met)):
             anchor = _resolve_anchor(goal_label, w_eval, w_label)
             if anchor:
-                spd, by, summary_txt = anchor
-                unlocked = {
-                    "speed_ms": spd,
-                    "anchor_speed_ms": spd,
-                    "anchor_week": w_label,
-                    "unlocked_by": by,
-                    "anchor_summary": summary_txt,
-                    "baselines": _seed_tier_baselines(w_eval["active_runs"]),
-                    "down_streak": [],
-                    "last_as_of": week_as_of,
-                }
-                status_note = summary_txt
-        elif unlocked is None:
-            if direct is not None or all_met:
-                anchor = _resolve_anchor(goal_label, w_eval, w_label)
-                if anchor:
-                    spd, by, summary_txt = anchor
-                    unlocked = {
-                        "speed_ms": spd,
-                        "anchor_speed_ms": spd,
-                        "anchor_week": w_label,
-                        "unlocked_by": by,
-                        "anchor_summary": summary_txt,
-                        "baselines": _seed_tier_baselines(w_eval["active_runs"]),
-                        "down_streak": [],
-                        "last_as_of": week_as_of,
-                    }
-                    status_note = f"5/5 met · {summary_txt}" if by == "categories" else summary_txt
-            if unlocked is None:
-                confound = _week_confound_reason(
-                    w_runs, w_mon, week_as_of, metrics, all_completed, daily_pmc, race_dates, is_taper
-                )
-                held = bool(disp_delta_pct is not None and disp_delta_pct < 0 and confound)
+                unlocked = _init_unlocked(anchor, w_label, w_eval["active_runs"], week_as_of)
                 status_note = (
-                    f"Held flat · {confound}"
-                    if held
-                    else f"Building evidence ({w_eval['met_count']}/5 categories)"
+                    f"5/5 met · {anchor[2]}"
+                    if (not new_race_this_week and anchor[1] == "categories")
+                    else anchor[2]
                 )
-        else:
+        if unlocked is None and not new_race_this_week:
+            confound = _week_confound_reason(
+                w_runs, w_mon, week_as_of, metrics, all_completed, daily_pmc, race_dates, is_taper
+            )
+            held = bool(disp_delta_pct is not None and disp_delta_pct < 0 and confound)
+            status_note = (
+                f"Held flat · {confound}"
+                if held
+                else f"Building evidence ({w_eval['met_count']}/5 categories)"
+            )
+        elif unlocked is not None and unlocked["last_as_of"] != week_as_of:
             # Already unlocked: planned taper weeks preserve unlock even as volume tapers down.
             if not is_taper and direct is None and not all_met:
                 unlocked = None
@@ -1237,17 +1192,12 @@ def predict_race(
                 if tier_delta is None:
                     _apply_baseline_updates(unlocked["baselines"], updates, seed_only=True)
                     held = True
-                    reason = confound or "no comparable heart-rate runs"
-                    status_note = f"Held flat · {reason}"
+                    status_note = f"Held flat · {confound or 'no comparable heart-rate runs'}"
                 elif tier_delta >= MIN_IMPROVE_DELTA and len(w_runs) >= MIN_WEEK_RUNS_FOR_STEP:
                     step = min(tier_delta, MAX_WEEKLY_EF_STEP)
-                    prev_s = round(goal_km * 1000.0 / unlocked["speed_ms"])
-                    unlocked["speed_ms"] *= 1.0 + step
-                    new_s = round(goal_km * 1000.0 / unlocked["speed_ms"])
-                    _apply_baseline_updates(unlocked["baselines"], updates, seed_only=False)
-                    unlocked["down_streak"] = []
+                    saved_s = max(0, -_apply_speed_step(unlocked, goal_km, step, updates))
                     prefix = "Taper fresh legs" if is_taper else f"Less effort ({step * 100:+.1f}% EF)"
-                    status_note = f"{prefix} → −{format_seconds_hms(max(0, prev_s - new_s))}"
+                    status_note = f"{prefix} → −{format_seconds_hms(saved_s)}"
                 elif tier_delta <= -MIN_IMPROVE_DELTA:
                     if confound:
                         _apply_baseline_updates(unlocked["baselines"], updates, seed_only=True)
@@ -1258,15 +1208,8 @@ def predict_race(
                         unlocked["down_streak"].append(tier_delta)
                         if len(unlocked["down_streak"]) >= DECLINE_STREAK_WEEKS:
                             mean_drop = max(-MAX_WEEKLY_EF_STEP, sum(unlocked["down_streak"]) / len(unlocked["down_streak"]))
-                            prev_s = round(goal_km * 1000.0 / unlocked["speed_ms"])
-                            unlocked["speed_ms"] *= 1.0 + mean_drop
-                            new_s = round(goal_km * 1000.0 / unlocked["speed_ms"])
-                            _apply_baseline_updates(unlocked["baselines"], updates, seed_only=False)
-                            unlocked["down_streak"] = []
-                            status_note = (
-                                f"2-wk higher effort ({mean_drop * 100:.1f}% EF) → "
-                                f"+{format_seconds_hms(max(0, new_s - prev_s))}"
-                            )
+                            added_s = max(0, _apply_speed_step(unlocked, goal_km, mean_drop, updates))
+                            status_note = f"2-wk higher effort ({mean_drop * 100:.1f}% EF) → +{format_seconds_hms(added_s)}"
                         else:
                             _apply_baseline_updates(unlocked["baselines"], updates, seed_only=True)
                             held = True
@@ -1280,24 +1223,11 @@ def predict_race(
             prev_display_ef = disp_ef
 
         est_s = round(goal_km * 1000.0 / unlocked["speed_ms"]) if unlocked else None
-        point = {
-            "week_index": idx,
-            "week_label": w_label,
-            "week_start": w_mon.isoformat(),
-            "week_end": w_sun.isoformat(),
-            "estimate_s": est_s,
-            "pace_s_per_km": round(est_s / goal_km, 1) if est_s else None,
-            "km": w_km,
-            "runs": len(w_runs),
-            "ef": disp_ef,
-            "ef_delta_pct": disp_delta_pct,
-            "met_count": w_eval["met_count"],
-            "is_taper": is_taper,
-            "is_current": is_current,
-            "is_future": False,
-            "held": held,
-            "status": status_note,
-        }
+        point = _timeline_point(
+            idx, w_label, w_mon, w_sun, is_taper=is_taper, status=status_note, est_s=est_s, goal_km=goal_km,
+            km=w_km, runs=len(w_runs), ef=disp_ef, ef_delta_pct=disp_delta_pct,
+            met_count=w_eval["met_count"], is_current=is_current, held=held,
+        )
         timeline.append(point)
         latest_eval = w_eval
         latest_point = point

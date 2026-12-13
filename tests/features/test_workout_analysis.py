@@ -108,6 +108,16 @@ def test_structured_deduplication_non_race_goal_omission_and_indoor_weather_skip
     compact_notes = planned_notes({"description": builder_desc}, structured=True)
     assert "Crisp turnover" in compact_notes and "Saucony Endorphin Speed 5" in compact_notes
     assert "2.5 km easy aerobic jogging" not in compact_notes and "2.0 km easy jog" not in compact_notes
+    # Single-line plan-builder summary prefix is stripped while preserving trailing coach cues.
+    one_line_with_cue = (
+        '15\' WU · 3× (20" @ 4:08–4:31/km / 40" jog) · 6× (600 m @ 3:56–3:59/km / 1:30 walk) · 10\' CD '
+        "Hard but even reps; walk the recoveries."
+    )
+    assert planned_notes({"description": one_line_with_cue}, structured=True) == "Hard but even reps; walk the recoveries."
+    assert planned_notes(
+        {"description": '15\' WU · 2× (2 km @ 4:34–4:37/km / 2\' jog) · 10\' CD\n\nPlan code: T 2x2k'},
+        structured=True,
+    ) == ""
 
 
 def test_workout_analysis_running_dynamics_clean_extraction_and_banner(runner, tmp_path):
@@ -162,8 +172,11 @@ def test_workout_analysis_running_dynamics_clean_extraction_and_banner(runner, t
     # Raw zero-contaminated TP dynamics channels are suppressed from the Channels line.
     channels_line = next((ln for ln in out.splitlines() if ln.startswith("Channels:")), "")
     assert "StanceTime" not in channels_line and "StepLength" not in channels_line
-    # Structured execution table uses the Form column when RD is present.
-    assert "| Form (Cad · SL · GCT · VR) |" in out
+    # Structured execution table uses compact Form column (units in header, ditto ″ on repeated targets, cadence-only on non-work rows).
+    assert "| Step | Target | Pace (/km) | HR | Form (Cad/SL/GCT/VR) | Δ (s/km) |" in out
+    assert "| ″ |" in out
+    wu_row = next(ln for ln in out.splitlines() if ln.startswith("| Warm up |"))
+    assert "/" not in wu_row.split("|")[5]  # Warm up shows cadence only, not 4-metric SL/GCT/VR
 
     report = ctx.state["workout_report_data"]
     rd = report["running_dynamics"]

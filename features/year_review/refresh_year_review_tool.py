@@ -322,14 +322,12 @@ async def refresh_year_review(
         fetch_workouts_fn=lambda s, e: tp_calls.fetch_workouts(tool_context, s, e),
         fetch_events_fn=lambda s, e: tp_calls.fetch_events(tool_context, s, e),
         fetch_health_fn=lambda s, e: tp_calls.fetch_metrics_range(tool_context, s, e),
-        fetch_fitness_fn=lambda s, e: tp_calls.run_tp_tool(
-            tool_context, "tp_get_fitness", start_date=s, end_date=e
-        ),
-        fetch_settings_fn=lambda: tp_calls.run_tp_tool(tool_context, "tp_get_athlete_settings"),
+        fetch_fitness_fn=lambda s, e: tp_calls.fetch_fitness(tool_context, s, e),
+        fetch_settings_fn=lambda: tp_calls.fetch_athlete_settings(tool_context),
         fetch_peak_fn=lambda pr_type, s, e: tp_calls.run_tp_tool(
             tool_context, "tp_get_peaks", sport="Run", pr_type=pr_type, start_date=s, end_date=e
         ),
-        fetch_workout_fn=lambda wid: tp_calls.run_tp_tool(tool_context, "tp_get_workout", workout_id=wid),
+        fetch_workout_fn=lambda wid: tp_calls.fetch_workout_detail(tool_context, wid),
     )
     return json.dumps(result)
 

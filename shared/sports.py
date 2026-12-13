@@ -52,3 +52,18 @@ def is_quality_title(title: str) -> bool:
         return True
     cleaned = _STRIDE_CLAUSE_RE.sub(" ", title)
     return bool(QUALITY_RE.search(cleaned))
+
+
+_SPORT_TIERS = ((RUN_SPORTS, 0), (BIKE_SPORTS, 1), (STRENGTH_SPORTS, 3))
+_NON_TRAINING_LOWER = {s.lower() for s in NON_TRAINING_SPORTS}
+
+
+def sport_tier(workout: dict, *, default_sport: str = "") -> int:
+    """Priority tier when ranking same-day workouts (run=0, bike=1, other=2, strength=3, non-training=4)."""
+    sport = (workout.get("sport") or default_sport).strip().lower()
+    if sport in _NON_TRAINING_LOWER:
+        return 4
+    for family, tier in _SPORT_TIERS:
+        if sport in family:
+            return tier
+    return 2

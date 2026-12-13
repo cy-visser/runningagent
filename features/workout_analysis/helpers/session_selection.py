@@ -1,30 +1,15 @@
 from typing import Optional
 
 from ....shared.dates import parse_iso_timestamp
-from ....shared.sports import BIKE_SPORTS, NON_TRAINING_SPORTS, RUN_SPORTS, STRENGTH_SPORTS
+from ....shared.sports import BIKE_SPORTS, RUN_SPORTS, sport_tier
 from ....shared.units import as_float
 from ....shared.workout_status import is_workout_completed
 
-# Sport priority when picking a day's primary session (lower = more important).
-_SPORT_TIERS = ((RUN_SPORTS, 0), (BIKE_SPORTS, 1), (STRENGTH_SPORTS, 3))
-_OTHER_ENDURANCE_TIER = 2  # swim, row, ...
-_NON_TRAINING_TIER = 4
-_NON_TRAINING = {s.lower() for s in NON_TRAINING_SPORTS}
 _SPORT_FAMILIES = {"run": RUN_SPORTS, "bike": BIKE_SPORTS}
 
 
 def _sport_key(workout: dict) -> str:
     return (workout.get("sport") or "").strip().lower()
-
-
-def _sport_tier(workout: dict) -> int:
-    sport = _sport_key(workout)
-    if sport in _NON_TRAINING:
-        return _NON_TRAINING_TIER
-    for sports, tier in _SPORT_TIERS:
-        if sport in sports:
-            return tier
-    return _OTHER_ENDURANCE_TIER
 
 
 def _start_ordinal(workout: dict) -> float:
@@ -46,7 +31,7 @@ def select_primary_workout(
     family = _SPORT_FAMILIES.get((sport or "").strip().lower())
     pool = [w for w in completed if family and _sport_key(w) in family] or completed
     primary = min(pool, key=lambda w: (
-        _sport_tier(w),
+        sport_tier(w),
         -(as_float(w.get("tss_actual")) or 0.0),
         -(as_float(w.get("duration_actual")) or 0.0),
         -_start_ordinal(w),

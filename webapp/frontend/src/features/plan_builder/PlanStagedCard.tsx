@@ -3,18 +3,16 @@ import {
   Activity,
   AlertTriangle,
   Bike,
-  CalendarPlus,
   Check,
   Dumbbell,
   Footprints,
   Loader2,
   PersonStanding,
-  RefreshCw,
-  RotateCw,
   Trophy,
   Waves,
   Zap,
 } from "lucide-react";
+import { StagedApplyButton } from "../../shared/StagedApplyButton";
 import {
   AGENDA_WINDOW_WEEKS,
   AgendaPager,
@@ -61,13 +59,10 @@ const QUALITY_TITLE_RE =
 const QUALITY_CODE_RE = /^(T|I|Rp|RP|M|P|H|RACE)\b/;
 
 function dayMonth(iso: string): string {
-  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
-  if (!y || !m || !d) return iso;
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    timeZone: "UTC",
-  });
+  const dt = parseIso(iso);
+  return dt
+    ? dt.toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" })
+    : iso;
 }
 
 function capitalize(text: string): string {
@@ -426,38 +421,15 @@ function ApplyButton({
   busy?: boolean;
   onClick: () => void;
 }) {
-  if (status === "applied") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2 text-sm font-semibold text-emerald-800">
-        <Check className="h-4 w-4" /> Applied to TrainingPeaks
-      </span>
-    );
-  }
-  if (status === "replaced") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-50 border border-slate-200 px-4 py-2 text-sm font-medium text-slate-500">
-        <RefreshCw className="h-4 w-4" /> Replaced by a newer plan
-      </span>
-    );
-  }
-  const applying = status === "applying";
-  const resume = status === "partial";
   return (
-    <button
-      type="button"
+    <StagedApplyButton
+      status={status}
+      busy={busy}
       onClick={onClick}
-      disabled={applying || busy}
-      className="inline-flex items-center gap-1.5 rounded-xl bg-sunset px-4 py-2 text-sm font-semibold text-white shadow-sunset cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
-    >
-      {applying ? (
-        <Loader2 className="h-4 w-4 animate-spin" />
-      ) : resume ? (
-        <RotateCw className="h-4 w-4" />
-      ) : (
-        <CalendarPlus className="h-4 w-4" />
-      )}
-      {applying ? "Applying…" : resume ? "Resume" : "Apply to TrainingPeaks"}
-    </button>
+      idleLabel="Apply to TrainingPeaks"
+      applyingLabel="Applying…"
+      replacedLabel="Replaced by a newer plan"
+    />
   );
 }
 

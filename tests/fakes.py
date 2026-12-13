@@ -160,6 +160,11 @@ class FakeRunnerEnv:
         self.year_review_cache: dict[tuple[str, int], dict] = {}
         self.year_review_raw_cache: dict[tuple[str, int], dict] = {}
         self.year_review_index: dict[str, dict] = {}
+        self.shoe_specs_cache: dict[str, dict] = {}
+        self.shoe_search_calls: list[tuple[str, Any]] = []
+        self.shoe_spec_overrides: dict[str, dict] = {}
+        self.shoe_discovery_response: dict | None = None
+        self.shoe_search_error: Exception | None = None
         self.events: list[dict] = []
         self.peaks: dict[tuple, list[dict]] = {}
         self.analysis_overrides: dict[str, dict] = {}

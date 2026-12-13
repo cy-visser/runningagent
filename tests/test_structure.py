@@ -48,6 +48,7 @@ INTEGRATION_SUBMODULES = {
     "firestore",
     "session_service",
     "open_meteo",
+    "shoe_search",
     "trainingpeaks",
     "credentials",
     "mcp_toolsets",
@@ -129,8 +130,8 @@ def test_architecture_rules_and_cross_stack_contract():
     assert loaded_skill_names == {f.replace("_", "-") for f in SKILL_FEATURES}
     tool_name_re = re.compile(
         r"\b(fetch_checkin_data|fetch_trend_data|analyze_workout|fetch_plan_audit_data|"
-        r"fetch_nutrition_context|stage_workout_changes|apply_staged_changes|get_weather|request_new_goal|"
-        r"fetch_plan_context|stage_training_plan|apply_training_plan)\b"
+        r"fetch_nutrition_context|stage_workout_changes|apply_staged_changes|get_weather|lookup_shoes|"
+        r"request_new_goal|fetch_plan_context|stage_training_plan|apply_training_plan)\b"
     )
     for smd in skill_mds:
         for match in tool_name_re.findall(smd.read_text(encoding="utf-8")):

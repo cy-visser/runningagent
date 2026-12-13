@@ -122,14 +122,6 @@ export type StatusIconKey =
   | "flat"
   | "dashed";
 
-export interface LeadingStatusBadge {
-  tone: StatusPillTone;
-  badgeText: string;
-  restText: string;
-  /** Default icon for the emoji (check / alert / x / info). */
-  icon: StatusIconKey;
-}
-
 export interface StatusEmojiInfo {
   tone: StatusPillTone;
   icon: StatusIconKey;
@@ -165,49 +157,6 @@ export function matchLeadingStatusEmoji(
   const m = LEADING_STATUS_EMOJI_RE.exec(text);
   if (!m) return null;
   return { ...LEADING_EMOJI_MAP[m[1]], emoji: m[1], rest: text.slice(m[0].length) };
-}
-
-export function extractLeadingStatus(text: string): LeadingStatusBadge | null {
-  const match = matchLeadingStatusEmoji(text.trim());
-  if (!match) return null;
-  const { tone, icon, emoji } = match;
-  const after = match.rest.trim();
-  if (!after) {
-    return { tone, badgeText: emoji, restText: "", icon };
-  }
-  const sepMatch =
-    /^(.{1,32}?)(?:\s+(?:—|–|-|\||·)\s+|:\s+|[—–]\s*)(.+)$/.exec(after);
-  if (sepMatch) {
-    return {
-      tone,
-      badgeText: sepMatch[1].trim(),
-      restText: sepMatch[2].trim(),
-      icon,
-    };
-  }
-  if (after.length <= 28) {
-    return { tone, badgeText: after, restText: "", icon };
-  }
-  return null;
-}
-
-export function splitReportPlaceholders(
-  markdown: string,
-): Array<{ type: "markdown"; content: string } | { type: "placeholder"; token: string }> {
-  const regex = /(\{\{(?:CHECKIN_TABLES|TREND_TABLES)\}\})/g;
-  const parts = markdown.split(regex);
-  const result: Array<
-    { type: "markdown"; content: string } | { type: "placeholder"; token: string }
-  > = [];
-  for (const part of parts) {
-    if (!part) continue;
-    if (part === "{{CHECKIN_TABLES}}" || part === "{{TREND_TABLES}}") {
-      result.push({ type: "placeholder", token: part });
-    } else {
-      result.push({ type: "markdown", content: part });
-    }
-  }
-  return result;
 }
 
 /* ---------- LaTeX drift: the model sometimes writes $\text{VO}_2\text{max}$ despite the prompt ---------- */

@@ -26,7 +26,7 @@ if "running_coach" not in sys.modules and os.path.basename(PACKAGE_ROOT) != "run
         sys.modules["running_coach"] = _pkg
         _spec.loader.exec_module(_pkg)
 
-from running_coach.integrations import firestore, open_meteo
+from running_coach.integrations import firestore, open_meteo, shoe_search
 from running_coach.integrations.trainingpeaks import credentials, tp_calls
 from running_coach.shared import dates
 from running_coach.tests.fakes import CANOVA, FakeRunnerEnv
@@ -148,6 +148,61 @@ def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> FakeRunnerEnv:
         ordered = [by_year[y] for y in sorted(by_year.keys(), reverse=True)]
         env.year_review_index[user_id] = {"years": ordered, "updated_at": entry.get("updated_at")}
 
+    async def fake_get_cached_shoe_spec(slug: str) -> dict | None:
+        doc = env.shoe_specs_cache.get(slug)
+        return json.loads(json.dumps(doc)) if doc else None
+
+    async def fake_save_shoe_spec(slug: str, payload: dict) -> None:
+        env.shoe_specs_cache[slug] = json.loads(json.dumps(payload))
+
+    async def fake_lookup_shoe_specs(models: list[str], today: Any) -> dict:
+        env.shoe_search_calls.append(("specs", list(models)))
+        if env.shoe_search_error is not None:
+            raise env.shoe_search_error
+        shoes = []
+        failed = []
+        for m in models:
+            override = env.shoe_spec_overrides.get(m) or env.shoe_spec_overrides.get(m.lower())
+            if override == "FAIL":
+                failed.append(m)
+            elif isinstance(override, dict):
+                shoes.append(json.loads(json.dumps(override)))
+            else:
+                shoes.append({
+                    "requested_name": m,
+                    "canonical_name": m,
+                    "release_status": "current",
+                    "superseded_by": None,
+                    "summary": (
+                        f"**{m}** (2026, current, daily_trainer, neutral): "
+                        "Drop 10mm (lab 10.2mm) | Stack 36/26mm (lab 37.3/27.1mm) | "
+                        "289g | Foam: DNA LOFT v3 | Plate: none | Ride: Protective neutral trainer."
+                    ),
+                    "sources": ["RunRepeat", "Doctors of Running"],
+                    "search_queries": [f"{m} specs"],
+                    "grounded": True,
+                    "model": "gemini-3.5-flash-lite",
+                })
+        return {"shoes": shoes, "failed": failed}
+
+    async def fake_discover_shoes(query: str, today: Any) -> dict:
+        env.shoe_search_calls.append(("discovery", query))
+        if env.shoe_search_error is not None:
+            raise env.shoe_search_error
+        if env.shoe_discovery_response is not None:
+            return json.loads(json.dumps(env.shoe_discovery_response))
+        return {
+            "text": (
+                "- **Saucony Endorphin Speed 5** (2026, tempo_super_trainer, neutral): "
+                "Drop 8mm | Stack 36/28mm | 235g | Foam: PWRRUN PB | Plate: Winged nylon | "
+                "Ride: Calf-friendly 8mm drop with lower bending stiffness."
+            ),
+            "sources": ["Doctors of Running", "RunRepeat"],
+            "search_queries": [query],
+            "grounded": True,
+            "model": "gemini-3.5-flash-lite",
+        }
+
     monkeypatch.setattr(dates, "_now", lambda: env.now)
 
     monkeypatch.setattr(firestore, "get_cached_volume_history", fake_get_volume_history)
@@ -166,6 +221,11 @@ def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> FakeRunnerEnv:
     monkeypatch.setattr(firestore, "save_user_profile", fake_save_profile)
     monkeypatch.setattr(firestore, "update_user_profile", fake_update_profile)
     monkeypatch.setattr(firestore, "find_user_profile_by_email", fake_find_by_email)
+    monkeypatch.setattr(firestore, "get_cached_shoe_spec", fake_get_cached_shoe_spec)
+    monkeypatch.setattr(firestore, "save_shoe_spec", fake_save_shoe_spec)
+
+    monkeypatch.setattr(shoe_search, "lookup_shoe_specs", fake_lookup_shoe_specs)
+    monkeypatch.setattr(shoe_search, "discover_shoes", fake_discover_shoes)
 
     monkeypatch.setattr(open_meteo, "get_weather_conditions", fake_weather_conditions)
     monkeypatch.setattr(open_meteo, "get_weather_for_dates", fake_weather_for_dates)

@@ -17,6 +17,7 @@ from ...features.plan_builder.apply_training_plan_tool import apply_training_pla
 from ...features.plan_builder.fetch_plan_context_tool import fetch_plan_context_tool
 from ...features.plan_builder.stage_training_plan_tool import stage_training_plan_tool
 from ...features.schedule_lookup.get_schedule_tool import get_schedule_tool
+from ...features.shoe_advisor.lookup_shoes_tool import lookup_shoes_tool
 from ...features.trend_analysis.fetch_trend_data_tool import fetch_trend_data_tool
 from ...features.weather_lookup.get_weather_tool import get_weather_tool
 from ...features.workout_analysis.analyze_workout_tool import analyze_workout_tool
@@ -46,6 +47,7 @@ coaching_agent_tools = [
     InternalTool(apply_training_plan_tool.func),
     request_new_goal_tool,
     get_weather_tool,
+    lookup_shoes_tool,
 ]
 
 coaching_agent = Agent(

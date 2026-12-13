@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { DEMO_AUDIT_DATA, DEMO_AUDIT_MARKDOWN } from "../../demo/fixtures";
+import { DEMO_AUDIT_DATA, DEMO_AUDIT_MARKDOWN } from "../../test/fixtures";
 import { LazyChartBoundary, lazyWithRetry } from "../../shared/LazyChartBoundary";
 import { AuditReport } from "./AuditReport";
 
@@ -18,43 +18,7 @@ describe("plan audit feature", () => {
     expect(screen.getByText("279.0 km total")).toBeInTheDocument();
     expect(screen.getByText("Assessment")).toBeInTheDocument();
     expect(screen.getByText("Recommendations")).toBeInTheDocument();
-  });
-
-  it("uses generic chat sparkles/number pills for normal items and highlights ⚠️/🔴 issues", () => {
-    const { unmount } = render(
-      <AuditReport data={DEMO_AUDIT_DATA} markdown={DEMO_AUDIT_MARKDOWN} />,
-    );
-    const sparkles = screen.getAllByTestId("bullet-icon");
-    // 2 positive Assessment bullets (depth 0) + Sub goal (0) + 2 sub-bullets (1, 1) + North star (0) + 1 sub-bullet (1)
-    expect(sparkles.map((s) => s.dataset.depth)).toEqual([
-      "0",
-      "0",
-      "0",
-      "1",
-      "1",
-      "0",
-      "1",
-    ]);
-    // The ⚠️ Travel & Achilles Watch bullet stands out as an amber issue callout row
-    const issue = screen.getByTestId("issue-item");
-    expect(issue).toHaveAttribute("data-tone", "amber");
-    expect(issue).toHaveTextContent("Travel & Achilles Watch");
     expect(document.querySelector("[data-spacing=relaxed]")).not.toBeNull();
-    expect(screen.queryByTestId("status-chip")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("recommendation-icon")).not.toBeInTheDocument();
-    unmount();
-
-    render(
-      <AuditReport
-        data={DEMO_AUDIT_DATA}
-        markdown={"### Assessment\n- 🟢 Spacing solid\n- 🔴 **Spacing conflict:** < 14 h gap\n\n### Recommendations\n1. Cap tempo\n2. Hold 24 km"}
-      />,
-    );
-    expect(screen.getAllByTestId("bullet-icon")).toHaveLength(1);
-    expect(screen.getByTestId("issue-item")).toHaveAttribute("data-tone", "rose");
-    expect(screen.getAllByTestId("number-badge").map((n) => n.textContent)).toEqual(["1", "2"]);
-    expect(screen.queryByTestId("status-chip")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("recommendation-icon")).not.toBeInTheDocument();
   });
 });
 

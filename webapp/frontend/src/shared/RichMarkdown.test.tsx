@@ -37,7 +37,6 @@ describe("status badges", () => {
 describe("RichMarkdown status emoji stripping, generic pills & issue callouts", () => {
   it("strips positive/neutral emojis (✅/🟢/⚪) and renders plain sparkle BulletIcons", () => {
     render(<RichMarkdown content={"- ✅ **Long run** done at 4:30/km\n- ⚪ Neutral note\n- plain item"} />);
-    expect(screen.queryByTestId("status-chip")).toBeNull();
     expect(screen.queryByTestId("issue-item")).toBeNull();
     const icons = screen.getAllByTestId("bullet-icon");
     expect(icons).toHaveLength(3);

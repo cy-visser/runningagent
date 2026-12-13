@@ -20,6 +20,7 @@ from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 import requests
 
+from running_coach.shared.runner_identity import normalize_email
 from .settings import Settings, load_settings
 
 logger = logging.getLogger(__name__)
@@ -29,14 +30,6 @@ IAP_CERTS_URL = "https://www.gstatic.com/iap/verify/public_key"
 CERTS_TTL_S = 3600.0
 
 _certs_cache: cachetools.TTLCache[str, dict[str, Any]] = cachetools.TTLCache(maxsize=4, ttl=CERTS_TTL_S)
-
-
-def normalize_email(email: Optional[str]) -> Optional[str]:
-    clean = str(email or "").strip().lower()
-    if not clean or "@" not in clean or " " in clean:
-        return None
-    local, _, domain = clean.partition("@")
-    return clean if local and "." in domain else None
 
 
 def derive_initials(firstname: Optional[str], lastname: Optional[str], email: str) -> str:

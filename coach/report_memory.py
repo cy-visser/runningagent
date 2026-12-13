@@ -2,14 +2,16 @@
 
 Normal multi-turn requests keep `llm_request.contents` 100% append-only (no per-turn mutation of
 completed turns) so Vertex AI's implicit prefix cache reuses the entire growing conversation.
-Once a session exceeds `EventsCompactionConfig.token_threshold` (`12,000` tokens in `agent.py`),
+Once a session exceeds `EventsCompactionConfig.token_threshold` (`24,000` tokens in `agent.py`),
 `ReportMemorySummarizer` summarizes older turns in `<= 160` words (`ONBOARDING_MODEL`) and appends
-the latest usable output of each report tool verbatim inside `<report ...>` blocks so `[workout_id]`s
-and exact telemetry survive compaction.
+the latest usable output of each report tool inside `<report ...>` blocks so `[workout_id]`s
+and exact telemetry survive rolling compactions (per-lap tables in archived `analyze_workout`
+blocks are stripped to avoid carrying multi-KB lap tables indefinitely).
 """
 
 from datetime import datetime, timezone
 import json
+import re
 from typing import Optional
 
 from google.adk.apps.llm_event_summarizer import LlmEventSummarizer
@@ -84,12 +86,50 @@ def report_block(tool: str, args: Optional[dict], timestamp: Optional[float], te
     return f"<report {attrs}>\n{text.strip()}\n</report>"
 
 
+_REPORT_BLOCK_RE = re.compile(r'<report\s+tool="([^"]+)"([^>]*)>\n?(.*?)\n?</report>', re.DOTALL)
+_TABLE_HEADING_PREFIXES = ("### Planned structure & execution", "Laps Breakdown:")
+
+
+def _compact_report_text(tool: str, text: str) -> str:
+    """Strips multi-row per-step/lap markdown tables from archived `analyze_workout` report memory."""
+    if tool != "analyze_workout":
+        return text
+    raw_lines = text.splitlines()
+    kept: list[str] = []
+    i = 0
+    while i < len(raw_lines):
+        ln = raw_lines[i]
+        if ln.lstrip().startswith("|"):
+            i += 1
+            continue
+        if (
+            ln.startswith(_TABLE_HEADING_PREFIXES)
+            and i + 1 < len(raw_lines)
+            and raw_lines[i + 1].lstrip().startswith("|")
+        ):
+            i += 1
+            continue
+        if not ln.strip() and kept and not kept[-1].strip():
+            i += 1
+            continue
+        kept.append(ln)
+        i += 1
+    return "\n".join(kept).strip()
+
+
 def latest_report_blocks(events: list[Event]) -> list[str]:
-    """One verbatim `<report>` block per report tool from `events`."""
+    """One `<report>` block per report tool from `events`, carrying forward prior report memory."""
     calls: dict[str, dict] = {}
     latest: dict[str, str] = {}
     for event in events:
         for part in (event.content.parts if event.content else None) or []:
+            if part.text and part.text.lstrip().startswith(REPORT_MEMORY_HEADER):
+                for m in _REPORT_BLOCK_RE.finditer(part.text):
+                    tool_name, attrs, body = m.group(1), m.group(2), m.group(3)
+                    if tool_name in REPORT_LABELS:
+                        compact = _compact_report_text(tool_name, body.strip())
+                        latest[tool_name] = f'<report tool="{tool_name}"{attrs}>\n{compact}\n</report>'
+                continue
             if part.function_call and part.function_call.id:
                 calls[part.function_call.id] = part.function_call.args or {}
             response = part.function_response
@@ -98,7 +138,10 @@ def latest_report_blocks(events: list[Event]) -> list[str]:
             text = result_text(response)
             if _is_usable(text):
                 latest[response.name] = report_block(
-                    response.name, calls.get(response.id or ""), event.timestamp, text
+                    response.name,
+                    calls.get(response.id or ""),
+                    event.timestamp,
+                    _compact_report_text(response.name, text),
                 )
     return [latest[tool] for tool in REPORT_LABELS if tool in latest]
 
@@ -130,6 +173,9 @@ def _prepare_events_for_summary(events: list[Event]) -> list[Event]:
         changed = False
         for part in event.content.parts:
             if getattr(part, "thought", False):
+                changed = True
+                continue
+            if part.text and part.text.lstrip().startswith(REPORT_MEMORY_HEADER):
                 changed = True
                 continue
             call, response = part.function_call, part.function_response

@@ -1,0 +1,16 @@
+steps:
+  - name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    args:
+      - -ceu
+      - |
+        docker buildx create --name cb --driver docker-container --use
+        docker buildx build \
+          --builder cb \
+          --platform linux/amd64 \
+          -f webapp/Dockerfile \
+          -t "${_IMAGE}" \
+          --cache-from "type=registry,ref=${_CACHE_IMAGE}" \
+          --cache-to "type=registry,ref=${_CACHE_IMAGE},mode=max,image-manifest=true,oci-mediatypes=true" \
+          --push \
+          .

@@ -18,7 +18,6 @@ from ..sports import RUN_SPORTS, is_quality_title, is_race_title
 
 logger = logging.getLogger(__name__)
 
-PROJECTION_WINDOW_DAYS = 56   # 8-week max rolling evidence window (6 wk for 5K/10K)
 MAX_ANALYSES = 14             # uncached key-session cap (cached/logged runs are free)
 # Runs this long are long runs whatever the goal (their MP blocks are not threshold work).
 ABSOLUTE_LONG_KM = 20.0
@@ -106,32 +105,12 @@ def quality_distance_km(
     return round(best, 2)
 
 
-def has_quality_kms(
-    laps: Optional[list[dict]],
-    *,
-    title: str = "",
-    distance_km: Optional[float] = None,
-    lthr: Optional[float] = None,
-    threshold_speed: Optional[float] = None,
-    goal_speed: Optional[float] = None,
-    work_intervals: Optional[list[dict]] = None,
-    is_race: bool = False,
-) -> bool:
+def has_quality_kms(laps: Optional[list[dict]], **kwargs: Any) -> bool:
     """True when a completed run contains meaningful quality kilometres (>= 0.5 km or race)."""
-    q_km = quality_distance_km(
-        laps,
-        title=title,
-        distance_km=distance_km,
-        lthr=lthr,
-        threshold_speed=threshold_speed,
-        goal_speed=goal_speed,
-        work_intervals=work_intervals,
-        is_race=is_race,
-    )
-    if q_km >= QUALITY_MIN_KM:
+    if quality_distance_km(laps, **kwargs) >= QUALITY_MIN_KM:
         return True
-    total_km = _num(distance_km) or 0.0
-    return total_km > 0 and (is_race or is_race_title(title))
+    total_km = _num(kwargs.get("distance_km")) or 0.0
+    return total_km > 0 and (bool(kwargs.get("is_race")) or is_race_title(kwargs.get("title", "")))
 
 
 def _record_has_quality(record: Optional[dict]) -> bool:

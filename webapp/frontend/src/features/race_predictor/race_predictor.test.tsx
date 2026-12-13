@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { DEMO_RACE_PREDICTOR_RESPONSE } from "../../demo/fixtures";
+import { DEMO_RACE_PREDICTOR_RESPONSE } from "../../test/fixtures";
 import * as api from "../../shared/api";
 import { RacePredictorPanel } from "./RacePredictorPanel";
 

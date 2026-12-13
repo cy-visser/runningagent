@@ -62,14 +62,10 @@ async def fetch_checkin_data(
     fetches = {
         "workouts": tp_calls.fetch_workouts(tool_context, iso_date(workouts_start), end_str),
         "calendar notes": tp_calls.fetch_notes(tool_context, start_str, end_str),
-        "recovery metrics": tp_calls.run_tp_tool(
-            tool_context, "tp_get_metrics", start_date=iso_date(metrics_start), end_date=recovery_end_str,
-        ),
-        "fitness PMC": tp_calls.run_tp_tool(
-            tool_context, "tp_get_fitness", start_date=iso_date(history_start), end_date=recovery_end_str,
-        ),
+        "recovery metrics": tp_calls.fetch_metrics(tool_context, iso_date(metrics_start), recovery_end_str),
+        "fitness PMC": tp_calls.fetch_fitness(tool_context, iso_date(history_start), recovery_end_str),
         # Athlete settings: LTHR / HR zones for LT1/LT2, thresholds for the goal projection.
-        "athlete settings": tp_calls.run_tp_tool(tool_context, "tp_get_athlete_settings"),
+        "athlete settings": tp_calls.fetch_athlete_settings(tool_context),
     }
     user_id = profile_user_id(profile)
     if user_id:

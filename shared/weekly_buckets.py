@@ -13,6 +13,13 @@ PRESCRIPTION_MAX_CHARS = 120
 _MAIN_LINE_RE = re.compile(r"^main(?:\s+set)?\s*:\s*(.+)$", re.IGNORECASE)
 _SKIP_DESC_RE = re.compile(r"^(?:plan\s+code\s*:|warm[- ]?up\b|cool[- ]?down\b)", re.IGNORECASE)
 _PLAN_CODE_LINE_RE = re.compile(r"^plan\s+code\s*:", re.IGNORECASE)
+_WU_STRIDES_RE = re.compile(r"^\d+'\s*WU\s*·\s*(\d+)×\s*\(\d+[\"'s]?\s*@\s*[^)]+\)\s*·\s*", re.IGNORECASE)
+_WU_ONLY_RE = re.compile(r"^\d+'\s*WU\s*·\s*", re.IGNORECASE)
+_CD_SUFFIX_RE = re.compile(r"\s*·\s*\d+'\s*CD$", re.IGNORECASE)
+_EASY_Z2_RE = re.compile(r"^(?:\d+(?:\.\d+)?\s*k(?:m)?\s+)?easy\s+(?:recovery\s+)?run\s+in\s+zone\s+\d+\s*\(([^)]+)\)\.?$", re.IGNORECASE)
+_EASY_AEROBIC_RE = re.compile(r"^easy\s+aerobic\s+run(?:,\s*keep\s+(HR\s*<\s*\d+\s*bpm))?\.?$", re.IGNORECASE)
+_DIST_PACE_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*km\s*@\s*(.+)$", re.IGNORECASE)
+_WORD_RE = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 
 
 def clean_description_lines(raw_desc: Any, summary_line: Optional[str] = None) -> list[str]:
@@ -46,6 +53,17 @@ def compact_prescription(description: Any) -> Optional[str]:
                 chosen = first_sent
     if not chosen:
         return None
+    if _WU_STRIDES_RE.match(chosen):
+        chosen = _WU_STRIDES_RE.sub(r"WU+\1str · ", chosen)
+    elif _WU_ONLY_RE.match(chosen):
+        chosen = _WU_ONLY_RE.sub("WU · ", chosen)
+    chosen = _CD_SUFFIX_RE.sub("", chosen).strip()
+    if m := _EASY_Z2_RE.match(chosen):
+        chosen = re.sub(r"\bpace\s+", "", m.group(1), flags=re.IGNORECASE).strip()
+    elif m := _EASY_AEROBIC_RE.match(chosen):
+        chosen = m.group(1).strip() if m.group(1) else ""
+    if not chosen:
+        return None
     return chosen if len(chosen) <= PRESCRIPTION_MAX_CHARS else chosen[: PRESCRIPTION_MAX_CHARS - 1].rstrip() + "…"
 
 _SPORT_SHORT = {
@@ -70,7 +88,7 @@ def _float(value: Any) -> float:
         return 0.0
 
 
-def _start_hhmm(start_time: Any) -> Optional[str]:
+def start_hhmm(start_time: Any) -> Optional[str]:
     """Extracts 'HH:MM' from an ISO start_time when non-midnight, else None."""
     raw = str(start_time or "")
     if "T" not in raw:
@@ -145,7 +163,7 @@ def tally_workout(bucket: dict, workout: dict, w_date: date) -> None:
     bucket["session_items"].append({
         "id": str(w_id) if w_id is not None else None,
         "date": w_date,
-        "time": _start_hhmm(workout.get("start_time")),
+        "time": start_hhmm(workout.get("start_time")),
         "sport": sport,
         "title": title,
         "category": category,
@@ -183,6 +201,17 @@ def _title_has_km(title: str, km: float) -> bool:
     return bool(re.search(rf"(?<![\d.]){re.escape(f'{km:g}')}\s*k(?:m)?\b", title, re.IGNORECASE))
 
 
+def _redundant_title_prescription(title: str, prescription: str) -> bool:
+    """True when `prescription` echoes `title` without adding numbers, paces, exercises, or cues."""
+    if prescription.casefold() == title.strip().casefold():
+        return True
+    if any(ch.isdigit() for ch in prescription):
+        return False
+    title_words = set(_WORD_RE.findall(title.lower()))
+    presc_words = set(_WORD_RE.findall(prescription.lower()))
+    return bool(title_words) and title_words.issubset(presc_words) and len(presc_words - title_words) <= 3
+
+
 def _format_session_item(
     item: dict,
     multi_day: bool,
@@ -210,7 +239,12 @@ def _format_session_item(
     )
     id_str = f" [{item['id']}]" if need_id else ""
     prescription = str(item.get("prescription") or "").strip() if show_prescriptions else ""
-    presc_str = f" ({prescription})" if prescription and prescription.casefold() != title.strip().casefold() else ""
+    if prescription:
+        if (m := _DIST_PACE_RE.match(prescription)) and (km <= 0 or abs(float(m.group(1)) - km) <= 0.5):
+            prescription = m.group(2).strip()
+        if _redundant_title_prescription(title, prescription):
+            prescription = ""
+    presc_str = f" ({prescription})" if prescription else ""
     prefix = f"{sport}{time_str} " if (sport != "Run" or time_str) else ""
     return f"{prefix}'{title}'{metric}{presc_str}{id_str}"
 

@@ -19,23 +19,6 @@ def staged_reply(message: str, totals: dict) -> str:
     return f"{text}\n\n{line}" if text else line
 
 
-def week_line(week: dict) -> str:
-    """'W7 2027-01-11 build 58 km TSS 410: 6 sessions (5 new, 1 updated)' (+ bike / strength / removed)."""
-    c = week["counts"]
-    parts = [f"{c['create']} new"] if c["create"] else []
-    parts += [f"{c[k]} {label}" for k, label in (("update", "updated"), ("keep", "kept"), ("delete", "removed")) if c[k]]
-    extras = []
-    if week["bike_minutes"]:
-        extras.append(f"bike {week['bike_minutes']}'")
-    if week["strength_sessions"]:
-        extras.append(f"strength {week['strength_sessions']}x")
-    if week.get("skipped"):
-        extras.append(f"{week['skipped']} past/before-start skipped")
-    head = f"W{week['week']} {week['start']} {week['phase'] or '-'} {week['run_km']:g} km TSS {week['tss']}"
-    tail = f": {_plural(week['sessions'], 'session')}" + (f" ({', '.join(parts)})" if parts else "")
-    return head + tail + (f" · {' · '.join(extras)}" if extras else "")
-
-
 ERRORS_MESSAGE = (
     "Nothing was staged: fix every listed code using its `why` hint and call "
     "stage_training_plan again with the full plan (or only the fixed weeks with base_staged_id). Do not ask the "

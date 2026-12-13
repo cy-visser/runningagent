@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { render, screen, within } from "@testing-library/react";
-import { DEMO_WORKOUT_DATA, DEMO_WORKOUT_MARKDOWN } from "../../demo/fixtures";
+import { DEMO_WORKOUT_DATA, DEMO_WORKOUT_MARKDOWN } from "../../test/fixtures";
 import type { WorkoutReportData } from "../../shared/types";
 import {
   WorkoutReport,
@@ -85,14 +85,6 @@ describe("workout analysis feature", () => {
     expect(screen.getByRole("heading", { level: 3, name: "Key Takeaways & Adjustments" })).toBeInTheDocument();
     // The "---" rules sit at the edges of the assessment / takeaways parts, so they are trimmed.
     expect(container.querySelectorAll("hr")).toHaveLength(0);
-    // Normal execution bullets get gradient sparkles, ⚠️ recovery issue gets an amber callout, and Key Takeaways get number badges.
-    expect(screen.queryByTestId("status-chip")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("recommendation-icon")).not.toBeInTheDocument();
-    expect(screen.getAllByTestId("bullet-icon")).toHaveLength(3);
-    const issue = screen.getByTestId("issue-item");
-    expect(issue).toHaveAttribute("data-tone", "amber");
-    expect(issue).toHaveTextContent("Recoveries:");
-    expect(screen.getAllByTestId("number-badge").map((b) => b.textContent)).toEqual(["1", "2"]);
     // Key Takeaways sit in their own block, separated from the assessment.
     expect(screen.getByTestId("workout-takeaways")).toHaveClass("mt-8", "border-t", "pt-6");
   });

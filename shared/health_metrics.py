@@ -3,7 +3,7 @@
 from typing import Any, Optional
 
 from .dates import parse_date
-from .tp_payloads import coerce_mcp_payload, parse_mcp_response
+from .tp_payloads import coerce_mcp_payload
 
 HEALTH_BASELINE_DAYS = 28
 
@@ -18,7 +18,7 @@ def extract_health_metrics(metrics_raw: Any) -> dict[str, list[float]]:
 
     Returns a dictionary of lists: {'sleep': [...], 'hrv': [...], 'rhr': [...]}
     """
-    metrics_data = parse_mcp_response(metrics_raw) or {}
+    metrics_data = coerce_mcp_payload(metrics_raw) if metrics_raw else {}
     metrics_list = metrics_data.get("metrics", [])
 
     buckets: dict[int, list[float]] = {

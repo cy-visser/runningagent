@@ -90,3 +90,58 @@ def test_compaction_skips_incomplete_mid_plan_apply_slice():
     llm = FakeLlm()
     assert asyncio.run(ReportMemorySummarizer(llm=llm).maybe_summarize_events(events=events)) is None
     assert llm.prompts == []
+
+
+def test_rolling_second_compaction_preserves_prior_plan_audit_strips_memory_from_prompt_and_compacts_workout_tables():
+    workout_with_table = (
+        "### Workout Analysis [99] Intervals 6x600m (Run)\n"
+        "Totals: Distance: 9.0km | NGP: 5:45/km\n\n"
+        "### Planned structure & execution (threshold pace 4:45/km, LTHR 172 bpm)\n"
+        "| Step | Target | Pace (/km) | HR | Form (Cad/SL/GCT/VR) | Δ (s/km) |\n"
+        "|---|---|---|---|---|---|\n"
+        "| VO2max 1/6 | 600 m @ 3:56–3:59 | 4:13 | 157/169 | 188/1.26/218/6.0 | +14 |\n"
+        "| Walk 1/6 | 1:30 @ 8:38–11:52 | 10:24 | 147/169 | 112 | 0 |\n\n"
+        "**Repeated blocks:**\n"
+        "- 6× 600 m VO2max / 1:30 Walk -> VO2max: spread 2s, HR 157→160 (+3 bpm)"
+    )
+    first_events = [
+        _event("user", 1.0, "i1", types.Part(text="Audit my schedule")),
+        _event("coaching_agent", 2.0, "i1", _call("fetch_plan_audit_data", "c1", start_date="2026-12-07", end_date="2027-02-07")),
+        _event("coaching_agent", 3.0, "i1", _resp("fetch_plan_audit_data", "c1", {"result": AUDIT})),
+        _event("coaching_agent", 4.0, "i1", types.Part(text="### Assessment")),
+    ]
+    llm = FakeLlm()
+    summarizer = ReportMemorySummarizer(llm=llm)
+    first_compaction = asyncio.run(summarizer.maybe_summarize_events(events=first_events))
+    assert first_compaction is not None
+
+    # Simulate ADK's rolling compaction seed_event (actions=None, content=previous compacted_content).
+    seed_event = Event(
+        timestamp=first_compaction.actions.compaction.start_timestamp,
+        author="model",
+        content=first_compaction.actions.compaction.compacted_content,
+        invocation_id="seed-1",
+    )
+    second_slice = [
+        seed_event,
+        _event("user", 5.0, "i2", types.Part(text="Check Tuesday's intervals")),
+        _event("coaching_agent", 6.0, "i2", _call("analyze_workout", "c2", date_str="2026-12-08")),
+        _event("coaching_agent", 7.0, "i2", _resp("analyze_workout", "c2", {"result": workout_with_table})),
+        _event("coaching_agent", 8.0, "i2", types.Part(text="Solid pacing across the 600s.")),
+    ]
+    second_compaction = asyncio.run(summarizer.maybe_summarize_events(events=second_slice))
+    assert second_compaction is not None
+
+    # Bug 1 regression: prior REPORT MEMORY is stripped from the summarizer LLM prompt.
+    assert "REPORT MEMORY:" not in llm.prompts[1]
+    assert "[3937622001]" not in llm.prompts[1]
+    assert "Runner audited the plan." in llm.prompts[1]
+
+    # Bug 2 regression: prior Plan Audit survives into the 2nd compaction's REPORT MEMORY,
+    # while archived analyze_workout strips per-step markdown table rows and keeps Totals + Repeated blocks.
+    memory_text = "\n".join(p.text for p in second_compaction.actions.compaction.compacted_content.parts if p.text)
+    assert '<report tool="fetch_plan_audit_data"' in memory_text and "[3937622001]" in memory_text
+    assert '<report tool="analyze_workout"' in memory_text
+    assert "Totals: Distance: 9.0km | NGP: 5:45/km" in memory_text
+    assert "**Repeated blocks:**" in memory_text
+    assert "| VO2max 1/6 |" not in memory_text and "### Planned structure & execution" not in memory_text

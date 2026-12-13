@@ -819,6 +819,34 @@ def late_fade_summary(
 # Compact factual text formatters (facts only, no coded verdict emojis)
 # ------------------------------------------------------------------------------
 
+def format_late_fade_lines(fade: Any, label: str) -> list[str]:
+    """Formats facts-only summary + flagged-run bullet lines from `late_fade_summary()`."""
+    if not isinstance(fade, dict) or not fade.get("checked"):
+        return []
+    meds = []
+    if fade.get("median_gct_delta_ms") is not None:
+        meds.append(f"median GCT `{fade['median_gct_delta_ms']:+.0f} ms`")
+    if fade.get("median_vr_delta_pp") is not None:
+        meds.append(f"median Vert Ratio `{fade['median_vr_delta_pp']:+.2f} pp`")
+    med_str = f" ({', '.join(meds)})" if meds else ""
+    lines = [f"- {label}: `{fade['faded']}/{fade['checked']}` runs flagged{med_str}"]
+    fields = (
+        ("gct_delta_ms", "GCT {:+.0f} ms"),
+        ("vr_delta_pp", "Vert Ratio {:+.2f} pp"),
+        ("cadence_delta", "Cadence {:+.0f} spm"),
+        ("stride_delta_pct", "Stride {:+.1f}%"),
+        ("speed_delta_pct", "speed {:+.1f}%"),
+    )
+    for item in fade.get("flagged_runs") or []:
+        deltas = [fmt.format(item[k]) for k, fmt in fields if item.get(k) is not None]
+        if deltas:
+            lines.append(
+                f"  - {item.get('date') or ''} '{item.get('title') or 'Run'}' "
+                f"({item.get('scope') or 'session'}): {', '.join(deltas)}"
+            )
+    return lines
+
+
 def format_dynamics_line(dyn: Optional[dict]) -> str:
     if not has_running_dynamics(dyn):
         return ""

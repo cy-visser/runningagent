@@ -41,6 +41,7 @@ TOOL_LABELS: dict[str, str] = {
     "stage_training_plan": "Building your plan",
     "apply_training_plan": "Updating TrainingPeaks",
     "get_weather": "Checking local weather forecast",
+    "lookup_shoes": "Looking up current shoe specs & reviews",
     "request_new_goal": "Starting goal setup",
 }
 

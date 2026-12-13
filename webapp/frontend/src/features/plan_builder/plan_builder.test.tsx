@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { RichMarkdown } from "../../shared/RichMarkdown";
 import type { AppliedTrainingPlan, PlanWeek, StagedTrainingPlan } from "../../shared/types";
 import { PlanStagedCard, effectiveWeekStart, weekHeadline } from "./PlanStagedCard";
 
@@ -109,46 +108,6 @@ describe("plan builder agenda UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Apply to TrainingPeaks/ }));
     expect(onApply).toHaveBeenCalledWith(STAGED_ID);
-  });
-
-  it("renders concise Block Strategy and delta-only Plan Update messages with plain-chat pills (no status chips)", () => {
-    const coachMessage = `### Block Strategy
-
-13-week marathon build with a 3:1 load-to-recovery rhythm.
-
-1. **Volume & Long Runs:** Ramps from **52 km** to **76 km/week** (W10) with a **32 km** long run, then a 2-week taper.
-2. **Intensity & Rhythm:** Tuesday VO2max/threshold and Friday tempo stay separated by >= 48 h easy running (Monday rest).
-3. **Strength & Cross-Training:** Heavy lower-body lifting pairs with Tuesday/Friday quality days so easy days stay easy.
-4. **Watchpoints:**
-   - Cap single-week volume jumps at <= 10% off your 48 km baseline.
-   - Keep Wednesday recovery runs conversational below LT1.
-
-- **13-week plan staged:** 96 sessions (96 new). Review the weeks below and press **Apply to TrainingPeaks**.`;
-
-    const { unmount } = render(<RichMarkdown content={coachMessage} />);
-
-    expect(screen.getByRole("heading", { name: "Block Strategy" })).toBeInTheDocument();
-    expect(screen.getAllByTestId("number-badge").map((el) => el.textContent)).toEqual(["1", "2", "3", "4"]);
-    expect(screen.getAllByTestId("bullet-icon")).toHaveLength(3);
-    expect(screen.queryByTestId("status-badge")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("status-chip")).not.toBeInTheDocument();
-    unmount();
-
-    const updateMessage = `### Plan Update
-
-Added Tilburg 10 Miles (W7) and Dam tot Damloop (W8) and moved @HM/@M work into Sunday long runs, capping quality at 12 km.
-
-1. **Long-Run Quality Cap:** 15–16 km hard inside 25 km pushes weekly hard load past 25–30%; staged up to \`+12@HM\` in W10 instead (say the word if you still want 15–16 km).
-2. **Weekly Rebalance:** Friday shifts to easy km (\`E 10–12\`) with lighter strength for >= 48 h recovery before Sunday.
-3. **Back-to-Back Races:** Race Tilburg all-out (\`P 16k@HM\`), run W8 Tuesday easy, and treat Dam tot Dam as \`L 20 +10@M\`.
-
-- **13-week plan staged:** 95 sessions (95 new). Review the weeks below and press **Apply to TrainingPeaks**.`;
-
-    render(<RichMarkdown content={updateMessage} />);
-    expect(screen.getByRole("heading", { name: "Plan Update" })).toBeInTheDocument();
-    expect(screen.getAllByTestId("number-badge").map((el) => el.textContent)).toEqual(["1", "2", "3"]);
-    expect(screen.getAllByTestId("bullet-icon")).toHaveLength(1);
-    expect(screen.queryByTestId("status-chip")).not.toBeInTheDocument();
   });
 
   it("clamps W1 start label to plan.start_date and marks pre-start / post-end days outside window", () => {

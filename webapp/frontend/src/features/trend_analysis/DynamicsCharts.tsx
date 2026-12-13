@@ -1,4 +1,4 @@
-import { rem } from "../../shared/chartFont";
+import { chartTooltipStyle, rem } from "../../shared/chartFont";
 import {
   CartesianGrid,
   Line,
@@ -94,12 +94,7 @@ export default function DynamicsCharts({ weeks, refPaceS }: DynamicsChartsProps)
                   tickLine={false}
                 />
                 <Tooltip
-                  contentStyle={{
-                    borderRadius: 12,
-                    border: "1px solid #E2E8F0",
-                    boxShadow: "0 8px 20px rgba(15,23,42,0.08)",
-                    fontSize: rem(14),
-                  }}
+                  contentStyle={chartTooltipStyle(14)}
                   formatter={(value: number, name: string): [string, string] =>
                     name === "GCT"
                       ? [`${value.toFixed(1)} ms`, "GCT"]
@@ -207,12 +202,7 @@ export default function DynamicsCharts({ weeks, refPaceS }: DynamicsChartsProps)
                   tickLine={false}
                 />
                 <Tooltip
-                  contentStyle={{
-                    borderRadius: 12,
-                    border: "1px solid #E2E8F0",
-                    boxShadow: "0 8px 20px rgba(15,23,42,0.08)",
-                    fontSize: rem(14),
-                  }}
+                  contentStyle={chartTooltipStyle(14)}
                   formatter={(value: number, name: string) =>
                     name === "Cadence"
                       ? [`${value.toFixed(1)} spm`, "Cadence"]

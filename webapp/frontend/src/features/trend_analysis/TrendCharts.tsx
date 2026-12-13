@@ -1,4 +1,4 @@
-import { rem } from "../../shared/chartFont";
+import { chartTooltipStyle, rem } from "../../shared/chartFont";
 import {
   Bar,
   CartesianGrid,
@@ -72,12 +72,7 @@ function EfDot({ cx, cy, payload }: EfDotProps) {
   );
 }
 
-const TOOLTIP_STYLE = {
-  borderRadius: 12,
-  border: "1px solid #E2E8F0",
-  boxShadow: "0 8px 20px rgba(15,23,42,0.08)",
-  fontSize: rem(13),
-};
+const TOOLTIP_STYLE = chartTooltipStyle(13);
 
 export default function TrendCharts({ weeks, keyRunLabel }: TrendChartsProps) {
   const chartData: ChartWeekRow[] = weeks.map((w) => ({

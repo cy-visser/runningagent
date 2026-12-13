@@ -159,6 +159,7 @@ RACE_PROJECTION_DOC_ID = "race_projection"
 YEAR_REVIEW_DOC_PREFIX = "year_review"
 YEAR_REVIEW_RAW_DOC_PREFIX = "year_review_raw"
 YEAR_REVIEW_INDEX_DOC_ID = "year_review_index"
+SHOE_SPECS_COLLECTION = "shoe_specs"
 
 
 def year_review_doc_id(year: int) -> str:
@@ -259,6 +260,16 @@ async def list_training_records(user_id: str, start: str, end: str) -> list[dict
     return sorted(records, key=lambda r: (r.get("date") or "", r.get("workout_id") or ""))
 
 
+async def get_cached_shoe_spec(slug: str) -> Optional[dict[str, Any]]:
+    """Reads a cached running shoe spec document from `shoe_specs/{slug}`."""
+    return await read_document(SHOE_SPECS_COLLECTION, slug)
+
+
+async def save_shoe_spec(slug: str, payload: dict[str, Any]) -> None:
+    """Writes a structured running shoe spec document to `shoe_specs/{slug}`."""
+    await write_document(SHOE_SPECS_COLLECTION, slug, payload)
+
+
 __all__ = [
     "make_async_client",
     "clear_known_runners_cache",
@@ -287,5 +298,7 @@ __all__ = [
     "year_review_raw_doc_id",
     "save_training_record",
     "list_training_records",
+    "get_cached_shoe_spec",
+    "save_shoe_spec",
 ]
 
