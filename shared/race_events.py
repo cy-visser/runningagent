@@ -413,8 +413,15 @@ def is_same_event(planned: dict[str, Any], existing: dict[str, Any]) -> bool:
     if planned.get("race_type_duration") and str(existing.get("raceTypeDuration") or "") != planned["race_type_duration"]:
         return False
     ex_km, pl_km = event_distance_km(existing), as_float(planned.get("distance_km"))
-    if pl_km is not None and (ex_km is None or abs(ex_km - pl_km) > 0.15):
-        return False
+    if pl_km is not None:
+        if ex_km is None or abs(ex_km - pl_km) > 0.15:
+            return False
+        goals = existing.get("goals")
+        gd = goals.get("distance") if isinstance(goals, dict) else None
+        if isinstance(gd, dict) and gd.get("value") is not None:
+            gd_km = to_km(gd.get("value"), "Meters")
+            if gd_km is None or abs(gd_km - pl_km) > 0.15:
+                return False
     _, pl_s = normalize_goal_time(planned.get("goal_time"))
     ex_s = event_goal_time_s(existing)
     if pl_s is not None and (ex_s is None or abs(ex_s - pl_s) > 30):

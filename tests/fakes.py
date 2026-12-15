@@ -365,6 +365,15 @@ class FakeRunnerEnv:
             return envelope({"success": True})
         if name == "tp_create_event":
             ev_id = f"ev-{len(self.events) + 1}"
+            has_goal = any(
+                kw.get(k) is not None
+                for k in ("goal_distance_km", "goal_time", "goal_place", "goal_finish", "goal_pr")
+            )
+            gd_km = (
+                kw.get("goal_distance_km")
+                if kw.get("goal_distance_km") is not None
+                else (kw.get("distance_km") if has_goal else None)
+            )
             ev = {
                 "id": ev_id,
                 "name": kw.get("name"),
@@ -375,6 +384,11 @@ class FakeRunnerEnv:
                 "distance": round(float(kw["distance_km"]) * 1000.0, 1) if kw.get("distance_km") is not None else None,
                 "distanceUnits": "Meters" if kw.get("distance_km") is not None else None,
                 "goals": {
+                    "distance": (
+                        {"displayUnits": "Kilometers", "value": round(float(gd_km) * 1000.0, 1)}
+                        if gd_km is not None
+                        else None
+                    ),
                     "time": {"value": 0.0} if kw.get("goal_time") else None,
                     "place": {"value": int(kw["goal_place"])} if kw.get("goal_place") is not None else None,
                     "pr": {"value": bool(kw["goal_pr"])} if kw.get("goal_pr") is not None else None,
@@ -399,6 +413,13 @@ class FakeRunnerEnv:
                     if kw.get("distance_km") is not None:
                         ev["distance"] = round(float(kw["distance_km"]) * 1000.0, 1)
                         ev["distanceUnits"] = "Meters"
+                    if kw.get("goal_distance_km") is not None:
+                        goals = dict(ev.get("goals") or {})
+                        goals["distance"] = {
+                            "displayUnits": "Kilometers",
+                            "value": round(float(kw["goal_distance_km"]) * 1000.0, 1),
+                        }
+                        ev["goals"] = goals
                     break
             return envelope({"success": True, "event_id": ev_id})
         if name == "tp_delete_event":

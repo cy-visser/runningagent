@@ -84,6 +84,7 @@ def test_coaching_instruction_notices_and_uniform_medium_thinking(runner):
     assert "never use one as a lookup or re-call in the same turn" in plan_instr
     assert "Keep non-report replies <= 160 words" in plan_instr
     assert "never re-call on a shown day" in plan_instr
+    assert "use `query` when date is unknown" in plan_instr
     assert "Goal margin & multi-pace" in plan_instr
     assert "reason a buffer faster than cutoff for course/GPS distance & fade" in plan_instr
     assert "never all at goal pace" in plan_instr
@@ -228,10 +229,10 @@ def test_baseline_prompt_and_tool_schemas_stay_lean_and_static(monkeypatch):
     stage_chars = len(json.dumps(by_name["stage_workout_changes"], ensure_ascii=False))
     total_tool_chars = sum(len(json.dumps(d, ensure_ascii=False)) for d in decls)
     assert stage_chars <= 850
-    assert total_tool_chars <= 3850
+    assert total_tool_chars <= 3920
 
     plan_si_chars = len(plan_req.config.system_instruction)
     single_si_chars = len(single_req.config.system_instruction)
-    assert plan_si_chars <= 3705
-    assert (single_si_chars + total_tool_chars) <= 7050
-    assert (plan_si_chars + total_tool_chars) <= 7510
+    assert plan_si_chars <= 3775
+    assert (single_si_chars + total_tool_chars) <= 7160
+    assert (plan_si_chars + total_tool_chars) <= 7685

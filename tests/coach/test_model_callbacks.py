@@ -374,12 +374,17 @@ def test_fallback_gemini_ttfc_timeout_429_and_signature_normalization(monkeypatc
         synthesis_ttfc_timeout_s=0.15,
     )
 
-    # 1. Routing call stalls > 0.02s -> closes primary generator, fails over to gemini-4-hydrogen, normalizes signatures
+    # 1. Routing call stalls > 0.02s -> hedges, fallback wins, cancels/closes primary, normalizes signatures
     routing_req = LlmRequest(model="gemini-4-argon", contents=[_user("Audit my 5k block")])
     out = asyncio.run(_collect(llm.generate_content_async(routing_req, stream=True)))
     assert calls == ["gemini-4-argon", "gemini-4-hydrogen"]
     assert closed_primary is True
-    assert span_attrs == {"coach.fallback": "gemini-4-hydrogen", "coach.fallback_reason": "ttfc_timeout"}
+    assert span_attrs == {
+        "coach.hedged": True,
+        "coach.hedge_winner": "fallback",
+        "coach.fallback": "gemini-4-hydrogen",
+        "coach.fallback_reason": "ttfc_timeout",
+    }
     fc_part, txt_part = out[0].content.parts
     assert fc_part.thought_signature == SKIP_SIGNATURE
     assert txt_part.thought_signature is None
@@ -412,17 +417,204 @@ def test_fallback_gemini_ttfc_timeout_429_and_signature_normalization(monkeypatc
     assert calls == ["gemini-4-argon"] and span_attrs == {}
     assert rubric_out[0].content.parts[0].text == "Primary synthesis"
 
-    # 3. HTTP 429 fails over to gemini-4-hydrogen; HTTP 400 re-raises
+    # 3. HTTP 429 fails over immediately (no hedge) to gemini-4-hydrogen; HTTP 400 re-raises
     calls.clear()
+    span_attrs.clear()
     mode = "http_429"
     asyncio.run(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
     assert calls == ["gemini-4-argon", "gemini-4-hydrogen"]
-    assert span_attrs["coach.fallback_reason"] == "http_429"
+    assert span_attrs == {"coach.fallback": "gemini-4-hydrogen", "coach.fallback_reason": "http_429"}
 
     mode = "http_400"
     import pytest
     with pytest.raises(ClientError):
         asyncio.run(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+
+
+def test_fallback_gemini_hedge_race_edge_cases_and_contextvars(monkeypatch):
+    import contextvars
+    import pytest
+    from google.adk.models.google_llm import Gemini
+    from google.adk.models.llm_response import LlmResponse
+    from google.genai.errors import ClientError
+    from running_coach.coach import model_config
+    from running_coach.coach.model_config import FallbackGemini, SKIP_SIGNATURE, fallback_request
+
+    span_attrs: dict[str, object] = {}
+
+    class FakeSpan:
+        def set_attribute(self, k: str, v: object) -> None:
+            span_attrs[k] = v
+
+    monkeypatch.setattr(model_config.trace, "get_current_span", lambda: FakeSpan())
+
+    # fallback_request enables include_thoughts, honors thinking_level, and respects strip_signatures
+    src_req = LlmRequest(
+        model="gemini-4-argon",
+        contents=[_user("Hi"), _model(types.Part(function_call=types.FunctionCall(name="get_weather", args={}), thought_signature=SIG))],
+    )
+    fb_req = fallback_request(src_req, "gemini-4-hydrogen", thinking_level="low")
+    assert fb_req.config.thinking_config.thinking_level == types.ThinkingLevel.LOW
+    assert fb_req.config.thinking_config.include_thoughts is True
+    assert fb_req.contents[1].parts[0].thought_signature == SKIP_SIGNATURE
+    same_req = fallback_request(src_req, "gemini-4-argon", strip_signatures=False)
+    assert same_req.contents[1].parts[0].thought_signature == SIG
+
+    active_span_var: contextvars.ContextVar[str] = contextvars.ContextVar("active_span", default="root")
+    ctx_errors: list[BaseException] = []
+    calls: list[str] = []
+    closed: list[str] = []
+    seen_fb_configs: list[types.ThinkingConfig] = []
+    mode = "primary_wins"
+
+    async def fake_super_gen(self, llm_request: LlmRequest, stream: bool = False):
+        model = llm_request.model
+        calls.append(model)
+        token = active_span_var.set(model)
+        try:
+            if model == "gemini-4-argon":
+                if mode == "primary_wins":
+                    await asyncio.sleep(0.05)
+                    yield LlmResponse(content=_model(types.Part(text="p1", thought_signature=SIG)))
+                    await asyncio.sleep(0.01)
+                    yield LlmResponse(content=_model(types.Part(text="p2", thought_signature=SIG)))
+                elif mode == "primary_429_during_hedge":
+                    await asyncio.sleep(0.04)
+                    raise ClientError(429, {"error": {"message": "throttled"}})
+                elif mode == "fallback_fails":
+                    await asyncio.sleep(0.06)
+                    yield LlmResponse(content=_model(types.Part(text="primary recovered", thought_signature=SIG)))
+                elif mode == "primary_400_during_hedge":
+                    await asyncio.sleep(0.04)
+                    raise ClientError(400, {"error": {"message": "bad request"}})
+                elif mode == "caller_cancel":
+                    await asyncio.sleep(1.0)
+                    yield LlmResponse(content=_model(types.Part(text="never")))
+                elif mode == "same_model_429":
+                    raise ClientError(429, {"error": {"message": "throttled"}})
+                elif mode == "same_model_hedge":
+                    if len(calls) == 1:
+                        await asyncio.sleep(0.2)
+                    yield LlmResponse(content=_model(types.Part(text="same", thought_signature=SIG)))
+                elif mode == "empty_primary":
+                    return
+                return
+
+            seen_fb_configs.append(llm_request.config.thinking_config)
+            if mode == "primary_wins":
+                await asyncio.sleep(0.2)
+                yield LlmResponse(content=_model(types.Part(text="fb late")))
+            elif mode == "primary_429_during_hedge":
+                await asyncio.sleep(0.05)
+                yield LlmResponse(content=_model(types.Part(text="fb1", thought_signature=b"h")))
+                yield LlmResponse(content=_model(types.Part(text="fb2", thought_signature=b"h")))
+            elif mode == "fallback_fails":
+                await asyncio.sleep(0.01)
+                raise ClientError(429, {"error": {"message": "fb throttled"}})
+            elif mode == "primary_400_during_hedge":
+                await asyncio.sleep(0.2)
+                yield LlmResponse(content=_model(types.Part(text="fb ignored")))
+            elif mode == "caller_cancel":
+                await asyncio.sleep(1.0)
+                yield LlmResponse(content=_model(types.Part(text="never")))
+        finally:
+            try:
+                active_span_var.reset(token)
+            except BaseException as exc:
+                ctx_errors.append(exc)
+            closed.append(model)
+
+    monkeypatch.setattr(Gemini, "generate_content_async", fake_super_gen)
+    llm = FallbackGemini(
+        model="gemini-4-argon",
+        fallback_model="gemini-4-hydrogen",
+        fallback_thinking_level="LOW",
+        routing_ttfc_timeout_s=0.02,
+        synthesis_ttfc_timeout_s=0.15,
+    )
+
+    def reset(new_mode: str) -> None:
+        nonlocal mode
+        mode = new_mode
+        calls.clear()
+        closed.clear()
+        span_attrs.clear()
+        seen_fb_configs.clear()
+
+    # 1. Primary finishes after hedge starts -> primary wins, keeps signatures, fallback cancelled & closed
+    reset("primary_wins")
+    out = asyncio.run(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+    assert calls == ["gemini-4-argon", "gemini-4-hydrogen"]
+    assert [r.content.parts[0].text for r in out] == ["p1", "p2"]
+    assert all(r.content.parts[0].thought_signature == SIG for r in out)
+    assert set(closed) == {"gemini-4-argon", "gemini-4-hydrogen"}
+    assert span_attrs == {"coach.hedged": True, "coach.hedge_winner": "primary"}
+    assert seen_fb_configs[0].thinking_level == types.ThinkingLevel.LOW
+    assert seen_fb_configs[0].include_thoughts is True
+
+    # 2. Primary 429 during hedge reuses in-flight fallback (only 2 calls) and records http_429
+    reset("primary_429_during_hedge")
+    out = asyncio.run(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+    assert calls == ["gemini-4-argon", "gemini-4-hydrogen"]
+    assert [r.content.parts[0].text for r in out] == ["fb1", "fb2"]
+    assert all(r.content.parts[0].thought_signature is None for r in out)
+    assert span_attrs == {
+        "coach.hedged": True,
+        "coach.hedge_winner": "fallback",
+        "coach.fallback": "gemini-4-hydrogen",
+        "coach.fallback_reason": "http_429",
+    }
+
+    # 3. Fallback fails during hedge -> waits for primary and succeeds
+    reset("fallback_fails")
+    out = asyncio.run(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+    assert [r.content.parts[0].text for r in out] == ["primary recovered"]
+    assert out[0].content.parts[0].thought_signature == SIG
+    assert span_attrs == {"coach.hedged": True, "coach.hedge_winner": "primary"}
+
+    # 4. Primary 400 during hedge -> cancels fallback and re-raises
+    reset("primary_400_during_hedge")
+    with pytest.raises(ClientError) as exc_info:
+        asyncio.run(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+    assert exc_info.value.code == 400
+    assert set(closed) == {"gemini-4-argon", "gemini-4-hydrogen"}
+
+    # 5. Caller cancellation mid-race closes both generators
+    reset("caller_cancel")
+
+    async def run_and_cancel():
+        t = asyncio.create_task(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+        await asyncio.sleep(0.05)
+        t.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t
+
+    asyncio.run(run_and_cancel())
+    assert set(closed) == {"gemini-4-argon", "gemini-4-hydrogen"}
+
+    # 6. Empty primary stream returns cleanly without starting fallback
+    reset("empty_primary")
+    assert asyncio.run(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True))) == []
+    assert calls == ["gemini-4-argon"]
+
+    # 7. Same primary & fallback model skips 429 failover and preserves signatures on hedge win
+    same_llm = FallbackGemini(
+        model="gemini-4-argon",
+        fallback_model="gemini-4-argon",
+        routing_ttfc_timeout_s=0.02,
+        synthesis_ttfc_timeout_s=0.15,
+    )
+    reset("same_model_429")
+    with pytest.raises(ClientError):
+        asyncio.run(_collect(same_llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+    assert calls == ["gemini-4-argon"]
+
+    reset("same_model_hedge")
+    out = asyncio.run(_collect(same_llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+    assert out[0].content.parts[0].thought_signature == SIG
+
+    # Every stream (winner and cancelled loser) detached its ContextVar token in the owning task
+    assert ctx_errors == []
 
 
 async def _collect(agen):

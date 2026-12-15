@@ -119,6 +119,9 @@ async def write_event(tool_context: ToolContext, change: dict) -> dict[str, Any]
     ):
         if change.get(key) is not None:
             node_input[key] = change[key]
+    if is_update and node_input.get("distance_km") is not None and "goal_distance_km" not in node_input:
+        # tp_create_event defaults goal_distance_km to distance_km, but tp_update_event does not.
+        node_input["goal_distance_km"] = node_input["distance_km"]
     result = await _run(tool_context, tool, verb, "event", node_input)
     if result["ok"] and is_update:
         result["id"] = str(change["event_id"])

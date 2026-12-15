@@ -15,6 +15,7 @@ import {
   DEMO_ME_READY,
   DEMO_PLAN,
   DEMO_RACE_PREDICTOR_RESPONSE,
+  DEMO_WORKOUT_DATA,
   DEMO_YEAR_REVIEW_RESPONSE,
 } from "../test/fixtures";
 import * as api from "../shared/api";
@@ -612,5 +613,61 @@ describe("plan builder: Build Plan card and week-by-week apply loop", () => {
       '15\' WU · 4× (20" @ 4:08–4:31/km / 40" jog) · 6× (600 m @ 3:52–3:56/km / 90" jog) · 10\' CD',
     );
     expect(popover).toHaveTextContent("Hard but even reps; jog the recoveries.");
+  });
+
+  it("hides the Weekly Schedule card when the same turn renders a workout report", async () => {
+    vi.spyOn(api, "fetchMe").mockResolvedValue(DEMO_ME_READY);
+    vi.spyOn(api, "fetchRacePredictor").mockResolvedValue(DEMO_RACE_PREDICTOR_RESPONSE);
+
+    const schedulePayload = {
+      version: 1,
+      window: { start: "2026-12-07", end: "2026-12-13" },
+      weeks: [
+        {
+          week: "2026-12-07",
+          date_range: "Dec 07 - Dec 13, 2026",
+          km: 42.2,
+          tss: 268,
+          easy: 3,
+          quality: 1,
+          bike: 0,
+          strength: 0,
+          notes: [],
+          sessions: [],
+        },
+      ],
+    };
+
+    const sseBody = [
+      'event: session\ndata: {"session_id":"sess-sched-workout"}\n\n',
+      `event: schedule\ndata: ${JSON.stringify(schedulePayload)}\n\n`,
+      `event: report\ndata: ${JSON.stringify({ kind: "workout", data: DEMO_WORKOUT_DATA })}\n\n`,
+      'event: message\ndata: {"text":"### Execution\\nSolid tempo.","kind":"workout"}\n\n',
+      'event: done\ndata: {"session_id":"sess-sched-workout"}\n\n',
+    ].join("");
+
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(sseBody));
+        controller.close();
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(stream, {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("Check-In Report")).toBeInTheDocument());
+
+    const textarea = screen.getByPlaceholderText(/Ask your running coach anything/i);
+    fireEvent.change(textarea, { target: { value: "Analyze last week's tempo" } });
+    fireEvent.submit(textarea.closest("form")!);
+
+    await waitFor(() => expect(screen.getByTestId("workout-banner")).toBeInTheDocument());
+    expect(screen.queryByText("Weekly Schedule")).not.toBeInTheDocument();
   });
 });

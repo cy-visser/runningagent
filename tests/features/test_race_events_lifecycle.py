@@ -16,6 +16,7 @@ from running_coach.shared.race_events import (
     RACE_TYPE_OVER_2H,
     RACE_TYPE_UNDER_1H,
     derive_race_type_duration,
+    is_same_event,
 )
 from running_coach.tests.fakes import PLAN_PROFILE
 
@@ -236,3 +237,75 @@ def test_workout_creator_stages_and_applies_tp_events_create_and_update(runner):
     applied2 = json.loads(asyncio.run(apply_staged_changes(ctx, staged_id=res2["staged_id"])))
     assert applied2["success"] is True
     assert len(runner.events) == 2  # updated in-place, still 2 events
+
+
+def test_event_update_syncs_goal_distance_and_detects_stale_goal_distance(runner):
+    profile = {
+        **PLAN_PROFILE,
+        "goal_type": "single",
+        "training_goal": "Sub-1:35 Half Marathon",
+        "race_name": "Helsinki Half Marathon",
+        "timeline": "2027-06-12",
+        "north_star": None,
+        "sub_goals": [],
+        "planned": True,
+    }
+    planned = {
+        "name": "Freedom Run Wageningen",
+        "date": "2027-05-23",
+        "event_type": "RunningRoad",
+        "priority": "B",
+        "race_type_duration": RACE_TYPE_1_TO_2H,
+        "distance_km": 15.0,
+        "goal_time": "1:07:30",
+    }
+    stale_goal_ev = {
+        "id": "41745225",
+        "name": "Freedom Run Wageningen",
+        "eventDate": "2027-05-23T00:00:00",
+        "eventType": "RunningRoad",
+        "atpPriority": "B",
+        "raceTypeDuration": RACE_TYPE_1_TO_2H,
+        "distance": 15000.0,
+        "distanceUnits": "Meters",
+        "goals": {
+            "distance": {"displayUnits": "Kilometers", "value": 15.0},
+            "time": {"value": 1.125},
+        },
+    }
+    assert is_same_event(planned, stale_goal_ev) is False
+    synced_ev = {
+        **stale_goal_ev,
+        "goals": {
+            "distance": {"displayUnits": "Kilometers", "value": 15000.0},
+            "time": {"value": 1.125},
+        },
+    }
+    assert is_same_event(planned, synced_ev) is True
+
+    # Simulate an event whose manual edit wiped top-level distance/priority and left goals.distance=15.0 m.
+    runner.events = [{
+        **stale_goal_ev,
+        "atpPriority": None,
+        "raceTypeDuration": None,
+        "distance": None,
+        "distanceUnits": None,
+    }]
+    ctx = runner.ctx(profile=profile)
+    res = json.loads(asyncio.run(stage_workout_changes(
+        ctx,
+        changes=["2027-05-23: event B RunningRoad 15k Freedom Run Wageningen | goal=1:07:30"],
+        message="Restore Freedom Run Wageningen 15K event.",
+    )))
+    assert res["staged"] == 1
+    runner.tp_calls.clear()
+    applied = json.loads(asyncio.run(apply_staged_changes(ctx, staged_id=res["staged_id"])))
+    assert applied["success"] is True
+
+    updates = [kw for n, kw in runner.tp_calls if n == "tp_update_event"]
+    assert len(updates) == 1
+    assert updates[0]["distance_km"] == 15.0
+    assert updates[0]["goal_distance_km"] == 15.0
+    assert runner.events[0]["distance"] == 15000.0
+    assert runner.events[0]["distanceUnits"] == "Meters"
+    assert runner.events[0]["goals"]["distance"] == {"displayUnits": "Kilometers", "value": 15000.0}

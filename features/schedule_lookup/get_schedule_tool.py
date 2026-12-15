@@ -1,4 +1,4 @@
-"""Unified TrainingPeaks schedule & single-day workout lookup tool (no report card, no SKILL.md)."""
+"""Unified TrainingPeaks schedule & single-day workout lookup tool (emits schedule_data card for multi-day views, no SKILL.md)."""
 
 from datetime import date, timedelta
 import re
@@ -10,7 +10,7 @@ from ...integrations.trainingpeaks import tp_calls
 from ...shared.calendar_notes import add_notes_to_weeks
 from ...shared.dates import get_today_date, iso_date, monday_of, parse_date
 from ...shared.parallel_fetch import gather_labeled
-from ...shared.session_state import SCHEDULE_DATA_STATE_KEY
+from ...shared.session_state import SCHEDULE_DATA_STATE_KEY, invocation_tool_calls
 from ...shared.web_report_payload import schedule_report_payload
 from ...shared.weekly_buckets import build_week_buckets, format_week_sessions
 from .helpers.day_detail import fetch_day_workout, resolve_workout_date
@@ -110,7 +110,9 @@ async def get_schedule(
 
     weeks = build_week_buckets(raw["workouts"], q_start, q_end)
     add_notes_to_weeks(weeks, raw["calendar notes"] or [])
-    tool_context.state[SCHEDULE_DATA_STATE_KEY] = schedule_report_payload(q_start, q_end, list(weeks.values()))
+    non_weather_calls = [n for n in invocation_tool_calls(tool_context) if n != "get_weather"]
+    if not (q_end < get_today_date() and len(non_weather_calls) > 1):
+        tool_context.state[SCHEDULE_DATA_STATE_KEY] = schedule_report_payload(q_start, q_end, list(weeks.values()))
 
     lines = [f"### Schedule ({start_str} – {end_str})", ""]
     for w in weeks.values():

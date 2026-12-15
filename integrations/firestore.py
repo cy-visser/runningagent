@@ -182,6 +182,11 @@ async def save_volume_history(user_id: str, payload: dict[str, Any]) -> None:
     await write_document(f"users/{user_id}/cache", VOLUME_HISTORY_DOC_ID, payload)
 
 
+async def get_race_projection(user_id: str) -> Optional[dict[str, Any]]:
+    """Reads the cached race projection from 'users/{user_id}/cache/race_projection'."""
+    return await read_document(f"users/{user_id}/cache", RACE_PROJECTION_DOC_ID)
+
+
 async def save_race_projection(user_id: str, payload: dict[str, Any]) -> None:
     """Writes the cached 12-week race projection to 'users/{user_id}/cache/race_projection'."""
     if not await user_profile_exists(user_id):
@@ -286,6 +291,7 @@ __all__ = [
     "update_user_profile",
     "get_cached_volume_history",
     "save_volume_history",
+    "get_race_projection",
     "save_race_projection",
     "delete_race_projection",
     "get_cached_year_review",

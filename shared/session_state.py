@@ -10,6 +10,7 @@ STAGED_PLAN_STATE_KEY = "staged_training_plan"
 APPLIED_PLAN_STATE_KEY = "applied_training_plan"
 WORKOUT_REPORT_STATE_KEY = "workout_report_data"
 SCHEDULE_DATA_STATE_KEY = "schedule_data"
+STANDALONE_WORKOUT_ALLOWED_TOOLS = frozenset({"analyze_workout", "get_weather"})
 
 
 def sync_profile_to_state(ctx: Any, profile: dict) -> None:
@@ -42,3 +43,22 @@ def wrote_text_this_turn(tool_context: Any) -> bool:
         if any(p.text and p.text.strip() and not p.thought for p in event.content.parts or []):
             return True
     return False
+
+
+def invocation_tool_calls(tool_context: Any) -> list[str]:
+    """Names of non-partial tool calls emitted by the active agent in the current invocation."""
+    invocation = getattr(tool_context, "invocation_id", None)
+    session = getattr(tool_context, "session", None)
+    agent_name = getattr(tool_context, "agent_name", None)
+    names: list[str] = []
+    for event in reversed(getattr(session, "events", None) or []):
+        if event.invocation_id != invocation:
+            break
+        if event.author == "user" or event.partial or not event.content:
+            continue
+        if agent_name and event.author != agent_name:
+            continue
+        for part in event.content.parts or []:
+            if part.function_call and part.function_call.name:
+                names.append(part.function_call.name)
+    return names

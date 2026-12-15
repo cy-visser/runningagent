@@ -147,7 +147,7 @@ export function ChatFeed({
               </div>
             )}
 
-            {msg.schedule && !auditData && (
+            {msg.schedule && !msg.report && (
               <AuditCharts
                 weeks={msg.schedule.weeks}
                 window={msg.schedule.window}

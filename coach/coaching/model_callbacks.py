@@ -33,6 +33,7 @@ from ...integrations import package_paths
 from ...shared.session_state import (
     APPLIED_PLAN_STATE_KEY,
     STAGED_PLAN_STATE_KEY,
+    STANDALONE_WORKOUT_ALLOWED_TOOLS,
     WORKOUT_REPORT_STATE_KEY,
 )
 from ..model_config import COACH_THINKING_LEVEL, SKILL_PROTOCOL_START
@@ -345,7 +346,7 @@ def inject_active_skill_protocol(
             continue
         if resp.name == "analyze_workout" and "### Workout Analysis" in text:
             # Standalone workout analysis gets the report rubric; multi-tool schedule/edit turns do not.
-            if data_tools - {"analyze_workout", "get_weather"}:
+            if data_tools - STANDALONE_WORKOUT_ALLOWED_TOOLS:
                 continue
             report = state.get(WORKOUT_REPORT_STATE_KEY) if state else None
             skill_name = (

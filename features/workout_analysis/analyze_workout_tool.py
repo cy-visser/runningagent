@@ -5,13 +5,18 @@ from typing import Any, Optional
 
 from google.adk.tools import FunctionTool, ToolContext
 
+from ...integrations import firestore
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.analysis_summary import summarize_analysis
 from ...shared.athlete_settings import extract_hr_zones, extract_thresholds, sport_thresholds
 from ...shared.dates import get_today_date, iso_date, parse_date
 from ...shared.goal_distance import DISTANCE_PROFILES, parse_target_time_minutes
 from ...shared.goal_plan import active_race_goal, goal_race_dates
-from ...shared.goal_projection.projection_cache import recompute_and_cache_race_projection
+from ...shared.goal_projection.predictor import required_history_start
+from ...shared.goal_projection.projection_cache import (
+    projection_includes_workout,
+    recompute_and_cache_race_projection,
+)
 from ...shared.goal_projection.projection_evidence import (
     has_quality_kms,
     quality_distance_km,
@@ -29,7 +34,9 @@ from ...shared.running_dynamics import (
     format_late_drift_line,
     has_running_dynamics,
 )
+from ...shared.runner_identity import profile_user_id
 from ...shared.runner_weather import fetch_weather_text, weather_at
+from ...shared.session_state import STANDALONE_WORKOUT_ALLOWED_TOOLS, invocation_tool_calls
 from ...shared.sports import RUN_SPORTS
 from ...shared.tp_payloads import coerce_mcp_payload, parse_mcp_response
 from ...shared.ui_channel import reply
@@ -45,8 +52,10 @@ from ...shared.workout_structure import (
 from .helpers.planned_vs_executed import format_structured_execution
 from .helpers.session_notes_and_feedback import format_athlete_feedback, planned_notes
 from .helpers.session_selection import (
+    format_no_query_match,
     format_no_workout,
     format_other_sessions,
+    match_completed_workout,
     select_primary_workout,
 )
 from .helpers.sub_goal_race_result import goal_plan_context
@@ -57,6 +66,8 @@ logger = logging.getLogger(__name__)
 
 RECOVERY_LOOKBACK_DAYS = 7
 NO_WORKOUT_LOOKBACK_DAYS = 7
+QUERY_LOOKBACK_DAYS = 14
+QUERY_ANCHOR_RADIUS_DAYS = 6
 
 
 async def _maybe_refresh_race_projection(
@@ -73,11 +84,21 @@ async def _maybe_refresh_race_projection(
     settings_raw: Any,
     thresholds: dict,
     today_date: Any,
+    standalone: bool,
 ) -> None:
-    """Recomputes the cached race projection when the completed run contains quality km's."""
+    """Refreshes (or, on multi-tool lookups, invalidates) the cached race projection for new quality runs."""
     if str(sport or "").strip().lower() not in RUN_SPORTS:
         return
     try:
+        active_goal, goal_label, goal_status = active_race_goal(profile, today_date)
+        if goal_status != "ok" or not goal_label:
+            return
+        if workout_date < required_history_start(profile, today_date):
+            return
+        user_id = profile_user_id(profile)
+        if not user_id:
+            return
+
         metrics = meta.get("metrics") or {}
         summary = summarize_analysis(
             data,
@@ -90,12 +111,10 @@ async def _maybe_refresh_race_projection(
             },
         )
 
-        active_goal, goal_label, goal_status = active_race_goal(profile, today_date)
         goal_speed = None
-        if goal_status == "ok" and goal_label:
-            goal_mins = parse_target_time_minutes(active_goal.get("training_goal"))
-            if goal_mins and goal_mins > 0:
-                goal_speed = DISTANCE_PROFILES[goal_label]["km"] * 1000.0 / (goal_mins * 60.0)
+        goal_mins = parse_target_time_minutes(active_goal.get("training_goal"))
+        if goal_mins and goal_mins > 0:
+            goal_speed = DISTANCE_PROFILES[goal_label]["km"] * 1000.0 / (goal_mins * 60.0)
 
         laps = (summary or {}).get("laps") or (recorded or {}).get("laps")
         dist_km = (summary or {}).get("distance_km") or (recorded or {}).get("distance_km")
@@ -114,7 +133,12 @@ async def _maybe_refresh_race_projection(
         ):
             return
 
-        if goal_status != "ok" or not goal_label:
+        cached = await firestore.get_race_projection(user_id)
+        if projection_includes_workout(cached, active_goal, workout_id):
+            return
+        if not standalone:
+            if isinstance(cached, dict) and str(cached.get("as_of_date") or "") >= iso_date(today_date):
+                await firestore.delete_race_projection(user_id)
             return
 
         q_km = quality_distance_km(
@@ -167,38 +191,80 @@ async def analyze_workout(
     workout_id: Optional[str] = None,
     date_str: Optional[str] = None,
     sport: Optional[str] = None,
+    query: Optional[str] = None,
     include_weather: bool = True,
     include_recovery: bool = True,
 ) -> str:
-    """Completed workout telemetry (`workout_id`, or `date_str` YYYY-MM-DD/'today' + `sport` 'run'|'bike')."""
+    """Completed workout telemetry (`workout_id`, `date_str` YYYY-MM-DD/'today', or `query` e.g. '6x600m' in last 14d; `sport` 'run'|'bike')."""
     profile = tool_context.state.get("user_profile") or {}
     today_date = get_today_date()
+    standalone = not (set(invocation_tool_calls(tool_context)) - STANDALONE_WORKOUT_ALLOWED_TOOLS)
 
-    target_date = today_date
-    if date_str and date_str.strip().lower() != "today":
-        target_date = parse_date(date_str) or today_date
+    raw_date = (date_str or "").strip()
+    parsed_date = today_date if raw_date.lower() == "today" else (parse_date(raw_date) if raw_date else None)
+    target_date = parsed_date or today_date
     target_iso = iso_date(target_date)
     sport_hint = sport
+    clean_query = (query or "").strip()
     sport, title, start = "Workout", "", None
     other_sessions: list[dict] = []
 
-    # Resolve the workout from the date (including a 7-day lookback to cite the latest completed session if today has none).
-    if not workout_id:
+    # Resolve the workout by query or by single date (fetching the 7-day lookback only on an empty date).
+    if not workout_id and clean_query:
+        if parsed_date is not None:
+            q_start = min(today_date, parsed_date - timedelta(days=QUERY_ANCHOR_RADIUS_DAYS))
+            q_end = min(today_date, parsed_date + timedelta(days=QUERY_ANCHOR_RADIUS_DAYS))
+            anchor_date = parsed_date
+        else:
+            q_start = today_date - timedelta(days=QUERY_LOOKBACK_DAYS)
+            q_end = today_date
+            anchor_date = None
+        start_iso, end_iso = iso_date(q_start), iso_date(q_end)
         try:
-            recent = await tp_calls.fetch_workouts(
-                tool_context, iso_date(target_date - timedelta(days=NO_WORKOUT_LOOKBACK_DAYS)), target_iso
-            )
+            window_workouts = await tp_calls.fetch_workouts(tool_context, start_iso, end_iso)
+        except Exception as e:
+            logger.error("Failed to search workouts for %r (%s..%s): %s", clean_query, start_iso, end_iso, e)
+            return f"Error: Failed to search workouts matching '{clean_query}': {e}"
+
+        completed = [w for w in window_workouts if is_workout_completed(w)]
+        target_workout = match_completed_workout(completed, clean_query, sport=sport_hint, anchor_date=anchor_date)
+        if target_workout is None:
+            return format_no_query_match(clean_query, start_iso, end_iso, completed, sport=sport_hint)
+
+        target_date = parse_date(target_workout.get("date") or target_workout.get("start_time")) or target_date
+        target_iso = iso_date(target_date)
+        other_sessions = [
+            w for w in completed
+            if w is not target_workout and parse_date(w.get("date") or w.get("start_time")) == target_date
+        ]
+        workout_id = str(target_workout.get("id") or "")
+        sport = target_workout.get("sport") or sport
+        title = target_workout.get("title") or sport
+        start = target_workout.get("start_time") or target_workout.get("date")
+    elif not workout_id:
+        try:
+            day_raw = await tp_calls.fetch_workouts(tool_context, target_iso, target_iso)
         except Exception as e:
             logger.error("Failed to look up workout for %s: %s", target_iso, e)
             return f"Error: Failed to find workout for {target_iso}: {e}"
 
         workouts_list = [
-            w for w in recent if parse_date(w.get("date") or w.get("start_time")) == target_date
+            w for w in day_raw if parse_date(w.get("date") or w.get("start_time")) == target_date
         ]
         completed = [w for w in workouts_list if is_workout_completed(w)]
         if not completed:
-            no_workout = format_no_workout(target_iso, workouts_list, recent)
-            reply(tool_context, no_workout)  # coded reply: the coach cannot retry other dates
+            try:
+                prior = await tp_calls.fetch_workouts(
+                    tool_context,
+                    iso_date(target_date - timedelta(days=NO_WORKOUT_LOOKBACK_DAYS)),
+                    iso_date(target_date - timedelta(days=1)),
+                )
+            except Exception as e:
+                logger.warning("Fallback lookback failed for %s: %s", target_iso, e)
+                prior = []
+            no_workout = format_no_workout(target_iso, workouts_list, prior)
+            if standalone:
+                reply(tool_context, no_workout)  # coded reply: the coach cannot retry other dates
             return no_workout
 
         # Pick the day's key session and list the others.
@@ -317,19 +383,20 @@ async def analyze_workout(
         if goal_context:
             sections.append(goal_context)
         latest_profile = tool_context.state.get("user_profile") or profile
-        try:  # web banner only: never let it break the analysis
-            tool_context.state[WORKOUT_REPORT_STATE_KEY] = workout_report_data(
-                data, meta,
-                profile=latest_profile, sport=sport, title=title, workout_date=workout_date,
-                local_start=local_start, series=series, alignment=alignment,
-                hr_zones=extract_hr_zones(extra.get("athlete settings"), sport),
-                weather=extra.get("start conditions"),
-                dated_metrics=dated_metrics if include_recovery else None,
-                start_position=start_pos, structured=is_structured, other_sessions=other_sessions,
-                running_dynamics=run_dyn, late_drift=late_drift,
-            )
-        except Exception as e:
-            logger.warning("Workout banner payload failed for %s: %s", workout_id, e)
+        if standalone:
+            try:  # web banner only on standalone workout-analysis turns (matches SKILL.md gate)
+                tool_context.state[WORKOUT_REPORT_STATE_KEY] = workout_report_data(
+                    data, meta,
+                    profile=latest_profile, sport=sport, title=title, workout_date=workout_date,
+                    local_start=local_start, series=series, alignment=alignment,
+                    hr_zones=extract_hr_zones(extra.get("athlete settings"), sport),
+                    weather=extra.get("start conditions"),
+                    dated_metrics=dated_metrics if include_recovery else None,
+                    start_position=start_pos, structured=is_structured, other_sessions=other_sessions,
+                    running_dynamics=run_dyn, late_drift=late_drift,
+                )
+            except Exception as e:
+                logger.warning("Workout banner payload failed for %s: %s", workout_id, e)
         extracted_thresholds = extract_thresholds(extra.get("athlete settings"))
         recorded = await record_workout(
             latest_profile, meta, data, series,
@@ -354,6 +421,7 @@ async def analyze_workout(
             settings_raw=extra.get("athlete settings"),
             thresholds=extracted_thresholds,
             today_date=today_date,
+            standalone=standalone,
         )
         return "\n\n".join(sections)
     except Exception as e:

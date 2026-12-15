@@ -539,5 +539,359 @@ def test_format_workout_analysis_compact_unaligned_laps_table():
     assert "| 2 | 0.14km | 1.5m | 10:24 | 147/169 | 112 | - |" in out
 
 
+def test_analyze_workout_query_matching_and_non_terminal_miss(runner):
+    from datetime import date
+
+    from running_coach.features.workout_analysis.helpers.session_selection import match_completed_workout
+    from running_coach.tests.fakes import CANOVA
+
+    canova_km = sum(lap["TotalDistance"] for lap in CANOVA["laps"])
+    runner.workouts.extend([
+        {
+            "id": "w_6x600",
+            "date": "2026-10-21",
+            "start_time": "2026-10-21T07:40:00",
+            "title": "Intervals 6x600m",
+            "sport": "Run",
+            "type": "completed",
+            "distance_actual_km": canova_km,
+            "duration_actual": 0.84,
+            "tss_actual": 72.0,
+        },
+        {
+            "id": "w_sc_21",
+            "date": "2026-10-21",
+            "start_time": "2026-10-21T17:00:00",
+            "title": "Evening S&C",
+            "sport": "Strength",
+            "type": "completed",
+            "duration_actual": 0.6,
+            "tss_actual": 22.0,
+        },
+        {
+            "id": "w_desc_mention",
+            "date": "2026-10-24",
+            "start_time": "2026-10-24T08:00:00",
+            "title": "Easy Recovery",
+            "sport": "Run",
+            "type": "completed",
+            "description": "Shakeout recovering from 6x600m",
+            "distance_actual_km": canova_km,
+            "duration_actual": 0.5,
+            "tss_actual": 30.0,
+        },
+        {
+            "id": "w_desc_only",
+            "date": "2026-10-22",
+            "start_time": "2026-10-22T07:30:00",
+            "title": "VO2max Track",
+            "sport": "Run",
+            "type": "completed",
+            "description": "15' WU · 5× (800 m @ 4:06–4:10/km / 1:30 walk) · 10' CD",
+            "distance_actual_km": canova_km,
+            "duration_actual": 0.9,
+            "tss_actual": 78.0,
+        },
+        {
+            "id": "w_1600",
+            "date": "2026-10-25",
+            "start_time": "2026-10-25T08:00:00",
+            "title": "Repeats 3x1600m",
+            "sport": "Run",
+            "type": "completed",
+            "distance_actual_km": canova_km,
+            "duration_actual": 0.9,
+            "tss_actual": 80.0,
+        },
+        {
+            "id": "w_str_row",
+            "date": "2026-10-26",
+            "start_time": "2026-10-26T18:00:00",
+            "title": "Gym 4x400m row",
+            "sport": "Strength",
+            "type": "completed",
+            "duration_actual": 0.5,
+            "tss_actual": 20.0,
+        },
+        {
+            "id": "w_old_6x600",
+            "date": "2026-10-01",
+            "start_time": "2026-10-01T07:30:00",
+            "title": "Intervals 6x600m",
+            "sport": "Run",
+            "type": "completed",
+            "distance_actual_km": canova_km,
+            "duration_actual": 0.8,
+            "tss_actual": 70.0,
+        },
+        {
+            "id": "w_dup_early",
+            "date": "2026-10-14",
+            "start_time": "2026-10-14T07:30:00",
+            "title": "Tempo Check",
+            "sport": "Run",
+            "type": "completed",
+            "distance_actual_km": canova_km,
+            "duration_actual": 0.7,
+            "tss_actual": 60.0,
+        },
+        {
+            "id": "w_dup_late",
+            "date": "2026-10-23",
+            "start_time": "2026-10-23T07:30:00",
+            "title": "Tempo Check",
+            "sport": "Run",
+            "type": "completed",
+            "distance_actual_km": canova_km,
+            "duration_actual": 0.7,
+            "tss_actual": 60.0,
+        },
+    ])
+
+    completed = [w for w in runner.workouts if w.get("type") == "completed"]
+    # Title beats newer description mention; interval normalization & digit boundaries hold.
+    assert match_completed_workout(completed, "6x600m", sport="run")["id"] == "w_6x600"
+    assert match_completed_workout(completed, "6x600m intervals", sport="run")["id"] == "w_6x600"
+    assert match_completed_workout(completed, "600m", sport="run")["id"] == "w_6x600"  # not w_1600
+    assert match_completed_workout(completed, "5x800m", sport="run")["id"] == "w_desc_only"
+    assert match_completed_workout(completed, "4x400m", sport="run") is None  # strict sport filter
+    assert match_completed_workout(completed, "Tempo Check", sport="run")["id"] == "w_dup_late"
+    assert (
+        match_completed_workout(completed, "Tempo Check", sport="run", anchor_date=date(2026, 10, 12))["id"]
+        == "w_dup_early"
+    )
+
+    # End-to-end standalone query uses a 14-day window (2026-10-13..2026-10-27) and emits the banner.
+    runner.tp_calls.clear()
+    ctx = runner.ctx()
+    out = asyncio.run(analyze_workout(ctx, query="6 x 600", sport="run"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"][0] == {
+        "start_date": "2026-10-13",
+        "end_date": "2026-10-27",
+    }
+    assert "Intervals 6x600m" in out
+    assert "Other completed sessions on 2026-10-21" in out and "Evening S&C" in out
+    assert ctx.state["workout_report_data"]["workout_id"] == "w_6x600"
+
+    # Anchored query searches +/- 6 days around date_str to reach older workouts.
+    runner.tp_calls.clear()
+    old_ctx = runner.ctx()
+    asyncio.run(analyze_workout(old_ctx, query="6x600m", date_str="2026-10-02", sport="run"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"][0] == {
+        "start_date": "2026-09-26",
+        "end_date": "2026-10-08",
+    }
+    assert old_ctx.state["workout_report_data"]["workout_id"] == "w_old_6x600"
+
+    # Miss returns compact candidate list without ending the turn.
+    miss_ctx = runner.ctx()
+    miss_out = asyncio.run(analyze_workout(miss_ctx, query="4x400m", sport="run"))
+    assert miss_out.startswith("No completed workout matching '4x400m' in 2026-10-13..2026-10-27.")
+    assert "2026-10-21 Run 'Intervals 6x600m' [w_6x600]" in miss_out
+    assert "Call analyze_workout(workout_id=...)" in miss_out
+    assert miss_ctx.actions.skip_summarization is not True
+    assert miss_ctx.reply_text() is None
+
+
+def test_analyze_workout_lazy_lookback_uses_single_day_and_cache(runner):
+    from google.adk.events.event import Event
+    from google.genai import types
+
+    from running_coach.features.schedule_lookup.get_schedule_tool import get_schedule
+
+    # 1. Uncached day with a completed workout fetches ONLY that single day (not 8 days).
+    runner.tp_calls.clear()
+    asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-22", sport="bike"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-10-22", "end_date": "2026-10-22"}
+    ]
+
+    # 2. Already-cached week -> 0 tp_get_workouts calls when analyzing a day inside it.
+    cached_ctx = runner.ctx()
+    cached_ctx.session.id = "sess-lazy-lookback"
+    asyncio.run(get_schedule(cached_ctx, start_date="2026-10-19", end_date="2026-10-25"))
+    runner.tp_calls.clear()
+    asyncio.run(analyze_workout(cached_ctx, date_str="2026-10-22", sport="bike"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == []
+
+    # 3. Empty day fetches target day first, then prior 7 days; standalone sets skip_summarization.
+    runner.tp_calls.clear()
+    empty_ctx = runner.ctx()
+    empty_out = asyncio.run(analyze_workout(empty_ctx, date_str="2026-10-25"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-10-25", "end_date": "2026-10-25"},
+        {"start_date": "2026-10-18", "end_date": "2026-10-24"},
+    ]
+    assert "2026-10-24" in empty_out
+    assert empty_ctx.actions.skip_summarization is True
+
+    # 4. Empty day in a multi-tool turn does NOT abort the turn with skip_summarization.
+    multi_ctx = runner.ctx()
+    multi_ctx.agent_name = "coaching_agent"
+    multi_ctx.session.events = [
+        Event(
+            invocation_id=multi_ctx.invocation_id,
+            author="coaching_agent",
+            content=types.Content(
+                role="model",
+                parts=[
+                    types.Part(function_call=types.FunctionCall(id="c1", name="get_schedule", args={})),
+                    types.Part(function_call=types.FunctionCall(id="c2", name="analyze_workout", args={})),
+                ],
+            ),
+        )
+    ]
+    multi_out = asyncio.run(analyze_workout(multi_ctx, date_str="2026-10-25"))
+    assert multi_out == empty_out
+    assert multi_ctx.actions.skip_summarization is not True
+    assert multi_ctx.reply_text() is None
+
+
+def test_analyze_workout_multi_tool_turn_suppresses_banner_and_invalidates_stale_projection(runner, monkeypatch):
+    from typing import AsyncGenerator
+
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_request import LlmRequest
+    from google.adk.models.llm_response import LlmResponse
+    from google.adk.runners import InMemoryRunner
+    from google.genai import types
+
+    from running_coach.agent import app
+    from running_coach.coach.coaching.coaching_agent import coaching_agent
+    from running_coach.coach.model_config import SKILL_PROTOCOL_START
+    from running_coach.shared.goal_plan import active_race_goal, goal_key
+    from running_coach.shared.goal_projection.projection_cache import RACE_PROJECTION_SCHEMA_VERSION
+    from running_coach.shared.session_state import (
+        AUTH_EMAIL_STATE_KEY,
+        SCHEDULE_DATA_STATE_KEY,
+        WORKOUT_REPORT_STATE_KEY,
+    )
+    from running_coach.tests.fakes import EMAIL, PLAN_PROFILE, TODAY
+
+    active_goal, _, _ = active_race_goal(PLAN_PROFILE, TODAY)
+    runner.race_projection_cache["cyrille_visser"] = {
+        "version": RACE_PROJECTION_SCHEMA_VERSION,
+        "goal_key": goal_key(active_goal),
+        "as_of_date": "2026-10-27",
+        "projection": {"status": "ready", "sessions_audit": [{"workout_id": "other"}]},
+    }
+
+    class ParallelLookupLlm(BaseLlm):
+        requests: list = []
+
+        async def generate_content_async(
+            self, llm_request: LlmRequest, stream: bool = False
+        ) -> AsyncGenerator[LlmResponse, None]:
+            self.requests.append(llm_request.model_copy(deep=True))
+            if len(self.requests) == 1:
+                yield LlmResponse(content=types.Content(role="model", parts=[
+                    types.Part(function_call=types.FunctionCall(
+                        id="c-sched", name="get_schedule", args={"start_date": "2026-10-28"}
+                    )),
+                    types.Part(function_call=types.FunctionCall(
+                        id="c-aw", name="analyze_workout", args={"query": "5K Race", "sport": "run"}
+                    )),
+                ]))
+                return
+            yield LlmResponse(content=types.Content(role="model", parts=[
+                types.Part(text="Run tomorrow controlled.")
+            ]))
+
+    llm = ParallelLookupLlm(model="fake")
+    llm.requests = []
+    monkeypatch.setattr(coaching_agent, "model", llm)
+
+    async def run_turn():
+        r = InMemoryRunner(app=app)
+        session = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
+        async for _ in r.run_async(
+            user_id="web_runner",
+            session_id=session.id,
+            state_delta={AUTH_EMAIL_STATE_KEY: EMAIL},
+            new_message=types.Content(
+                role="user",
+                parts=[types.Part(text="How should I run tomorrow? Last week's 5K Race was hard.")],
+            ),
+        ):
+            pass
+        return await r.session_service.get_session(app_name="running_coach", user_id="web_runner", session_id=session.id)
+
+    runner.tp_calls.clear()
+    session = asyncio.run(run_turn())
+    assert WORKOUT_REPORT_STATE_KEY not in session.state
+    assert SCHEDULE_DATA_STATE_KEY not in session.state
+    assert len(llm.requests) == 2
+    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in llm.requests[1].contents for p in c.parts or [])
+    assert "w_race_5k" in runner.training_records
+    # No multi-month race-projection recompute; only the 1-day schedule, 14-day query, and 1-day PMC fetch.
+    workout_ranges = sorted(
+        (kw["start_date"], kw["end_date"]) for n, kw in runner.tp_calls if n == "tp_get_workouts"
+    )
+    assert workout_ranges == [("2026-10-13", "2026-10-27"), ("2026-10-28", "2026-10-28")]
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_fitness"] == [
+        {"start_date": "2026-10-20", "end_date": "2026-10-20"}
+    ]
+    # Stale same-day projection missing w_race_5k is invalidated for lazy refresh.
+    assert "cyrille_visser" not in runner.race_projection_cache
+
+    # A prior-day cached projection is left untouched (neither recomputed nor deleted) on a multi-tool turn.
+    prior_doc = {
+        "version": RACE_PROJECTION_SCHEMA_VERSION,
+        "goal_key": goal_key(active_goal),
+        "as_of_date": "2026-10-26",
+        "projection": {"status": "ready", "sessions_audit": [{"workout_id": "other"}]},
+    }
+    runner.race_projection_cache["cyrille_visser"] = dict(prior_doc)
+    llm.requests = []
+    asyncio.run(run_turn())
+    assert runner.race_projection_cache["cyrille_visser"] == prior_doc
+
+
+def test_analyze_workout_standalone_race_projection_skips_when_already_included_or_old(runner):
+    from running_coach.tests.fakes import CANOVA
+
+    # 1. Empty cache -> standalone quality/race workout computes & caches the projection.
+    ctx1 = runner.ctx()
+    asyncio.run(analyze_workout(ctx1, date_str="2026-10-20"))
+    assert ctx1.state["workout_report_data"]["workout_id"] == "w_race_5k"
+    cached = runner.race_projection_cache.get("cyrille_visser")
+    assert cached is not None
+    assert cached["trigger_workout"]["workout_id"] == "w_race_5k"
+    assert any(s["workout_id"] == "w_race_5k" for s in cached["projection"]["sessions_audit"])
+
+    # 2. Re-analyzing a workout already in sessions_audit skips the projection refresh & keeps trigger_workout.
+    sentinel = {"workout_id": "w_newer", "date": "2026-10-27", "title": "Newer Threshold", "quality_km": 4.0}
+    runner.race_projection_cache["cyrille_visser"]["trigger_workout"] = sentinel
+    runner.tp_calls.clear()
+    ctx2 = runner.ctx()
+    asyncio.run(analyze_workout(ctx2, date_str="2026-10-20"))
+    assert ctx2.state["workout_report_data"]["workout_id"] == "w_race_5k"
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-10-20", "end_date": "2026-10-20"}
+    ]
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_fitness"] == [
+        {"start_date": "2026-10-20", "end_date": "2026-10-20"}
+    ]
+    assert runner.race_projection_cache["cyrille_visser"]["trigger_workout"] == sentinel
+
+    # 3. Workout older than required_history_start skips recompute even when cache is empty.
+    runner.race_projection_cache.clear()
+    runner.workouts.append({
+        "id": "w_old_race",
+        "date": "2026-05-01",
+        "start_time": "2026-05-01T09:00:00",
+        "title": "Spring 5K Race",
+        "sport": "Run",
+        "type": "completed",
+        "distance_actual_km": sum(lap["TotalDistance"] for lap in CANOVA["laps"]),
+        "duration_actual": 0.35,
+        "tss_actual": 80.0,
+    })
+    runner.tp_calls.clear()
+    asyncio.run(analyze_workout(runner.ctx(), workout_id="w_old_race"))
+    assert "cyrille_visser" not in runner.race_projection_cache
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == []
+
+
 
 

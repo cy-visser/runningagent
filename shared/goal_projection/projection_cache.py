@@ -162,6 +162,24 @@ def build_race_projection_cache_doc(
     }
 
 
+def projection_includes_workout(cached: Any, active_goal: dict, workout_id: str) -> bool:
+    """True when `cached` is a current-version projection for `active_goal` that already includes `workout_id`."""
+    if not isinstance(cached, dict):
+        return False
+    if cached.get("version") != RACE_PROJECTION_SCHEMA_VERSION:
+        return False
+    if cached.get("goal_key") != goal_key(active_goal):
+        return False
+    proj = cached.get("projection")
+    if not isinstance(proj, dict):
+        return False
+    want = str(workout_id)
+    return any(
+        isinstance(s, dict) and str(s.get("workout_id") or "") == want
+        for s in (proj.get("sessions_audit") or [])
+    )
+
+
 async def save_projection_to_cache(
     profile: dict,
     race_projection: Optional[dict],

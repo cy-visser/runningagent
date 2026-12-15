@@ -343,3 +343,47 @@ def test_get_schedule_clamps_partial_week_header_and_keeps_completed_in_full_wee
         ("2026-12-10", False),
     ]
 
+
+def test_get_schedule_suppresses_past_only_card_when_paired_with_other_tools(runner):
+    from google.adk.events.event import Event
+
+    def ctx_with_calls(*names: str):
+        ctx = runner.ctx()
+        ctx.agent_name = "coaching_agent"
+        ctx.session.events = [
+            Event(
+                invocation_id=ctx.invocation_id,
+                author="coaching_agent",
+                content=types.Content(
+                    role="model",
+                    parts=[
+                        types.Part(function_call=types.FunctionCall(id=f"c{i}", name=name, args={}))
+                        for i, name in enumerate(names)
+                    ],
+                ),
+            )
+        ]
+        return ctx
+
+    # Standalone past-only week -> card emitted.
+    solo = ctx_with_calls("get_schedule")
+    asyncio.run(get_schedule(solo, start_date="2026-10-19", end_date="2026-10-25"))
+    assert SCHEDULE_DATA_STATE_KEY in solo.state
+
+    # Past-only week paired only with get_weather -> card still emitted.
+    with_wx = ctx_with_calls("get_schedule", "get_weather")
+    asyncio.run(get_schedule(with_wx, start_date="2026-10-19", end_date="2026-10-25"))
+    assert SCHEDULE_DATA_STATE_KEY in with_wx.state
+
+    # Past-only week paired with another get_schedule (e.g. tomorrow) or analyze_workout -> suppressed.
+    for pair in (("get_schedule", "get_schedule"), ("get_schedule", "analyze_workout")):
+        paired = ctx_with_calls(*pair)
+        out = asyncio.run(get_schedule(paired, start_date="2026-10-19", end_date="2026-10-25"))
+        assert out.startswith("### Schedule (2026-10-19 – 2026-10-25)")
+        assert SCHEDULE_DATA_STATE_KEY not in paired.state
+
+    # Current/future week paired with analyze_workout -> card still emitted.
+    upcoming = ctx_with_calls("get_schedule", "analyze_workout")
+    asyncio.run(get_schedule(upcoming, start_date="2026-10-26", end_date="2026-11-01"))
+    assert SCHEDULE_DATA_STATE_KEY in upcoming.state
+
