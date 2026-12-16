@@ -173,9 +173,9 @@ def test_workout_analysis_running_dynamics_clean_extraction_and_banner(runner, t
     channels_line = next((ln for ln in out.splitlines() if ln.startswith("Channels:")), "")
     assert "StanceTime" not in channels_line and "StepLength" not in channels_line
     # Structured execution table uses compact Form column (units in header, ditto ″ on repeated targets, cadence-only on non-work rows).
-    assert "| Step | Target | Pace (/km) | HR | Form (Cad/SL/GCT/VR) | Δ (s/km) |" in out
-    assert "| ″ |" in out
-    wu_row = next(ln for ln in out.splitlines() if ln.startswith("| Warm up |"))
+    assert "|Step|Target|Pace (/km)|HR|Form (Cad/SL/GCT/VR)|Δ (s/km)|" in out
+    assert "|″|" in out
+    wu_row = next(ln for ln in out.splitlines() if ln.startswith("|Warm up|"))
     assert "/" not in wu_row.split("|")[5]  # Warm up shows cadence only, not 4-metric SL/GCT/VR
 
     report = ctx.state["workout_report_data"]
@@ -498,6 +498,102 @@ def test_align_laps_accepts_shortened_trailing_cooldown():
     assert align_laps(steps, overshot) is None
 
 
+def test_format_structured_execution_collapses_warmup_strides_only_with_main_work():
+    from running_coach.coach.report_memory import _compact_report_text
+    from running_coach.features.workout_analysis.helpers.planned_vs_executed import format_structured_execution
+    from running_coach.shared.workout_structure import Alignment, ExecutedStep, flatten_structure
+
+    thr = {"threshold_speed": 1000.0 / 285.0, "lthr": 172}  # 4:45/km
+    stride_block = {
+        "type": "repetitionBlock",
+        "length": {"value": 2, "unit": "repetition"},
+        "steps": [
+            {"name": "Stride", "intensityClass": "active", "length": {"value": 20, "unit": "second"},
+             "targets": [{"minValue": 105, "maxValue": 115}]},
+            {"name": "Jog", "intensityClass": "rest", "length": {"value": 40, "unit": "second"},
+             "targets": [{"minValue": 75, "maxValue": 80}]},
+        ],
+    }
+    wu = {"type": "step", "length": {"value": 1, "unit": "repetition"},
+          "steps": [{"name": "Warm up", "intensityClass": "warmUp", "length": {"value": 600, "unit": "second"}}]}
+    cd = {"type": "step", "length": {"value": 1, "unit": "repetition"},
+          "steps": [{"name": "Cool down", "intensityClass": "coolDown", "length": {"value": 600, "unit": "second"}}]}
+    main_block = {
+        "type": "repetitionBlock",
+        "length": {"value": 2, "unit": "repetition"},
+        "steps": [
+            {"name": "VO2max", "intensityClass": "active", "length": {"value": 800, "unit": "meter"},
+             "targets": [{"minValue": 111, "maxValue": 113}]},
+            {"name": "Walk", "intensityClass": "rest", "length": {"value": 120, "unit": "second"}},
+        ],
+    }
+
+    def _ex(step, dur_s, dist_km, pace_s, hr=150):
+        return ExecutedStep(
+            step=step, laps=[], start=0.0, end=float(dur_s), dur_s=dur_s, dist_km=dist_km,
+            pace_s=pace_s, hr_avg=hr, hr_max=hr + 8, power=None, cadence=180,
+        )
+
+    # 1. Interval workout: warm-up stride/jog rows collapse, main work + walk rows stay, summary keeps target & actual range.
+    iv_struct = {"primaryIntensityMetric": "percentOfThresholdPace", "structure": [wu, stride_block, main_block, cd]}
+    iv_steps = flatten_structure(iv_struct)
+    iv_execs = [
+        _ex(iv_steps[0], 600, 1.67, 360, 128),
+        _ex(iv_steps[1], 20, 0.08, 250, 142),
+        _ex(iv_steps[2], 40, 0.11, 365, 140),
+        _ex(iv_steps[3], 20, 0.08, 265, 145),
+        _ex(iv_steps[4], 40, 0.11, 370, 141),
+        _ex(iv_steps[5], 204, 0.8, 255, 162),
+        _ex(iv_steps[6], 120, 0.18, 660, 142),
+        _ex(iv_steps[7], 202, 0.8, 253, 166),
+        _ex(iv_steps[8], 120, 0.18, 660, 145),
+        _ex(iv_steps[9], 600, 1.67, 360, 148),
+    ]
+    out = format_structured_execution(iv_struct, [], thr, None, "Run", Alignment(steps=iv_execs, extra_laps=[]))
+    assert "|Stride 1/2|" not in out and "|Jog 1/2|" not in out
+    assert "|VO2max 1/2|" in out and "|VO2max 2/2|" in out and "|Walk 1/2|" in out and "|Walk 2/2|" in out
+    assert "Stride: target 4:08–4:31/km, actual 4:10–4:25/km, spread 15s" in out
+    # Tight-pipe rows still start with `|` so report_memory strips them on compaction.
+    compacted = _compact_report_text("analyze_workout", out)
+    assert "|VO2max 1/2|" not in compacted and "|Step|" not in compacted
+
+    # 2. Truncated step inside the stride block prevents collapsing that stride block.
+    short_execs = list(iv_execs)
+    short_execs[2] = _ex(iv_steps[2], 5, 0.01, 365, 140)
+    out_short = format_structured_execution(iv_struct, [], thr, None, "Run", Alignment(steps=short_execs, extra_laps=[]))
+    assert "|Stride 1/2|" in out_short and "|Jog 1/2|" in out_short
+
+    # 3. Easy run + strides (no main quality block) keeps stride rows visible.
+    easy_step = {"type": "step", "length": {"value": 1, "unit": "repetition"},
+                 "steps": [{"name": "Easy", "intensityClass": "active", "length": {"value": 8000, "unit": "meter"},
+                            "targets": [{"minValue": 75, "maxValue": 80}]}]}
+    easy_struct = {"primaryIntensityMetric": "percentOfThresholdPace", "structure": [easy_step, stride_block]}
+    easy_steps = flatten_structure(easy_struct)
+    easy_execs = [
+        _ex(easy_steps[0], 2880, 8.0, 360, 132),
+        _ex(easy_steps[1], 20, 0.08, 250, 142),
+        _ex(easy_steps[2], 40, 0.11, 365, 140),
+        _ex(easy_steps[3], 20, 0.08, 260, 144),
+        _ex(easy_steps[4], 40, 0.11, 365, 141),
+    ]
+    out_easy = format_structured_execution(easy_struct, [], thr, None, "Run", Alignment(steps=easy_execs, extra_laps=[]))
+    assert "|Stride 1/2|" in out_easy and "|Jog 1/2|" in out_easy
+
+    # 4. Pure WU + strides + CD session (no other active block) keeps stride rows visible.
+    pure_struct = {"primaryIntensityMetric": "percentOfThresholdPace", "structure": [wu, stride_block, cd]}
+    pure_steps = flatten_structure(pure_struct)
+    pure_execs = [
+        _ex(pure_steps[0], 600, 1.67, 360, 128),
+        _ex(pure_steps[1], 20, 0.08, 250, 142),
+        _ex(pure_steps[2], 40, 0.11, 365, 140),
+        _ex(pure_steps[3], 20, 0.08, 260, 144),
+        _ex(pure_steps[4], 40, 0.11, 365, 141),
+        _ex(pure_steps[5], 600, 1.67, 360, 140),
+    ]
+    out_pure = format_structured_execution(pure_struct, [], thr, None, "Run", Alignment(steps=pure_execs, extra_laps=[]))
+    assert "|Stride 1/2|" in out_pure
+
+
 def test_format_workout_analysis_compact_unaligned_laps_table():
     from running_coach.features.workout_analysis.helpers.workout_summary_text import format_workout_analysis
 
@@ -699,12 +795,13 @@ def test_analyze_workout_lazy_lookback_uses_single_day_and_cache(runner):
 
     from running_coach.features.schedule_lookup.get_schedule_tool import get_schedule
 
-    # 1. Uncached day with a completed workout fetches ONLY that single day (not 8 days).
+    # 1. Uncached day with a completed workout fetches prior day + target day in ONE call (not 8 days).
     runner.tp_calls.clear()
-    asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-22", sport="bike"))
+    bike_out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-22", sport="bike"))
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
-        {"start_date": "2026-10-22", "end_date": "2026-10-22"}
+        {"start_date": "2026-10-21", "end_date": "2026-10-22"}
     ]
+    assert "**Prior-day training (2026-10-21, Wed):** No completed sessions." in bike_out
 
     # 2. Already-cached week -> 0 tp_get_workouts calls when analyzing a day inside it.
     cached_ctx = runner.ctx()
@@ -714,13 +811,12 @@ def test_analyze_workout_lazy_lookback_uses_single_day_and_cache(runner):
     asyncio.run(analyze_workout(cached_ctx, date_str="2026-10-22", sport="bike"))
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == []
 
-    # 3. Empty day fetches target day first, then prior 7 days; standalone sets skip_summarization.
+    # 3. Empty day after a completed prior day reuses the single 2-day fetch; standalone sets skip_summarization.
     runner.tp_calls.clear()
     empty_ctx = runner.ctx()
     empty_out = asyncio.run(analyze_workout(empty_ctx, date_str="2026-10-25"))
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
-        {"start_date": "2026-10-25", "end_date": "2026-10-25"},
-        {"start_date": "2026-10-18", "end_date": "2026-10-24"},
+        {"start_date": "2026-10-24", "end_date": "2026-10-25"},
     ]
     assert "2026-10-24" in empty_out
     assert empty_ctx.actions.skip_summarization is True
@@ -745,6 +841,16 @@ def test_analyze_workout_lazy_lookback_uses_single_day_and_cache(runner):
     assert multi_out == empty_out
     assert multi_ctx.actions.skip_summarization is not True
     assert multi_ctx.reply_text() is None
+
+    # 5. Empty day after an empty prior day falls back to d-7..d-2 without re-fetching d-1.
+    runner.workouts = [w for w in runner.workouts if w["date"] != "2026-10-24"]
+    runner.tp_calls.clear()
+    two_empty_out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-25"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-10-24", "end_date": "2026-10-25"},
+        {"start_date": "2026-10-18", "end_date": "2026-10-23"},
+    ]
+    assert "2026-10-23" in two_empty_out
 
 
 def test_analyze_workout_multi_tool_turn_suppresses_banner_and_invalidates_stale_projection(runner, monkeypatch):
@@ -867,7 +973,7 @@ def test_analyze_workout_standalone_race_projection_skips_when_already_included_
     asyncio.run(analyze_workout(ctx2, date_str="2026-10-20"))
     assert ctx2.state["workout_report_data"]["workout_id"] == "w_race_5k"
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
-        {"start_date": "2026-10-20", "end_date": "2026-10-20"}
+        {"start_date": "2026-10-19", "end_date": "2026-10-20"}
     ]
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_fitness"] == [
         {"start_date": "2026-10-20", "end_date": "2026-10-20"}
@@ -890,7 +996,157 @@ def test_analyze_workout_standalone_race_projection_skips_when_already_included_
     runner.tp_calls.clear()
     asyncio.run(analyze_workout(runner.ctx(), workout_id="w_old_race"))
     assert "cyrille_visser" not in runner.race_projection_cache
-    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == []
+    # Only the 1-day prior-training context fetch runs; no multi-month projection recompute.
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-04-30", "end_date": "2026-04-30"}
+    ]
+
+
+def test_prior_day_training_pmc_latest_sleep_headers_and_skill_guidance(runner):
+    from datetime import date
+
+    from running_coach.coach.coaching.model_callbacks import get_skill_instructions
+    from running_coach.features.workout_analysis.helpers.session_selection import (
+        format_pmc_line,
+        format_prior_training,
+    )
+    from running_coach.features.workout_analysis.helpers.workout_summary_text import format_workout_analysis
+    from running_coach.shared.health_metrics import format_recovery_metrics
+
+    # Double prior day (out of order) + uncompleted planned + DayOff/Other + wrong date.
+    sample = [
+        {
+            "id": "w_sc",
+            "date": "2026-12-15",
+            "start_time": "2026-12-15T17:21:54",
+            "title": "Heavy Machine & Unilateral S&C",
+            "type": "completed",
+            "sport": "Strength",
+            "duration_actual": 0.507169,
+            "distance_actual_km": None,
+            "tss_actual": 17.95,
+            "tss_planned": 30.0,
+            "description": "SECRET_LONG_GYM_PROTOCOL " * 40,
+        },
+        {
+            "id": "w_int",
+            "date": "2026-12-15",
+            "start_time": "2026-12-15T08:06:49",
+            "title": "Intervals 5x800m",
+            "type": "completed",
+            "sport": "Run",
+            "duration_actual": 0.915347,
+            "distance_actual_km": 9.774,
+            "tss_actual": 71.55,
+            "tss_planned": 78.0,
+            "description": "15' WU · 5x800m",
+        },
+        {
+            "id": "w_skipped",
+            "date": "2026-12-15",
+            "title": "Skipped Shakeout",
+            "type": "planned",
+            "sport": "Run",
+            "tss_planned": 25.0,
+        },
+        {"id": "w_off", "date": "2026-12-15", "title": "Rest", "type": "completed", "sport": "DayOff"},
+        {"id": "w_other", "date": "2026-12-15", "title": "Note", "type": "completed", "sport": "Other"},
+        {"id": "w_today", "date": "2026-12-16", "title": "Easy Run 8 km", "type": "completed", "sport": "Run"},
+    ]
+    assert format_prior_training(sample, date(2026, 12, 16)) == (
+        "**Prior-day training (2026-12-15, Tue):** "
+        "'Intervals 5x800m' (Run, 08:06, 9.8 km, 55 min, TSS 72); "
+        "'Heavy Machine & Unilateral S&C' (Strength, 17:21, 30 min, TSS 18) — total TSS 90"
+    )
+    # 00:00 placeholder time and missing tss_actual (no fallback to tss_planned).
+    manual = [{
+        "id": "w_m", "date": "2026-12-15", "start_time": "2026-12-15T00:00:00",
+        "title": "Core", "type": "completed", "sport": "Strength",
+        "duration_actual": 0.5, "tss_actual": None, "tss_planned": 25.0,
+    }]
+    assert format_prior_training(manual, date(2026, 12, 16)) == (
+        "**Prior-day training (2026-12-15, Tue):** 'Core' (Strength, 30 min)"
+    )
+    assert format_prior_training([], date(2026, 12, 16)) == (
+        "**Prior-day training (2026-12-15, Tue):** No completed sessions."
+    )
+    assert format_prior_training(None, date(2026, 12, 16)) == ""
+
+    # PMC line & latest-night sleep formatting.
+    assert format_pmc_line(
+        [{"date": "2026-12-16", "ctl": 45.3, "atl": 51.4, "tsb": -6.0}], date(2026, 12, 16)
+    ) == "- Load (PMC): CTL 45.3 | ATL 51.4 | TSB -6.0 (ATL:CTL 1.13)"
+    assert format_pmc_line(
+        [{"date": "2026-12-16", "ctl": 0.0, "atl": 10.0, "tsb": 4.2}], date(2026, 12, 16)
+    ) == "- Load (PMC): CTL 0.0 | ATL 10.0 | TSB +4.2"
+    assert format_pmc_line([{"date": "2026-12-15", "ctl": 45.1}], date(2026, 12, 16)) == ""
+
+    rec = format_recovery_metrics({"sleep": [8.5, 8.5, 6.25], "hrv": [40, 31], "rhr": [53, 53]})
+    assert "- Sleep: Avg 7.75 hrs/night (Latest: 6.2 hrs)" in rec
+    rec_empty = format_recovery_metrics({"sleep": [], "hrv": [], "rhr": []})
+    assert "- Sleep: Avg N/A hrs/night\n" in rec_empty
+
+    # Header always carries trailing `({sport})` for immutable run/bike rubric pinning.
+    assert format_workout_analysis({"workoutId": "1"}, title="Easy Run 8 km", sport="Run").startswith(
+        "### Workout Analysis [1] Easy Run 8 km (Run)"
+    )
+    assert format_workout_analysis({"workoutId": "2"}, title="Run after Bike", sport="Run").startswith(
+        "### Workout Analysis [2] Run after Bike (Run)"
+    )
+    assert format_workout_analysis({"workoutId": "3"}, title="Morning Bike", sport="Bike").startswith(
+        "### Workout Analysis [3] Morning Bike (Bike)"
+    )
+
+    # End-to-end: prior-day training + PMC line included; prior-day stays when include_recovery=False.
+    out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-20"))
+    assert "**Prior-day training (2026-10-19, Mon):** 'Easy Aerobic Run' (Run, 07:30, 10.0 km, 54 min, TSS 52)" in out
+    assert "- Load (PMC): CTL " in out and "TSB -4.0" in out
+    no_rec = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-20", include_recovery=False))
+    assert "**Prior-day training (2026-10-19, Mon):**" in no_rec
+    assert "Recovery context" not in no_rec and "Load (PMC)" not in no_rec
+
+    # Missing recovery metrics still surfaces standalone PMC line.
+    runner.failing_tools.add("tp_get_metrics")
+    try:
+        pmc_only = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-22", sport="bike"))
+    finally:
+        runner.failing_tools.discard("tp_get_metrics")
+    assert "**Load (PMC):** CTL " in pmc_only
+
+    # Failed tp_get_workouts on workout_id path omits prior-day line (no false rest-day claim).
+    bike_w = next(w for w in runner.workouts if w["date"] == "2026-10-22" and w["sport"] == "Bike")
+    runner.failing_tools.add("tp_get_workouts")
+    try:
+        failed_prior = asyncio.run(analyze_workout(runner.ctx(), workout_id=bike_w["id"]))
+    finally:
+        runner.failing_tools.discard("tp_get_workouts")
+    assert "### Workout Analysis" in failed_prior
+    assert "Prior-day training" not in failed_prior and "No completed sessions" not in failed_prior
+
+    # Left-edge query match (workout_date == q_start == 2026-10-13) fetches only q_start - 1 (2026-10-12).
+    runner.workouts.append({
+        "id": "w_edge_bike",
+        "date": "2026-10-13",
+        "start_time": "2026-10-13T07:00:00",
+        "title": "Edge Spin",
+        "sport": "Bike",
+        "type": "completed",
+        "distance_actual_km": 20.0,
+        "duration_actual": 0.75,
+        "tss_actual": 35.0,
+    })
+    runner.tp_calls.clear()
+    edge_out = asyncio.run(analyze_workout(runner.ctx(), query="Edge Spin", sport="bike"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-10-13", "end_date": "2026-10-27"},
+        {"start_date": "2026-10-12", "end_date": "2026-10-12"},
+    ]
+    assert "**Prior-day training (2026-10-12, Mon):** 'Easy Aerobic Run'" in edge_out
+
+    # Both run and bike SKILL.md instruct interpreting HRV dips against prior-day training.
+    for skill_name in ("workout-analysis", "bike-workout-analysis"):
+        text = get_skill_instructions(skill_name) or ""
+        assert "prior-day training" in text and "single-day HRV dip" in text
 
 
 

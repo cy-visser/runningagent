@@ -28,10 +28,10 @@ async def apply_staged_changes(tool_context: ToolContext, staged_id: Optional[st
     staged = tool_context.state.get(STAGED_CHANGES_STATE_KEY)
     if not isinstance(staged, dict) or not staged.get("changes"):
         reply(tool_context, NOTHING_STAGED_TEXT)
-        return json.dumps({"success": False, "reason": "nothing_staged"})
+        return json.dumps({"success": False, "reason": "nothing_staged"}, ensure_ascii=False, separators=(",", ":"))
     if staged_id and staged_id != staged.get("staged_id"):
         reply(tool_context, REPLACED_TEXT)
-        return json.dumps({"success": False, "reason": "replaced"})
+        return json.dumps({"success": False, "reason": "replaced"}, ensure_ascii=False, separators=(",", ":"))
 
     orig_changes = list(staged["changes"])
     results = await write_changes_throttled(tool_context, orig_changes, sleep=_sleep)
@@ -49,7 +49,7 @@ async def apply_staged_changes(tool_context: ToolContext, staged_id: Optional[st
     if any(r.get("ok") for r in results):
         tool_context.state[PLAN_CONTEXT_STATE_KEY] = None
     reply(tool_context, confirmation_text(results))
-    return json.dumps(compact_applied_payload(results, len(remaining)))
+    return json.dumps(compact_applied_payload(results, len(remaining)), ensure_ascii=False, separators=(",", ":"))
 
 
 apply_staged_changes_tool = FunctionTool(apply_staged_changes)

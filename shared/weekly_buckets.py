@@ -16,8 +16,32 @@ _PLAN_CODE_LINE_RE = re.compile(r"^plan\s+code\s*:", re.IGNORECASE)
 _WU_STRIDES_RE = re.compile(r"^\d+'\s*WU\s*·\s*(\d+)×\s*\(\d+[\"'s]?\s*@\s*[^)]+\)\s*·\s*", re.IGNORECASE)
 _WU_ONLY_RE = re.compile(r"^\d+'\s*WU\s*·\s*", re.IGNORECASE)
 _CD_SUFFIX_RE = re.compile(r"\s*·\s*\d+'\s*CD$", re.IGNORECASE)
-_EASY_Z2_RE = re.compile(r"^(?:\d+(?:\.\d+)?\s*k(?:m)?\s+)?easy\s+(?:recovery\s+)?run\s+in\s+zone\s+\d+\s*\(([^)]+)\)\.?$", re.IGNORECASE)
-_EASY_AEROBIC_RE = re.compile(r"^easy\s+aerobic\s+run(?:,\s*keep\s+(HR\s*<\s*\d+\s*bpm))?\.?$", re.IGNORECASE)
+_EASY_Z2_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?\s*k(?:m)?\s+)?easy\s+(?:(?:z[12](?:/z?[12])?|aerobic|recovery)\s+)*run"
+    r"(?:\s+in\s+zone\s+\d+)?\s*\(([^)]+)\)\.?$",
+    re.IGNORECASE,
+)
+_GENERIC_EASY_PROSE_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?\s*k(?:m)?\s+)?(?:zone\s+[12]\s+)?easy\s+"
+    r"(?:(?:z[12](?:/z?[12])?|aerobic|recovery|long|shakeout)\s+)*run\b",
+    re.IGNORECASE,
+)
+_EASY_KEEP_DETAIL_RE = re.compile(
+    r"\d:\d{2}|\d+\s*[x×]\s*\d+|·|@|\b(?:stride\w*|rpe|watts?|ftp)\b",
+    re.IGNORECASE,
+)
+_HR_CAP_RE = re.compile(
+    r"(?:\bHR\s*(?:<|<=|≤|under|below)\s*|heart\s+rate\s+(?:strictly\s+)?(?:<|<=|≤|under|below)\s*)"
+    r"(\d{2,3})(?:\s*bpm)?\b",
+    re.IGNORECASE,
+)
+_HR_ONLY_RE = re.compile(r"^HR\s*<\s*(\d{2,3})(?:\s*bpm)?$", re.IGNORECASE)
+_ANY_BPM_RE = re.compile(r"\b\d{2,3}\s*bpm\b", re.IGNORECASE)
+_EASY_STRIDES_ONLY_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?\s*k(?:m)?\s+)?easy\s+(?:aerobic\s+)?run\s+(?:with|\+)\s+strides\.?$",
+    re.IGNORECASE,
+)
+_DEDUP_MIN_CHARS = 30
 _DIST_PACE_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*km\s*@\s*(.+)$", re.IGNORECASE)
 _WORD_RE = re.compile(r"[a-z0-9]+", re.IGNORECASE)
 
@@ -60,8 +84,11 @@ def compact_prescription(description: Any) -> Optional[str]:
     chosen = _CD_SUFFIX_RE.sub("", chosen).strip()
     if m := _EASY_Z2_RE.match(chosen):
         chosen = re.sub(r"\bpace\s+", "", m.group(1), flags=re.IGNORECASE).strip()
-    elif m := _EASY_AEROBIC_RE.match(chosen):
-        chosen = m.group(1).strip() if m.group(1) else ""
+    elif _GENERIC_EASY_PROSE_RE.match(chosen) and not _EASY_KEEP_DETAIL_RE.search(chosen):
+        if hr := _HR_CAP_RE.search(chosen):
+            chosen = f"HR <{hr.group(1)} bpm"
+        elif not _ANY_BPM_RE.search(chosen):
+            chosen = ""
     if not chosen:
         return None
     return chosen if len(chosen) <= PRESCRIPTION_MAX_CHARS else chosen[: PRESCRIPTION_MAX_CHARS - 1].rstrip() + "…"
@@ -205,6 +232,10 @@ def _redundant_title_prescription(title: str, prescription: str) -> bool:
     """True when `prescription` echoes `title` without adding numbers, paces, exercises, or cues."""
     if prescription.casefold() == title.strip().casefold():
         return True
+    if (m := _HR_ONLY_RE.match(prescription)) and re.search(rf"<\s*{m.group(1)}\b", title):
+        return True
+    if _EASY_STRIDES_ONLY_RE.match(prescription) and "stride" in title.lower():
+        return True
     if any(ch.isdigit() for ch in prescription):
         return False
     title_words = set(_WORD_RE.findall(title.lower()))
@@ -219,6 +250,7 @@ def _format_session_item(
     *,
     show_prescriptions: bool = False,
     force_planned_ids: bool = False,
+    seen_prescriptions: Optional[set[tuple[str, str]]] = None,
 ) -> str:
     sport_raw = (item.get("sport") or "Run").strip()
     sport = _sport_label(sport_raw)
@@ -244,6 +276,12 @@ def _format_session_item(
             prescription = m.group(2).strip()
         if _redundant_title_prescription(title, prescription):
             prescription = ""
+        elif seen_prescriptions is not None and len(prescription) >= _DEDUP_MIN_CHARS:
+            key = (title.strip().casefold(), prescription)
+            if key in seen_prescriptions:
+                prescription = "same"
+            else:
+                seen_prescriptions.add(key)
     presc_str = f" ({prescription})" if prescription else ""
     prefix = f"{sport}{time_str} " if (sport != "Run" or time_str) else ""
     return f"{prefix}'{title}'{metric}{presc_str}{id_str}"
@@ -254,6 +292,7 @@ def format_week_sessions(
     *,
     show_prescriptions: bool = False,
     force_planned_ids: bool = False,
+    seen_prescriptions: Optional[set[tuple[str, str]]] = None,
 ) -> str:
     """Formats a week's sessions grouped chronologically by weekday (`Tue: ... | Wed/Thu: ...`)."""
     if not items:
@@ -269,10 +308,10 @@ def format_week_sessions(
     for s in ordered:
         by_day.setdefault(s["date"], []).append(s)
 
-    groups: list[tuple[list[date], str, bool]] = []
+    groups: list[tuple[list[date], str, str, bool]] = []
     for day, day_items in by_day.items():
         multi_day = len(day_items) >= 2
-        rendered = "; ".join(
+        raw_rendered = "; ".join(
             _format_session_item(
                 s,
                 multi_day,
@@ -282,20 +321,35 @@ def format_week_sessions(
             )
             for s in day_items
         )
-        mergeable = not multi_day and "[" not in rendered
+        mergeable = not multi_day and "[" not in raw_rendered
         if (
             mergeable
             and groups
-            and groups[-1][2]
-            and groups[-1][1] == rendered
+            and groups[-1][3]
+            and groups[-1][2] == raw_rendered
             and (day - groups[-1][0][-1]).days == 1
         ):
             groups[-1][0].append(day)
         else:
-            groups.append(([day], rendered, mergeable))
+            rendered = (
+                "; ".join(
+                    _format_session_item(
+                        s,
+                        multi_day,
+                        dup_sport_days,
+                        show_prescriptions=show_prescriptions,
+                        force_planned_ids=force_planned_ids,
+                        seen_prescriptions=seen_prescriptions,
+                    )
+                    for s in day_items
+                )
+                if seen_prescriptions is not None
+                else raw_rendered
+            )
+            groups.append(([day], rendered, raw_rendered, mergeable))
 
     day_parts = []
-    for days, rendered, _ in groups:
+    for days, rendered, _, _ in groups:
         if len(days) == 1:
             label = days[0].strftime("%a")
         elif len(days) == 2:

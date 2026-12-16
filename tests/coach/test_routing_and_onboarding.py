@@ -2,6 +2,8 @@
 
 import asyncio
 
+import pytest
+
 from running_coach.coach.onboarding import profile_creation
 from running_coach.coach.onboarding.onboarding_agent import OnboardingAnswers
 from running_coach.coach import profile_router
@@ -128,3 +130,51 @@ def test_onboarding_stores_training_times_and_drops_the_legacy_strength_text():
     assert (again["run_time_of_day"], again["strength_time_of_day"]) == ("afternoon", "evening")
     prefill = profile_creation.onboarding_prefill(merged)
     assert prefill["run_time_of_day"] == "morning" and "cross_training_strength" not in prefill
+
+
+def test_dev_runner_email_is_local_only_and_never_masks_missing_runner_cookie(monkeypatch):
+    from running_coach.integrations import config
+    from running_coach.integrations.trainingpeaks import credentials
+
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.delenv("APP_URL", raising=False)
+    monkeypatch.setenv("DEV_RUNNER_EMAIL", "  Dev@Example.com ")
+    assert config.dev_runner_email() == "dev@example.com"
+
+    monkeypatch.setenv("K_SERVICE", "running-coach")
+    assert config.dev_runner_email() is None
+
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    monkeypatch.setenv("APP_URL", "https://reasoning-engine.example.run.app")
+    assert config.dev_runner_email() is None
+
+    monkeypatch.delenv("APP_URL", raising=False)
+    runner_calls: list[str] = []
+    email_calls: list[str] = []
+
+    async def fake_get_runner_cookie(runner_id: str) -> str | None:
+        runner_calls.append(runner_id)
+        return None
+
+    async def fake_get_cookie_for_email(email: str) -> str | None:
+        email_calls.append(email)
+        return "dev-cookie"
+
+    monkeypatch.setattr(credentials, "get_runner_tp_cookie", fake_get_runner_cookie)
+    monkeypatch.setattr(credentials, "get_tp_cookie_for_email", fake_get_cookie_for_email)
+
+    # Known runner missing a cookie must NOT fall back to DEV_RUNNER_EMAIL's cookie.
+    known_state = {"user_profile": {"firstname": "Jane", "lastname": "Doe", "email": "jane@x.com"}}
+    with pytest.raises(credentials.TrainingPeaksNotConnected):
+        asyncio.run(credentials.resolve_tp_cookie(known_state))
+    assert runner_calls == ["jane_doe"]
+    assert email_calls == []
+
+    # Absent runner_id still resolves via DEV_RUNNER_EMAIL locally, and fails closed on Cloud Run.
+    assert asyncio.run(credentials.resolve_tp_cookie({})) == "dev-cookie"
+    assert email_calls == ["dev@example.com"]
+
+    monkeypatch.setenv("K_SERVICE", "running-coach")
+    with pytest.raises(credentials.TrainingPeaksNotConnected):
+        asyncio.run(credentials.resolve_tp_cookie({}))
+    assert email_calls == ["dev@example.com"]

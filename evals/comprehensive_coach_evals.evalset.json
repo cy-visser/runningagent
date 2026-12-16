@@ -8,7 +8,7 @@
           "lastname": "Runner",
           "timeline": "2026-11-15",
           "training_goal": "Sub-3:30 Marathon",
-          "location": "Amsterdam"
+          "location": "Portland, OR"
         }
       },
       "app_name": "running_coach",
@@ -145,7 +145,7 @@
           "firstname": "Alex",
           "lastname": "Runner",
           "timeline": "2026-08-01",
-          "training_goal": "Berlin Marathon"
+          "training_goal": "City Marathon"
         }
       },
       "app_name": "running_coach",
@@ -153,14 +153,14 @@
     },
     "data": [
       {
-        "query": "I finished the Berlin Marathon last week! I want to start training for a 10K race in November.",
+        "query": "I finished the City Marathon last week! I want to start training for a 10K race in November.",
         "expected_tool_use": [
           {
             "tool_name": "request_new_goal",
             "tool_input": {}
           }
         ],
-        "reference": "Congratulations on finishing the Berlin Marathon! That is a huge accomplishment. Let's transition into setting up your new 10K goal and target race date."
+        "reference": "Congratulations on finishing the City Marathon! That is a huge accomplishment. Let's transition into setting up your new 10K goal and target race date."
       }
     ]
   },
@@ -171,13 +171,13 @@
         "user_profile": {
           "firstname": "Alex",
           "lastname": "Runner",
-          "location": "Amsterdam",
+          "location": "Portland, OR",
           "goal_type": "plan",
           "north_star": {
             "goal": "Sub-3:15 Marathon",
-            "race_name": "London Marathon 2028",
+            "race_name": "Spring City Marathon 2028",
             "start_date": null,
-            "race_date": "2028-04-23"
+            "race_date": "2028-04-16"
           },
           "sub_goals": [
             {
@@ -212,7 +212,7 @@
             }
           }
         ],
-        "reference": "Congratulations on your 5K race! Your finish time maps to a marathon equivalent for London, which shows how far you have progressed toward sub-3:15 and what gap remains. I saved the result to your goal plan. Your next block is the sub-43 10K starting on 2026-11-02."
+        "reference": "Congratulations on your 5K race! Your finish time maps to a marathon equivalent for your spring marathon, which shows how far you have progressed toward sub-3:15 and what gap remains. I saved the result to your goal plan. Your next block is the sub-43 10K starting on 2026-11-02."
       }
     ]
   },
@@ -253,13 +253,13 @@
         "user_profile": {
           "firstname": "Alex",
           "lastname": "Runner",
-          "location": "Amsterdam",
+          "location": "Portland, OR",
           "goal_type": "plan",
           "north_star": {
             "goal": "Sub-3:20 Marathon",
-            "race_name": "London Marathon 2028",
+            "race_name": "Spring City Marathon 2028",
             "start_date": null,
-            "race_date": "2028-04-23"
+            "race_date": "2028-04-16"
           },
           "sub_goals": [
             {
@@ -284,7 +284,134 @@
             "tool_input": {}
           }
         ],
-        "reference": "I audited your 5K block on two levels: the Sub-21 5K and your Sub-3:20 London Marathon north star. Neither long runs nor weekly volume use fixed generic caps: starting from your 12-week volume and long-run history, I judge each week's km and ramp by whether you can recover to hit 5K quality sessions sharply while maintaining and building aerobic durability toward the marathon north star. Sub goal: keep the quality sessions >= 48 h apart and protect taper freshness. North star: progress Sunday long runs gradually from recent history (stepping back on recovery and taper weeks) and sustain proven easy aerobic volume so CTL builds steadily toward the north-star range."
+        "reference": "I audited your 5K block on two levels: the Sub-21 5K and your Sub-3:20 Spring City Marathon north star. Neither long runs nor weekly volume use fixed generic caps: starting from your 12-week volume and long-run history, I judge each week's km and ramp by whether you can recover to hit 5K quality sessions sharply while maintaining and building aerobic durability toward the marathon north star. Sub goal: keep the quality sessions >= 48 h apart and protect taper freshness. North star: progress Sunday long runs gradually from recent history (stepping back on recovery and taper weeks) and sustain proven easy aerobic volume so CTL builds steadily toward the north-star range."
+      }
+    ]
+  },
+  {
+    "name": "interval_walk_break_recovery_followup",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "location": "Portland, OR",
+          "timeline": "2027-02-07",
+          "training_goal": "Sub-21 5K"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "How should I run tomorrows session. Last week 6x600m was hard",
+        "expected_tool_use": [
+          {
+            "tool_name": "get_schedule",
+            "tool_input": {}
+          },
+          {
+            "tool_name": "analyze_workout",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Review tomorrow's planned session alongside last week's 6x600m and give concrete pace and recovery guidance."
+      },
+      {
+        "query": "Is a 2 min walk not too much?",
+        "expected_tool_use": [],
+        "reference": "Answer directly without extra tool calls: explain when a 2-minute walk recovery is appropriate on VO2max/5K-pace reps (protecting rep quality and calf/tendon load early in a block) and when to tighten it or transition to a light jog later."
+      },
+      {
+        "query": "The walking breaks are fine right?",
+        "expected_tool_use": [],
+        "reference": "Give a concise, consistent confirmation without re-fetching data, noting the objective cue (rep quality, HR recovery, and moving to shorter rest or jogging once reps feel controlled)."
+      }
+    ]
+  },
+  {
+    "name": "sub_21_goal_realism_followup",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "location": "Portland, OR",
+          "timeline": "2027-02-07",
+          "training_goal": "Sub-21 5K"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "Analyze today's run",
+        "expected_tool_use": [
+          {
+            "tool_name": "analyze_workout",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Provide a verdict-first analysis of today's completed interval session using actual splits, heart rate, and planned targets."
+      },
+      {
+        "query": "This Friday I have a threshold run, is the pace correct?",
+        "expected_tool_use": [
+          {
+            "tool_name": "get_schedule",
+            "tool_input": {}
+          },
+          {
+            "tool_name": "analyze_workout",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Compare Friday's planned threshold run against last week's completed threshold run and advise on the target pace."
+      },
+      {
+        "query": "Based on last week's threshold and this week interval, is a sub 21 doable on Feb 7th",
+        "expected_tool_use": [],
+        "reference": "Give an honest, evidence-grounded verdict on whether sub-21 (4:12/km) is realistic by Feb 7th using the two workouts already in context, naming the main gap to close and key benchmark sessions ahead."
+      }
+    ]
+  },
+  {
+    "name": "repeated_threshold_and_lt_pace_pushback",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "location": "Portland, OR",
+          "timeline": "2027-02-07",
+          "training_goal": "Sub-21 5K"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "Audit my planned block from 2026-12-14 until my race on 2027-02-07 (Sub-21 5K).",
+        "expected_tool_use": [
+          {
+            "tool_name": "fetch_plan_audit_data",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Audit the planned 5K block through 2027-02-07 with a verdict-first summary of volume, quality-session progression, and pace targets."
+      },
+      {
+        "query": "Starting last week of Dec I run 3 Fridays in a row a 3x 2k threshold? Is this smart?",
+        "expected_tool_use": [],
+        "reference": "Evaluate the three consecutive 3x2 km threshold Fridays from the already-fetched audit, explaining when repeating a staple workout works versus when to progress volume, recovery, or pace."
+      },
+      {
+        "query": "Questions is though, wont I be able to hit current LT paces somewhere 3rd week of January?",
+        "expected_tool_use": [],
+        "reference": "Respond constructively without caving: explain that training paces should follow demonstrated fitness rather than projected January fitness, and describe the concrete checkpoint (HR and effort) to earn faster LT paces later in the block."
       }
     ]
   }

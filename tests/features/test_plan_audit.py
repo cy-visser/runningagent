@@ -233,3 +233,27 @@ def test_plan_audit_surfaces_workout_prescriptions_for_single_pass_evaluation(ru
     )
 
 
+def test_plan_audit_dedups_repeated_prescriptions_across_weeks_without_mutating_ui(runner):
+    sc_desc = 'Main: Goblet squat 3x12 · Push-up 3x10 · Single-leg RDL 3x10/leg · Plank 3x40"'
+    runner.workouts.extend([
+        {
+            "id": "w_sc_wk1", "date": "2027-01-12", "sport": "Strength", "title": "Strength: full body",
+            "type": "planned", "duration_planned": 0.5, "tss_planned": 21.0, "description": sc_desc,
+        },
+        {
+            "id": "w_sc_wk2", "date": "2027-01-19", "sport": "Strength", "title": "Strength: full body",
+            "type": "planned", "duration_planned": 0.5, "tss_planned": 21.0, "description": sc_desc,
+        },
+    ])
+    ctx = runner.ctx()
+    out = asyncio.run(fetch_plan_audit_data(ctx, start_date="2027-01-11", end_date="2027-01-24"))
+    body = sc_desc.removeprefix("Main: ")
+    assert out.count(body) == 1
+    assert "Str 'Strength: full body' 30' (same)" in out
+    wk2_sc = next(
+        s for s in ctx.state["audit_report_data"]["weeks"][1]["sessions"]
+        if s["title"] == "Strength: full body"
+    )
+    assert wk2_sc["description"] == sc_desc
+
+

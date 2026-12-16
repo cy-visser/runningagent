@@ -80,13 +80,14 @@ def format_recovery_metrics(metrics_data: Optional[dict]) -> str:
     rhr_clean = metrics_data.get("rhr", [])
 
     sleep_avg = round(sum(sleep_hours) / len(sleep_hours), 2) if sleep_hours else "N/A"
+    sleep_latest = f" (Latest: {round(sleep_hours[-1], 1)} hrs)" if sleep_hours else ""
     hrv_trend = ", ".join(str(h) for h in hrv_clean[-5:]) if hrv_clean else "N/A"
     hrv_latest = hrv_clean[-1] if hrv_clean else "N/A"
     rhr_trend = ", ".join(str(r) for r in rhr_clean[-5:]) if rhr_clean else "N/A"
     rhr_latest = rhr_clean[-1] if rhr_clean else "N/A"
 
     return (
-        f"- Sleep: Avg {sleep_avg} hrs/night\n"
+        f"- Sleep: Avg {sleep_avg} hrs/night{sleep_latest}\n"
         f"- HRV Trend: [{hrv_trend}] (Latest: {hrv_latest} ms)\n"
         f"- RHR Trend: [{rhr_trend}] (Latest: {rhr_latest} bpm)"
     )

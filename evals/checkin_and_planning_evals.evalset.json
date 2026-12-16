@@ -106,5 +106,258 @@
         "reference": "I have added a travel note to your calendar for this Saturday noting morning flight travel so your schedule reflects reduced availability."
       }
     ]
+  },
+  {
+    "name": "block_audit_then_stage_recommendations",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "location": "Portland, OR",
+          "goal_type": "plan",
+          "north_star": {
+            "goal": "Sub-3:20 Marathon",
+            "race_name": "Spring City Marathon",
+            "start_date": "2027-11-01",
+            "race_date": "2028-04-16",
+            "planned": false
+          },
+          "sub_goals": [
+            {
+              "goal": "Sub-21 5K",
+              "race_name": "Winter 5K",
+              "start_date": "2026-11-30",
+              "race_date": "2027-02-07",
+              "planned": true
+            }
+          ]
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "Audit my planned block from 2026-12-14 until my race on 2027-02-07 (Sub-21 5K).",
+        "expected_tool_use": [
+          {
+            "tool_name": "fetch_plan_audit_data",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Lead with a clear verdict on the Sub-21 5K block through 2027-02-07, highlight the highest-impact volume, pacing, spacing, and taper adjustments grounded in the fetched schedule, and offer to stage the recommended edits."
+      },
+      {
+        "query": "stage the recommendations",
+        "expected_tool_use": [
+          {
+            "tool_name": "stage_workout_changes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Stage the exact recommended workout edits in a single valid stage_workout_changes call without applying them, and prompt the runner to review and press Update TrainingPeaks."
+      }
+    ]
+  },
+  {
+    "name": "focused_threshold_interval_audit_then_schedule",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "location": "Portland, OR",
+          "timeline": "2027-02-07",
+          "training_goal": "Sub-21 5K"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "Audit from now until Feb 7th. Focus on the thresholds and intervals. Is my training plan spot on? Does it set me up for a sub 21?",
+        "expected_tool_use": [
+          {
+            "tool_name": "fetch_plan_audit_data",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Deliver a verdict-first audit focused on the threshold and interval progression, paces, recoveries, and taper into Feb 7th, stating clearly whether it supports a sub-21 5K and listing specific adjustments to stage."
+      },
+      {
+        "query": "schedule it",
+        "expected_tool_use": [
+          {
+            "tool_name": "stage_workout_changes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Stage the proposed threshold and interval adjustments with valid session codes or structured steps for review before applying."
+      }
+    ]
+  },
+  {
+    "name": "targeted_vo2max_edit_after_lookup",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "timeline": "2027-02-07",
+          "training_goal": "Sub-21 5K"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "next VO2 max session is in 2 weeks on Tuesday. Check it",
+        "expected_tool_use": [
+          {
+            "tool_name": "get_schedule",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Inspect the scheduled Tuesday VO2max session two weeks out and assess its rep count, target pace, and recovery against the runner's current fitness and Sub-21 5K goal."
+      },
+      {
+        "query": "Keep 5x1, keep 2 min walk and target 4:10-4:14",
+        "expected_tool_use": [
+          {
+            "tool_name": "stage_workout_changes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Stage the updated 5x1 km interval workout with 2-minute walk recoveries and 4:10-4:14/km target pace on that Tuesday for review."
+      }
+    ]
+  },
+  {
+    "name": "short_confirmation_widen_threshold_pace",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "timeline": "2027-02-07",
+          "training_goal": "Sub-21 5K"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "This Friday I have a threshold run, is the pace correct?",
+        "expected_tool_use": [
+          {
+            "tool_name": "get_schedule",
+            "tool_input": {}
+          },
+          {
+            "tool_name": "analyze_workout",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Compare Friday's planned threshold session against the most recent completed threshold workout and advise whether to keep or widen the target pace band."
+      },
+      {
+        "query": "widen it",
+        "expected_tool_use": [
+          {
+            "tool_name": "stage_workout_changes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Stage Friday's threshold workout with the widened target pace range in one valid stage_workout_changes call."
+      }
+    ]
+  },
+  {
+    "name": "short_confirmation_90s_walk_recovery",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "timeline": "2027-02-07",
+          "training_goal": "Sub-21 5K"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "So next Friday I should jog between the 3x 1.5k reps?",
+        "expected_tool_use": [
+          {
+            "tool_name": "get_schedule",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Check next Friday's planned 3x1.5 km session and explain the trade-off between a jog recovery and a shorter walk recovery, offering to adjust it."
+      },
+      {
+        "query": "yes, make it a 90 sec walk",
+        "expected_tool_use": [
+          {
+            "tool_name": "stage_workout_changes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Stage next Friday's 3x1.5 km session updated to 90-second walk recoveries for review."
+      }
+    ]
+  },
+  {
+    "name": "stage_b_priority_event_and_revise_distance",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "timeline": "2027-06-12",
+          "training_goal": "Sub-1:34 Half Marathon"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "I was thinking of running a local Spring 15K on May 23rd, 2027, a bit slower than HM pace, as a tune-up for my June 12th half marathon.",
+        "expected_tool_use": [
+          {
+            "tool_name": "get_schedule",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Check the planned week around 2027-05-23, assess how a controlled 15K fits three weeks before the June 12th half marathon, and offer to stage the tune-up session."
+      },
+      {
+        "query": "yes. Make it a B priority event too",
+        "expected_tool_use": [
+          {
+            "tool_name": "stage_workout_changes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Stage both the B-priority RunningRoad 15K event and the paired structured 15K workout on 2027-05-23 using a valid session code or JSON structure object."
+      },
+      {
+        "query": "Make it just 15k.",
+        "expected_tool_use": [
+          {
+            "tool_name": "stage_workout_changes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Re-stage the 2027-05-23 workout as a 15 km race/event session without extra warm-up/cool-down distance baked into the 15K total, keeping the B-priority event intact."
+      }
+    ]
   }
 ]

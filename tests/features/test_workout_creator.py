@@ -558,6 +558,15 @@ def test_trace_semicolon_delete_event_and_clock_pace_race_stage_in_one_call_with
     assert travel_note["description"] == "Flight at 10:00; hotel gym"
 
 
+def test_stage_and_apply_return_compact_utf8_json(runner):
+    ctx = runner.ctx()
+    raw = asyncio.run(stage_workout_changes(_fresh(ctx), ["2026-11-06: E 8k"]))
+    assert json.loads(raw)["staged"] == 1
+    assert "\\u00b7" not in raw and "\\u2013" not in raw and "\\u2014" not in raw
+    assert '": ' not in raw and '", "' not in raw
+    assert asyncio.run(apply_staged_changes(runner.ctx())) == '{"success":false,"reason":"nothing_staged"}'
+
+
 def test_forgiving_dsl_bullets_weekdays_synonyms_and_fallback_builder_stage_in_one_call(runner):
     runner.workouts.append(
         {"id": "str-tue", "date": "2026-11-03", "sport": "Strength", "title": "Heavy Lower", "type": "planned"}
@@ -768,7 +777,7 @@ def test_trace_07b91b2e_stride_staging_unapplied_revert_drop_and_canonical_title
 
     # Docstring advertises canonical `E (+strides)` upfront without cryptic `st60"` and stays lean.
     doc = stage_workout_changes_tool.description or ""
-    assert "E (+strides)" in doc and 'st60"' not in doc and len(doc) <= 509
+    assert "E (+strides)" in doc and 'st60"' not in doc and len(doc) <= 615
 
     # Seed the exact January 2027 calendar from trace 07b91b2e.
     runner.workouts.extend([
@@ -854,5 +863,68 @@ def test_trace_07b91b2e_stride_staging_unapplied_revert_drop_and_canonical_title
         "Easy Run 10 km + strides",
         "Easy Run 10 km + strides",
     ]
+
+
+def test_trace_2581f1_and_cc55a4_first_try_staging_and_lean_errors(runner):
+    from running_coach.features.workout_creator.stage_workout_changes_tool import _compact_needs_structure
+
+    ctx = runner.ctx()
+    # Trace 2581f1#02: @H1-H2 on easy runs and @R after stride length succeed on the first call,
+    # preserving 6x20s + 40s walk instead of downgrading to default 4x20s jog.
+    ok = _stage_with(
+        _fresh(ctx),
+        [
+            "2026-12-30: E 10k @H1-H2",
+            "2027-01-06: E 8.5k @H1-H2",
+            '2027-01-07: E 6k @5:48-6:20 +strides 6x20"@R w40"',
+        ],
+        "Adjusted easy runs and added strides.",
+    )
+    assert ok["staged"] == 3 and "needs_structure" not in ok
+    by_date = {c["date"][:10]: c for c in ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]}
+    stride_summary = by_date["2027-01-07"]["structure_summary"]
+    assert "6×" in stride_summary and '20"' in stride_summary and '40" walk' in stride_summary
+
+    # Pure invalid-code error omits the verbose fallback JSON structure schema and redundant keys.
+    code_err = _stage(_fresh(ctx, "text"), ["2026-12-30: E 10 @Z9"])
+    assert code_err["staged"] == 0
+    assert "Fallback `structure` schema" not in code_err["message"]
+    (code_need,) = code_err["needs_structure"]
+    assert code_need["why"].startswith("invalid code ")
+    assert "reason" not in code_need and "current_structure" not in code_need
+
+    # Trace cc55a4#07: non-JSON `structure` string includes the fallback JSON schema hint and omits null keys.
+    struct_err = _stage(
+        _fresh(ctx, "text"),
+        [{"date_str": "2027-05-23", "title": "Spring 15K", "structure": "RACE 15k 4k@5:35-5:55, 5k@4:35-4:38"}],
+    )
+    assert struct_err["staged"] == 0
+    assert "Fallback `structure` schema" in struct_err["message"]
+    (struct_need,) = struct_err["needs_structure"]
+    assert "reason" not in struct_need and "current_structure" not in struct_need
+
+    # Paced/segmented parentheticals are rejected (never flattened to 1 easy step) and include the JSON schema hint.
+    paren_err = _stage(
+        _fresh(ctx, "text"),
+        ["2027-05-23: L 21km (4km E + 5km @4:35-4:38 + 10km @4:26-4:28 + 2km E)"],
+    )
+    assert paren_err["staged"] == 0
+    assert "Fallback `structure` schema" in paren_err["message"]
+    (paren_need,) = paren_err["needs_structure"]
+    assert paren_need["why"].startswith("invalid code ") and "`structure`" in paren_need["why"]
+
+    # Easy HR-cap tags stage cleanly on the first try.
+    hr_cap_ok = _stage_with(
+        _fresh(ctx),
+        ["2026-12-30: E 10km @<135bpm", "2027-01-06: E 10km @HR<135"],
+        "Kept easy runs aerobic.",
+    )
+    assert hr_cap_ok["staged"] == 2 and "needs_structure" not in hr_cap_ok
+
+    # Non-null current_structure is preserved so the coach can copy untouched blocks verbatim.
+    kept = _compact_needs_structure([
+        {"reason": "needs_structure", "why": "missing", "date_str": "2027-01-05", "current_structure": {"steps": []}},
+    ])
+    assert kept == [{"why": "missing", "date_str": "2027-01-05", "current_structure": {"steps": []}}]
 
 

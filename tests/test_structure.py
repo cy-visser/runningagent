@@ -308,3 +308,32 @@ def test_architecture_rules_and_cross_stack_contract():
         valid = feature_names if key in SKILL_FREE_ACTIONS else loaded_skill_names
         assert skill in valid, f"quick action {key} names no loaded skill or feature"
         assert not op or key in SKILL_FREE_ACTIONS, f"quick action {key} must be skill-free"
+
+
+def test_evalsets_load_cleanly_and_reference_safe_registered_tools():
+    import json
+    from google.adk.evaluation.local_eval_sets_manager import load_eval_set_from_file
+
+    eval_files = sorted((PACKAGE_ROOT / "evals").glob("*.evalset.json"))
+    assert eval_files, "Expected at least one .evalset.json file"
+    registered = {t.name for t in coaching_agent_tools if isinstance(t, FunctionTool)}
+    forbidden = {"apply_staged_changes", "apply_training_plan"}
+
+    for path in eval_files:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        assert isinstance(raw, list) and raw, f"{path.name} must be a non-empty list of eval cases"
+        names = [case.get("name") for case in raw]
+        assert all(isinstance(n, str) and n.strip() for n in names), f"{path.name} has empty case name"
+        assert len(names) == len(set(names)), f"{path.name} has duplicate case names"
+        for case in raw:
+            turns = case.get("data") or []
+            assert turns, f"{path.name}:{case['name']} has no turns"
+            for turn in turns:
+                assert str(turn.get("query") or "").strip(), f"{path.name}:{case['name']} has empty query"
+                assert str(turn.get("reference") or "").strip(), f"{path.name}:{case['name']} has empty reference"
+                for tool_use in turn.get("expected_tool_use") or []:
+                    tname = tool_use.get("tool_name")
+                    assert tname in registered, f"{path.name}:{case['name']} references unknown tool {tname!r}"
+                    assert tname not in forbidden, f"{path.name}:{case['name']} must not invoke mutating tool {tname!r}"
+        loaded = load_eval_set_from_file(str(path), path.stem)
+        assert len(loaded.eval_cases) == len(raw), f"{path.name} failed ADK evalset conversion"

@@ -115,12 +115,14 @@ async def get_schedule(
         tool_context.state[SCHEDULE_DATA_STATE_KEY] = schedule_report_payload(q_start, q_end, list(weeks.values()))
 
     lines = [f"### Schedule ({start_str} – {end_str})", ""]
+    seen_prescriptions: set[tuple[str, str]] = set()
     for w in weeks.values():
         lines.append(_format_schedule_week_header(w, q_start, q_end))
         sessions_line = format_week_sessions(
             w.get("session_items") or [],
             show_prescriptions=True,
             force_planned_ids=False,
+            seen_prescriptions=seen_prescriptions,
         )
         lines.append(f"  Sessions: {sessions_line}" if sessions_line else "  Sessions: none scheduled")
         if w.get("notes"):

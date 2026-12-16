@@ -182,7 +182,9 @@ def test_inject_active_skill_protocol_attaches_transiently_only_when_needed():
         _resp("analyze_workout", "### Workout Analysis — Z2 Spin"),
     ])
     inject_active_skill_protocol(SimpleNamespace(state={"workout_report_data": {"sport_family": "bike"}}), bike_req)
-    assert '<skill_protocol name="bike-workout-analysis">' in (bike_req.contents[-1].parts[0].text or "")
+    assert '<skill_protocol name="bike-workout-analysis" scope="immediately-following-reply-only">' in (
+        bike_req.contents[-1].parts[0].text or ""
+    )
 
     run_req = LlmRequest(contents=[
         _user("Analyze oct 15th"),
@@ -190,7 +192,9 @@ def test_inject_active_skill_protocol_attaches_transiently_only_when_needed():
         _resp("analyze_workout", "### Workout Analysis — Tempo"),
     ])
     inject_active_skill_protocol(SimpleNamespace(state={"workout_report_data": {"sport_family": "run"}}), run_req)
-    assert '<skill_protocol name="workout-analysis">' in (run_req.contents[-1].parts[0].text or "")
+    assert '<skill_protocol name="workout-analysis" scope="immediately-following-reply-only">' in (
+        run_req.contents[-1].parts[0].text or ""
+    )
 
     # Multi-tool coaching/edit turns (get_schedule + analyze_workout) do NOT inject the standalone report rubric.
     multi_req = LlmRequest(contents=[
@@ -227,7 +231,19 @@ def test_inject_active_skill_protocol_attaches_transiently_only_when_needed():
     inject_active_skill_protocol(SimpleNamespace(state={}, invocation_id="inv-stage"), pb_req)
     assert '<skill_protocol name="plan-builder">' in (pb_req.contents[-1].parts[-1].text or "")
 
-    # Completed-turn reports attach zero rubric tokens on follow-up chat turns.
+    # `plan-audit` stays pinned right after its non-error function_response (byte-identical prefix,
+    # never duplicated, never at the tail) so short follow-ups do not drop the implicit prefix cache.
+    active_audit = LlmRequest(contents=[
+        _user("Audit my plan"),
+        _model(_call("fetch_plan_audit_data")),
+        _resp("fetch_plan_audit_data", "### Training Plan Audit"),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), active_audit)
+    assert len(active_audit.contents) == 4
+    assert (active_audit.contents[3].parts[0].text or "").startswith(
+        '<skill_protocol name="plan-audit" scope="immediately-following-reply-only">\n'
+    )
+
     followup_after_audit = LlmRequest(contents=[
         _user("Audit my plan"),
         _model(_call("fetch_plan_audit_data")),
@@ -236,7 +252,206 @@ def test_inject_active_skill_protocol_attaches_transiently_only_when_needed():
         _user("What about Week 3?"),
     ])
     inject_active_skill_protocol(SimpleNamespace(state={}), followup_after_audit)
-    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in followup_after_audit.contents for p in c.parts or [])
+    inject_active_skill_protocol(SimpleNamespace(state={}), followup_after_audit)  # idempotent
+    assert len(followup_after_audit.contents) == 6
+    assert [c.model_dump() for c in followup_after_audit.contents[:4]] == [
+        c.model_dump() for c in active_audit.contents
+    ]
+    assert sum(
+        SKILL_PROTOCOL_START in (p.text or "")
+        for c in followup_after_audit.contents
+        for p in (c.parts or [])
+    ) == 1
+    assert SKILL_PROTOCOL_START not in (followup_after_audit.contents[-1].parts[0].text or "")
+
+    # Error responses from `fetch_plan_audit_data` do not pin a rubric.
+    audit_err = LlmRequest(contents=[
+        _user("Audit my plan"),
+        _model(_call("fetch_plan_audit_data")),
+        _resp("fetch_plan_audit_data", "Error: TrainingPeaks unavailable."),
+        _model(types.Part(text="Could not load your plan.")),
+        _user("Try again later"),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), audit_err)
+    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in audit_err.contents for p in c.parts or [])
+
+    # A second tool call after `fetch_plan_audit_data` in the same turn does not duplicate `plan-audit`,
+    # and a later staging retry still keeps the earlier `plan-audit` pinned.
+    same_turn_audit_sched = LlmRequest(contents=[
+        _user("Audit my plan"),
+        _model(_call("fetch_plan_audit_data")),
+        _resp("fetch_plan_audit_data", "### Training Plan Audit"),
+        _model(_call("get_schedule")),
+        _resp("get_schedule", "### Schedule"),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), same_turn_audit_sched)
+    assert sum(
+        SKILL_PROTOCOL_START in (p.text or "")
+        for c in same_turn_audit_sched.contents
+        for p in (c.parts or [])
+    ) == 1
+    assert (same_turn_audit_sched.contents[3].parts[0].text or "").startswith(
+        '<skill_protocol name="plan-audit" scope="immediately-following-reply-only">\n'
+    )
+
+    stage_after_audit = LlmRequest(contents=[
+        _user("Audit my plan"),
+        _model(_call("fetch_plan_audit_data")),
+        _resp("fetch_plan_audit_data", "### Training Plan Audit"),
+        _model(types.Part(text="### Assessment")),
+        _user("Stage the recommendations"),
+        _model(_call("stage_workout_changes")),
+        _resp("stage_workout_changes", '{"staged": 0, "needs_structure": [{}]}'),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), stage_after_audit)
+    assert [c.model_dump() for c in stage_after_audit.contents[:4]] == [
+        c.model_dump() for c in active_audit.contents
+    ]
+    assert len(stage_after_audit.contents) == 8
+
+    # A pinned `plan-audit` from an earlier turn does not block later `shoe-advisor` or `workout-analysis` turns.
+    shoe_after_audit = LlmRequest(contents=[
+        _user("Audit my plan"),
+        _model(_call("fetch_plan_audit_data")),
+        _resp("fetch_plan_audit_data", "### Training Plan Audit"),
+        _model(types.Part(text="### Assessment")),
+        _user("Which shoe for the 5K?"),
+        _model(_call("lookup_shoes")),
+        _resp("lookup_shoes", "### Verified Shoe Specs\n- **Brooks Ghost 18**: Drop 10mm"),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), shoe_after_audit)
+    assert '<skill_protocol name="plan-audit"' in (shoe_after_audit.contents[3].parts[0].text or "")
+    assert '<skill_protocol name="shoe-advisor">' in (shoe_after_audit.contents[-1].parts[0].text or "")
+
+    wa_after_audit = LlmRequest(contents=[
+        _user("Audit my plan"),
+        _model(_call("fetch_plan_audit_data")),
+        _resp("fetch_plan_audit_data", "### Training Plan Audit"),
+        _model(types.Part(text="### Assessment")),
+        _user("Analyze today's tempo"),
+        _model(_call("analyze_workout")),
+        _resp("analyze_workout", "### Workout Analysis — Tempo"),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={"workout_report_data": {"sport_family": "run"}}), wa_after_audit)
+    assert '<skill_protocol name="plan-audit"' in (wa_after_audit.contents[3].parts[0].text or "")
+    assert '<skill_protocol name="workout-analysis" scope="immediately-following-reply-only">' in (
+        wa_after_audit.contents[-1].parts[0].text or ""
+    )
+
+    # All 5 report rubrics stay pinned in-place (byte-identical prefix, idempotent, not at tail).
+    for tool_name, payload, expected_skill in (
+        ("analyze_workout", "### Workout Analysis [1] Easy Run 8 km (Run)\nTotals: ...", "workout-analysis"),
+        ("analyze_workout", "### Workout Analysis [2] Morning Bike (Bike)\nTotals: ...", "bike-workout-analysis"),
+        ("fetch_checkin_data", "### Check-in", "check-in-report"),
+        ("fetch_trend_data", "### Trend Analysis", "trend-analysis"),
+    ):
+        active = LlmRequest(contents=[_user("Run report"), _model(_call(tool_name)), _resp(tool_name, payload)])
+        inject_active_skill_protocol(SimpleNamespace(state={}), active)
+        assert len(active.contents) == 4
+        assert (active.contents[3].parts[0].text or "").startswith(
+            f'<skill_protocol name="{expected_skill}" scope="immediately-following-reply-only">\n'
+        )
+        followup = LlmRequest(contents=[
+            _user("Run report"),
+            _model(_call(tool_name)),
+            _resp(tool_name, payload),
+            _model(types.Part(text="Short reply.")),
+            _user("How about dynamics?"),
+        ])
+        inject_active_skill_protocol(SimpleNamespace(state={}), followup)
+        inject_active_skill_protocol(SimpleNamespace(state={}), followup)  # idempotent
+        assert len(followup.contents) == 6
+        assert [c.model_dump() for c in followup.contents[:4]] == [c.model_dump() for c in active.contents]
+        assert SKILL_PROTOCOL_START not in (followup.contents[-1].parts[0].text or "")
+
+    # Run-then-Bike in the same session: Turn 1's pinned rubric stays `workout-analysis` even after
+    # `state["workout_report_data"]["sport_family"]` flips to "bike", and trailing `(Sport)` wins over title words.
+    run_then_bike = LlmRequest(contents=[
+        _user("Analyze my run"),
+        _model(_call("analyze_workout")),
+        _resp("analyze_workout", "Other completed sessions on 2026-12-16: ...\n\n### Workout Analysis [10] Run after Bike (Run)"),
+        _model(types.Part(text="### Execution\nSolid.")),
+        _user("Now analyze my ride"),
+        _model(_call("analyze_workout")),
+        _resp("analyze_workout", "### Workout Analysis [11] Morning Bike (Bike)"),
+        _model(types.Part(text="### Execution\nEasy spin.")),
+        _user("Should I rest tomorrow?"),
+    ])
+    inject_active_skill_protocol(
+        SimpleNamespace(state={"workout_report_data": {"sport_family": "bike"}}), run_then_bike
+    )
+    assert '<skill_protocol name="workout-analysis" scope="immediately-following-reply-only">' in (
+        run_then_bike.contents[3].parts[0].text or ""
+    )
+    assert '<skill_protocol name="bike-workout-analysis" scope="immediately-following-reply-only">' in (
+        run_then_bike.contents[8].parts[0].text or ""
+    )
+    assert SKILL_PROTOCOL_START not in (run_then_bike.contents[-1].parts[0].text or "")
+
+    # `analyze_workout` errors, "No completed workout", and multi-tool follow-ups are never pinned.
+    for payload in ("No completed workout on 2026-12-16 in TrainingPeaks.", "Error: TP down."):
+        no_pin = LlmRequest(contents=[
+            _user("Analyze today"),
+            _model(_call("analyze_workout")),
+            _resp("analyze_workout", payload),
+            _model(types.Part(text="Nothing found.")),
+            _user("Okay"),
+        ])
+        inject_active_skill_protocol(SimpleNamespace(state={}), no_pin)
+        assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in no_pin.contents for p in c.parts or [])
+
+    multi_followup = LlmRequest(contents=[
+        *multi_req.contents,
+        _model(types.Part(text="Adjusted.")),
+        _user("Thanks"),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={"workout_report_data": {"sport_family": "run"}}), multi_followup)
+    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in multi_followup.contents for p in c.parts or [])
+
+    # Sequential `analyze_workout` -> `get_schedule` in the same turn keeps step 1 causally pinned without duplication.
+    seq_wa_sched = LlmRequest(contents=[
+        _user("Analyze today's run"),
+        _model(_call("analyze_workout")),
+        _resp("analyze_workout", "### Workout Analysis [12] Easy Run (HR <135) (Run)"),
+        _model(_call("get_schedule")),
+        _resp("get_schedule", "### Schedule"),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), seq_wa_sched)
+    assert sum(
+        SKILL_PROTOCOL_START in (p.text or "") for c in seq_wa_sched.contents for p in (c.parts or [])
+    ) == 1
+    assert '<skill_protocol name="workout-analysis"' in (seq_wa_sched.contents[3].parts[0].text or "")
+
+    # Two pinned report tools in one Content stay idempotent across repeated calls.
+    dual_pinned = LlmRequest(contents=[
+        _user("Check in and audit"),
+        _model(_call("fetch_checkin_data"), _call("fetch_plan_audit_data", sig=None)),
+        types.Content(
+            role="user",
+            parts=[
+                types.Part(function_response=types.FunctionResponse(name="fetch_checkin_data", response={"result": "### Check-in"})),
+                types.Part(function_response=types.FunctionResponse(name="fetch_plan_audit_data", response={"result": "### Audit"})),
+            ],
+        ),
+    ])
+    inject_active_skill_protocol(SimpleNamespace(state={}), dual_pinned)
+    inject_active_skill_protocol(SimpleNamespace(state={}), dual_pinned)
+    assert len(dual_pinned.contents) == 5
+
+    # Non-pinned rubrics (`shoe-advisor`, `nutrition-planner`) stay transient on follow-up chat turns.
+    for tool_name, payload in (
+        ("lookup_shoes", "### Verified Shoe Specs\n- **Brooks Ghost 18**: Drop 10mm"),
+        ("fetch_nutrition_context", "### Nutrition Context"),
+    ):
+        transient_followup = LlmRequest(contents=[
+            _user("Help"),
+            _model(_call(tool_name)),
+            _resp(tool_name, payload),
+            _model(types.Part(text="Here you go.")),
+            _user("Thanks, one more question"),
+        ])
+        inject_active_skill_protocol(SimpleNamespace(state={}), transient_followup)
+        assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in transient_followup.contents for p in c.parts or [])
 
     # Shoe lookup attaches `shoe-advisor` transiently on success, not on errors or follow-ups.
     shoe_req = LlmRequest(contents=[
@@ -495,6 +710,8 @@ def test_fallback_gemini_hedge_race_edge_cases_and_contextvars(monkeypatch):
                 elif mode == "same_model_hedge":
                     if len(calls) == 1:
                         await asyncio.sleep(0.2)
+                    else:
+                        seen_fb_configs.append(llm_request.config.thinking_config)
                     yield LlmResponse(content=_model(types.Part(text="same", thought_signature=SIG)))
                 elif mode == "empty_primary":
                     return
@@ -597,10 +814,11 @@ def test_fallback_gemini_hedge_race_edge_cases_and_contextvars(monkeypatch):
     assert asyncio.run(_collect(llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True))) == []
     assert calls == ["gemini-4-argon"]
 
-    # 7. Same primary & fallback model skips 429 failover and preserves signatures on hedge win
+    # 7. Same primary & fallback model skips 429 failover and preserves signatures + thinking_level on hedge win
     same_llm = FallbackGemini(
         model="gemini-4-argon",
         fallback_model="gemini-4-argon",
+        fallback_thinking_level="LOW",
         routing_ttfc_timeout_s=0.02,
         synthesis_ttfc_timeout_s=0.15,
     )
@@ -610,8 +828,16 @@ def test_fallback_gemini_hedge_race_edge_cases_and_contextvars(monkeypatch):
     assert calls == ["gemini-4-argon"]
 
     reset("same_model_hedge")
-    out = asyncio.run(_collect(same_llm.generate_content_async(LlmRequest(model="gemini-4-argon", contents=[_user("Hi")]), stream=True)))
+    same_src = LlmRequest(
+        model="gemini-4-argon",
+        contents=[_user("Hi")],
+        config=types.GenerateContentConfig(
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.MEDIUM, include_thoughts=True)
+        ),
+    )
+    out = asyncio.run(_collect(same_llm.generate_content_async(same_src, stream=True)))
     assert out[0].content.parts[0].thought_signature == SIG
+    assert seen_fb_configs[0].thinking_level == types.ThinkingLevel.MEDIUM
 
     # Every stream (winner and cancelled loser) detached its ContextVar token in the owning task
     assert ctx_errors == []
@@ -619,3 +845,79 @@ def test_fallback_gemini_hedge_race_edge_cases_and_contextvars(monkeypatch):
 
 async def _collect(agen):
     return [item async for item in agen]
+
+
+def test_after_coach_model_records_uncached_and_output_tokens(monkeypatch):
+    from google.adk.models.llm_response import LlmResponse
+    from running_coach.coach.coaching import model_callbacks
+
+    attrs: dict[str, object] = {}
+
+    class FakeSpan:
+        def set_attribute(self, k: str, v: object) -> None:
+            attrs[k] = v
+
+    monkeypatch.setattr(model_callbacks.trace, "get_current_span", lambda: FakeSpan())
+    state: dict[str, object] = {}
+    ctx1 = SimpleNamespace(invocation_id="inv-1", state=state)
+
+    # Partial chunks are ignored.
+    model_callbacks.after_coach_model(
+        ctx1,
+        LlmResponse(partial=True, usage_metadata=types.GenerateContentResponseUsageMetadata(prompt_token_count=100)),
+    )
+    assert attrs == {}
+
+    # Call 1 + Call 2 in the same invocation accumulate cleanly.
+    model_callbacks.after_coach_model(
+        ctx1,
+        LlmResponse(
+            usage_metadata=types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=5000,
+                cached_content_token_count=2400,
+                thoughts_token_count=120,
+                candidates_token_count=80,
+            )
+        ),
+    )
+    model_callbacks.after_coach_model(
+        ctx1,
+        LlmResponse(
+            usage_metadata=types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=6000,
+                tool_use_prompt_token_count=50,
+                cached_content_token_count=3500,
+                thoughts_token_count=300,
+                candidates_token_count=400,
+            )
+        ),
+    )
+    assert attrs == {
+        "coach.input_tokens": 11050,
+        "coach.cached_tokens": 5900,
+        "coach.uncached_tokens": 5150,
+        "coach.thoughts_tokens": 420,
+        "coach.output_tokens": 900,
+        "coach.llm_calls": 2,
+    }
+
+    # New invocation resets counters and clamps uncached >= 0.
+    ctx2 = SimpleNamespace(invocation_id="inv-2", state=state)
+    model_callbacks.after_coach_model(
+        ctx2,
+        LlmResponse(
+            usage_metadata=types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=100,
+                cached_content_token_count=150,
+                candidates_token_count=40,
+            )
+        ),
+    )
+    assert attrs == {
+        "coach.input_tokens": 100,
+        "coach.cached_tokens": 150,
+        "coach.uncached_tokens": 0,
+        "coach.thoughts_tokens": 0,
+        "coach.output_tokens": 40,
+        "coach.llm_calls": 1,
+    }

@@ -1,5 +1,5 @@
 import asyncio
-from datetime import timedelta
+from datetime import date, timedelta
 import logging
 from typing import Any, Optional
 
@@ -55,6 +55,8 @@ from .helpers.session_selection import (
     format_no_query_match,
     format_no_workout,
     format_other_sessions,
+    format_pmc_line,
+    format_prior_training,
     match_completed_workout,
     select_primary_workout,
 )
@@ -65,6 +67,7 @@ from .helpers.workout_summary_text import format_workout_analysis
 logger = logging.getLogger(__name__)
 
 RECOVERY_LOOKBACK_DAYS = 7
+PRIOR_CONTEXT_DAYS = 1
 NO_WORKOUT_LOOKBACK_DAYS = 7
 QUERY_LOOKBACK_DAYS = 14
 QUERY_ANCHOR_RADIUS_DAYS = 6
@@ -208,8 +211,10 @@ async def analyze_workout(
     clean_query = (query or "").strip()
     sport, title, start = "Workout", "", None
     other_sessions: list[dict] = []
+    fetched_workouts: Optional[list[dict]] = None
+    fetched_range: Optional[tuple[date, date]] = None
 
-    # Resolve the workout by query or by single date (fetching the 7-day lookback only on an empty date).
+    # Resolve the workout by query or by date (including prior-day context in the same fetch).
     if not workout_id and clean_query:
         if parsed_date is not None:
             q_start = min(today_date, parsed_date - timedelta(days=QUERY_ANCHOR_RADIUS_DAYS))
@@ -225,6 +230,8 @@ async def analyze_workout(
         except Exception as e:
             logger.error("Failed to search workouts for %r (%s..%s): %s", clean_query, start_iso, end_iso, e)
             return f"Error: Failed to search workouts matching '{clean_query}': {e}"
+        fetched_workouts = window_workouts
+        fetched_range = (q_start, q_end)
 
         completed = [w for w in window_workouts if is_workout_completed(w)]
         target_workout = match_completed_workout(completed, clean_query, sport=sport_hint, anchor_date=anchor_date)
@@ -242,26 +249,38 @@ async def analyze_workout(
         title = target_workout.get("title") or sport
         start = target_workout.get("start_time") or target_workout.get("date")
     elif not workout_id:
+        fetch_start = target_date - timedelta(days=PRIOR_CONTEXT_DAYS)
         try:
-            day_raw = await tp_calls.fetch_workouts(tool_context, target_iso, target_iso)
+            day_raw = await tp_calls.fetch_workouts(tool_context, iso_date(fetch_start), target_iso)
         except Exception as e:
             logger.error("Failed to look up workout for %s: %s", target_iso, e)
             return f"Error: Failed to find workout for {target_iso}: {e}"
+        fetched_workouts = day_raw
+        fetched_range = (fetch_start, target_date)
 
         workouts_list = [
             w for w in day_raw if parse_date(w.get("date") or w.get("start_time")) == target_date
         ]
         completed = [w for w in workouts_list if is_workout_completed(w)]
         if not completed:
-            try:
-                prior = await tp_calls.fetch_workouts(
-                    tool_context,
-                    iso_date(target_date - timedelta(days=NO_WORKOUT_LOOKBACK_DAYS)),
-                    iso_date(target_date - timedelta(days=1)),
-                )
-            except Exception as e:
-                logger.warning("Fallback lookback failed for %s: %s", target_iso, e)
-                prior = []
+            prior_seen = [
+                w for w in day_raw
+                if (d := parse_date(w.get("date") or w.get("start_time"))) is not None and d < target_date
+            ]
+            if any(is_workout_completed(w) for w in prior_seen):
+                prior = prior_seen
+            else:
+                older_start = target_date - timedelta(days=NO_WORKOUT_LOOKBACK_DAYS)
+                older_end = fetch_start - timedelta(days=1)
+                older: list[dict] = []
+                if older_start <= older_end:
+                    try:
+                        older = await tp_calls.fetch_workouts(
+                            tool_context, iso_date(older_start), iso_date(older_end)
+                        )
+                    except Exception as e:
+                        logger.warning("Fallback lookback failed for %s: %s", target_iso, e)
+                prior = [*older, *prior_seen]
             no_workout = format_no_workout(target_iso, workouts_list, prior)
             if standalone:
                 reply(tool_context, no_workout)  # coded reply: the coach cannot retry other dates
@@ -320,6 +339,17 @@ async def analyze_workout(
             ),
             "fitness PMC": tp_calls.fetch_fitness(tool_context, iso_date(workout_date), iso_date(workout_date)),
         }
+        prior_start = workout_date - timedelta(days=PRIOR_CONTEXT_DAYS)
+        prior_end = workout_date - timedelta(days=1)
+        has_prior = (
+            fetched_range is not None
+            and fetched_range[0] <= prior_start
+            and prior_end <= fetched_range[1]
+        )
+        if not has_prior:
+            extras["prior workouts"] = tp_calls.fetch_workouts(
+                tool_context, iso_date(prior_start), iso_date(prior_end)
+            )
         if include_weather and not indoor:
             extras["weather"] = fetch_weather_text(
                 profile, [str(start)], position=start_pos, utc=start_is_utc,
@@ -329,6 +359,10 @@ async def analyze_workout(
                 weather_at, profile, str(start), position=start_pos, utc=start_is_utc,
             )
         extra = await gather_labeled(extras)
+        prior_raw = fetched_workouts if has_prior else extra.get("prior workouts")
+        daily_pmc = (
+            coerce_mcp_payload(extra["fitness PMC"]).get("daily_data") if extra.get("fitness PMC") else None
+        )
         dated_metrics = (
             extract_health_metrics_dated(extra["recovery metrics"]) if extra.get("recovery metrics") else None
         )
@@ -368,12 +402,23 @@ async def analyze_workout(
         feedback = format_athlete_feedback(meta)
         if feedback:
             sections.append(f"**Athlete feedback:** {feedback}")
-        if include_recovery and extra.get("recovery metrics"):
-            rec_formatted = format_recovery_metrics(extract_health_metrics(extra["recovery metrics"]))
+        prior_section = format_prior_training(prior_raw, workout_date, days=PRIOR_CONTEXT_DAYS)
+        if prior_section:
+            sections.append(prior_section)
+        if include_recovery:
+            rec_formatted = (
+                format_recovery_metrics(extract_health_metrics(extra["recovery metrics"]))
+                if extra.get("recovery metrics")
+                else ""
+            )
+            pmc_line = format_pmc_line(daily_pmc, workout_date)
             if rec_formatted:
+                rec_body = f"{rec_formatted}\n{pmc_line}" if pmc_line else rec_formatted
                 sections.append(
-                    f"**Recovery context ({RECOVERY_LOOKBACK_DAYS} days to {iso_date(workout_date)}):**\n{rec_formatted}"
+                    f"**Recovery context ({RECOVERY_LOOKBACK_DAYS} days to {iso_date(workout_date)}):**\n{rec_body}"
                 )
+            elif pmc_line:
+                sections.append(f"**Load (PMC):** {pmc_line.removeprefix('- Load (PMC): ')}")
         if extra.get("weather"):
             wx_lines = [ln.split(" | [Day:", 1)[0] for ln in str(extra["weather"]).splitlines()]
             sections.append("**Environmental & Weather Context:**\n" + "\n".join(wx_lines))
@@ -401,7 +446,7 @@ async def analyze_workout(
         recorded = await record_workout(
             latest_profile, meta, data, series,
             thresholds=extracted_thresholds,
-            daily_pmc=(coerce_mcp_payload(extra["fitness PMC"]).get("daily_data") if extra.get("fitness PMC") else None),
+            daily_pmc=daily_pmc,
             dated_metrics=dated_metrics,
             start=str(start),
             start_position=start_pos,

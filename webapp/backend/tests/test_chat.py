@@ -344,6 +344,46 @@ def test_turn_event_translator_accumulates_token_usage_without_double_counting_p
         ),
     ]
 
+    # modelVersion / model_version is attached per step when present (e.g. hedged fallback turns), omitted when blank.
+    tr_model = TurnEventTranslator()
+    tr_model.feed({
+        "id": "ev-m1",
+        "author": "coaching_agent",
+        "partial": False,
+        "modelVersion": "gemini-4-argon",
+        "usageMetadata": {"promptTokenCount": 5000, "cachedContentTokenCount": 3000, "candidatesTokenCount": 50},
+    })
+    tr_model.feed({
+        "id": "ev-m2",
+        "author": "coaching_agent",
+        "partial": False,
+        "model_version": "gemini-4-hydrogen",
+        "usage_metadata": {"prompt_token_count": 5944, "candidates_token_count": 113, "thoughts_token_count": 198},
+    })
+    m3 = tr_model.feed({
+        "id": "ev-m3",
+        "author": "coaching_agent",
+        "partial": False,
+        "modelVersion": "   ",
+        "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 10},
+    })
+    assert m3 == [
+        (
+            "usage",
+            {
+                "input_tokens": 11044,
+                "cached_tokens": 3000,
+                "output_tokens": 371,
+                "calls": 3,
+                "steps": [
+                    {"input_tokens": 5000, "cached_tokens": 3000, "output_tokens": 50, "model": "gemini-4-argon"},
+                    {"input_tokens": 5944, "cached_tokens": 0, "output_tokens": 311, "model": "gemini-4-hydrogen"},
+                    {"input_tokens": 100, "cached_tokens": 0, "output_tokens": 10},
+                ],
+            },
+        )
+    ]
+
 
 def test_agent_runtime_client_collapses_multiline_http_500_body_onto_single_line():
     multiline_500 = '{\n  "detail": "Fail to load \'running_coach\' module. SyntaxError: unmatched \'[\'"\n}\n'

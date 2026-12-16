@@ -238,7 +238,8 @@ function TokenStatsBadge({ usage }: { usage: NonNullable<ChatMessage["usage"]> }
         >
           {steps.map((step, i) => (
             <span key={i}>
-              Call {i + 1}: {fmtTokens(step.input_tokens)} in ·{" "}
+              Call {i + 1}
+              {step.model ? ` (${step.model})` : ""}: {fmtTokens(step.input_tokens)} in ·{" "}
               {fmtTokens(step.cached_tokens)} cached ·{" "}
               {fmtTokens(step.output_tokens)} out
             </span>

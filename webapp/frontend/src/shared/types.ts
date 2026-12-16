@@ -717,6 +717,7 @@ export interface TokenUsageStep {
   input_tokens: number;
   cached_tokens: number;
   output_tokens: number;
+  model?: string;
 }
 
 export interface TokenUsage {

@@ -146,7 +146,8 @@ class FallbackGemini(Gemini):
             req = fallback_request(
                 llm_request,
                 self.fallback_model,
-                thinking_level=self.fallback_thinking_level,
+                # Keep the primary thinking_level on same-model hedges so Gemini 4's token-0 prefix cache stays intact.
+                thinking_level=None if same_model else self.fallback_thinking_level,
                 strip_signatures=not same_model,
             )
             return _StreamRunner(super(FallbackGemini, self).generate_content_async(req, stream))
@@ -265,16 +266,17 @@ def fallback_request(
     llm_request: LlmRequest,
     model: str,
     *,
-    thinking_level: str = COACH_FALLBACK_THINKING_LEVEL,
+    thinking_level: str | None = COACH_FALLBACK_THINKING_LEVEL,
     strip_signatures: bool = True,
 ) -> LlmRequest:
     request = llm_request.model_copy(deep=True)
     request.model = model
     request.config = request.config or types.GenerateContentConfig()
-    request.config.thinking_config = types.ThinkingConfig(
-        thinking_level=types.ThinkingLevel[thinking_level.upper()],
-        include_thoughts=True,
-    )
+    if thinking_level is not None:
+        request.config.thinking_config = types.ThinkingConfig(
+            thinking_level=types.ThinkingLevel[thinking_level.upper()],
+            include_thoughts=True,
+        )
     if strip_signatures:
         for content in request.contents or []:
             for part in content.parts or []:

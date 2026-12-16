@@ -387,3 +387,65 @@ def test_get_schedule_suppresses_past_only_card_when_paired_with_other_tools(run
     asyncio.run(get_schedule(upcoming, start_date="2026-10-26", end_date="2026-11-01"))
     assert SCHEDULE_DATA_STATE_KEY in upcoming.state
 
+
+def test_get_schedule_strips_generic_easy_prose_and_dedups_repeated_prescriptions(runner):
+    assert compact_prescription("11 km easy aerobic run in Zone 2.") is None
+    assert compact_prescription("10km Zone 2 Easy Aerobic Run") is None
+    assert compact_prescription(
+        "Easy aerobic recovery run between Tuesday's VO2max intervals and Friday's threshold session."
+    ) is None
+    assert compact_prescription("Easy Z1/Z2 recovery run (5:30-6:00/km).") == "5:30-6:00/km"
+    assert compact_prescription(
+        "Easy aerobic run. Keep heart rate strictly below 135 bpm. Conversational pace."
+    ) == "HR <135 bpm"
+    assert compact_prescription("Easy aerobic run keeping 130-140 bpm.") == "Easy aerobic run keeping 130-140 bpm."
+    assert "5x20s" in (compact_prescription("11km easy aerobic run in Zone 2 finishing with 5x20s strides.") or "")
+
+    sc_desc = "Lower-body and core heavy strength training: 3x12 hip thrust, 3x12 calf press, 3x12 adductors."
+    runner.workouts.extend([
+        {
+            "id": "w_sc_1", "date": "2027-04-07", "sport": "Strength", "title": "General S&C Work",
+            "type": "planned", "duration_planned": 0.75, "tss_planned": 25.0, "description": sc_desc,
+        },
+        {
+            "id": "w_e_hr_in_title", "date": "2027-04-08", "sport": "Run", "title": "10km Easy Run (HR <135)",
+            "type": "planned", "distance_planned_km": 10.0, "tss_planned": 60.0,
+            "description": "Easy aerobic run. Keep heart rate strictly below 135 bpm. Conversational pace.",
+        },
+        {
+            "id": "w_e_hr_missing", "date": "2027-04-09", "sport": "Run", "title": "Easy Run 10 km + 6x20s Strides",
+            "type": "planned", "distance_planned_km": 11.4, "tss_planned": 68.0,
+            "description": "Easy aerobic run, keep HR <135 bpm.",
+        },
+        {
+            "id": "w_e_str_dup", "date": "2027-04-10", "sport": "Run", "title": "11km Easy Run + Strides",
+            "type": "planned", "distance_planned_km": 11.0, "tss_planned": 65.0,
+            "description": "11 km easy run with strides.",
+        },
+        {
+            "id": "w_e_str_keep", "date": "2027-04-11", "sport": "Run", "title": "11km Easy Run",
+            "type": "planned", "distance_planned_km": 11.0, "tss_planned": 65.0,
+            "description": "11 km easy run with strides.",
+        },
+        {
+            "id": "w_sc_2", "date": "2027-04-14", "sport": "Strength", "title": "General S&C Work",
+            "type": "planned", "duration_planned": 0.75, "tss_planned": 25.0, "description": sc_desc,
+        },
+        {
+            "id": "w_sc_3", "date": "2027-04-15", "sport": "Strength", "title": "General S&C Work",
+            "type": "planned", "duration_planned": 0.75, "tss_planned": 25.0, "description": sc_desc,
+        },
+    ])
+    ctx = runner.ctx()
+    out = asyncio.run(get_schedule(ctx, start_date="2027-04-05", end_date="2027-04-18"))
+    assert out.count(sc_desc) == 1
+    assert "Wed/Thu: Str 'General S&C Work' 45' (same)" in out
+    assert "'10km Easy Run (HR <135)' (" not in out
+    assert "'Easy Run 10 km + 6x20s Strides' 11.4km (HR <135 bpm)" in out
+    assert "'11km Easy Run + Strides' (" not in out
+    assert "'11km Easy Run' (11 km easy run with strides.)" in out
+
+    # UI payload descriptions stay full-fidelity for repeated and stripped sessions.
+    wk2_sessions = ctx.state[SCHEDULE_DATA_STATE_KEY]["weeks"][1]["sessions"]
+    assert all(s["description"] == sc_desc for s in wk2_sessions if s["title"] == "General S&C Work")
+

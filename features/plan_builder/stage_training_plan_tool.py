@@ -42,7 +42,7 @@ def _rejected(tool_context: ToolContext, errors: list[dict]) -> str:
     if count_invocation_attempts(tool_context, _ATTEMPTS_STATE_KEY) >= MAX_PLAN_ATTEMPTS:
         result["give_up"] = True
         reply(tool_context, give_up_text(errors))  # stops the retries
-    return json.dumps(result)
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
 def _title(spec: dict, profile: dict, weeks: int) -> str:
@@ -67,7 +67,8 @@ async def stage_training_plan(
             base_staged_id != "current" and base.get("staged_id") != base_staged_id
         ):
             return json.dumps({"staged": 0, "message": (
-                "base_staged_id is not the current staged plan: stage the full plan without base_staged_id.")})
+                "base_staged_id is not the current staged plan: stage the full plan without base_staged_id.")},
+                ensure_ascii=False, separators=(",", ":"))
         defaults = {
             "start_date": base["spec"]["start_date"],
             "end_date": base["spec"].get("end_date"),
@@ -132,7 +133,10 @@ async def stage_training_plan(
     if workouts is None:
         # Never diff against a calendar we could not read: that would create duplicates.
         reply(tool_context, CALENDAR_UNAVAILABLE_TEXT)
-        return json.dumps({"staged": 0, "message": "The calendar could not be read; the runner was told to retry."})
+        return json.dumps(
+            {"staged": 0, "message": "The calendar could not be read; the runner was told to retry."},
+            ensure_ascii=False, separators=(",", ":"),
+        )
     # A plan edit keeps the zones it was staged with, so unchanged weeks expand identically.
     zones = (
         base["zones"]
@@ -168,7 +172,7 @@ async def stage_training_plan(
         "events": len(payload_events),
         "counts": {k: totals[k] for k in ("create", "update", "delete", "keep")},
         "message": "Staged. The runner sees the plan card with Apply to TrainingPeaks; the turn has ended.",
-    })
+    }, ensure_ascii=False, separators=(",", ":"))
 
 
 stage_training_plan_tool = FunctionTool(stage_training_plan)

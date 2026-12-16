@@ -31,7 +31,7 @@ if [ -z "${GOOGLE_CLOUD_LOCATION:-}" ]; then
     exit 1
 fi
 
-for bin in agents-cli gcloud jq; do
+for bin in agents-cli gcloud jq curl; do
     if ! command -v "$bin" >/dev/null 2>&1; then
         echo "Error: Required tool '$bin' is not installed or not on PATH." >&2
         if [ "$bin" = "agents-cli" ]; then
@@ -172,6 +172,33 @@ if ! gcloud kms keys describe "${KMS_KEY_NAME}" \
     fi
 fi
 
+# Preflight: agents-cli 1.8.0 has no --remove-env-vars and re-sends existing remote env vars on
+# every update, so fail closed if DEV_RUNNER_EMAIL is still set on the live Agent Runtime.
+if [ "$DEPLOY_AGENT" = true ] && [ -f deployment_metadata.json ]; then
+    REMOTE_RUNTIME_ID=$(jq -r '.remote_agent_runtime_id // empty' deployment_metadata.json)
+    if [ -n "$REMOTE_RUNTIME_ID" ]; then
+        ACCESS_TOKEN=$(gcloud auth print-access-token 2>/dev/null || true)
+        REMOTE_RUNTIME_JSON=""
+        if [ -n "$ACCESS_TOKEN" ] && REMOTE_RUNTIME_JSON=$(curl -sfS \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "X-Goog-User-Project: ${PROJECT_ID}" \
+            "https://${REGION}-aiplatform.googleapis.com/v1/${REMOTE_RUNTIME_ID}"); then
+            HAS_DEV_EMAIL=$(printf '%s' "$REMOTE_RUNTIME_JSON" | jq -r '[.spec.deploymentSpec.env[]? | select(.name == "DEV_RUNNER_EMAIL")] | length')
+            if [ "$HAS_DEV_EMAIL" -gt 0 ]; then
+                echo "Error: DEV_RUNNER_EMAIL is still set on live Agent Runtime '${REMOTE_RUNTIME_ID}'." >&2
+                echo "agents-cli preserves existing env vars across deploys; remove it first via:" >&2
+                echo "  PATCH https://${REGION}-aiplatform.googleapis.com/v1/${REMOTE_RUNTIME_ID}?updateMask=spec.deployment_spec.env" >&2
+                exit 1
+            fi
+        elif [ "$DRY_RUN" = true ]; then
+            echo "[DRY RUN] Note: Could not inspect live Agent Runtime '${REMOTE_RUNTIME_ID}' for DEV_RUNNER_EMAIL."
+        else
+            echo "Error: Could not inspect live Agent Runtime '${REMOTE_RUNTIME_ID}' to verify DEV_RUNNER_EMAIL is absent." >&2
+            exit 1
+        fi
+    fi
+fi
+
 GIT_SHA=$(git describe --always --dirty 2>/dev/null || echo "local")
 RUNTIME_ENV_VARS=(
     "SESSION_SERVICE_URI=${SESSION_URI}"
@@ -210,6 +237,7 @@ if [ "$DRY_RUN" = true ]; then
             --region "${REGION}" \
             --service-name "${AGENT_DISPLAY_NAME}" \
             --service-account "${IDENTITY}" \
+            --min-instances 1 \
             --update-env-vars "${RUNTIME_ENV_CSV}" \
             --dry-run
     fi
@@ -235,6 +263,7 @@ if [ "$DEPLOY_AGENT" = true ]; then
         --region "${REGION}" \
         --service-name "${AGENT_DISPLAY_NAME}" \
         --service-account "${IDENTITY}" \
+        --min-instances 1 \
         --update-env-vars "${RUNTIME_ENV_CSV}"
 fi
 

@@ -48,7 +48,16 @@ _NOT_FOUND_MESSAGE = (
     "title), and stage the full set again."
 )
 _REFUSED_MESSAGE = "Completed workouts are never deleted: tell the runner which `refused` entries stay."
-_NEEDS_STRUCTURE_MESSAGE = (
+_NEEDS_RETRY_TAIL = (
+    "Ready items and `message` from this turn are kept automatically—re-send ONLY the `needs_structure` entries "
+    "(omit `message` and distance_km/duration_minutes) and do not ask the runner."
+)
+_NEEDS_CODE_FIX_MESSAGE = (
+    "Nothing was staged: fix the session `code` for each `needs_structure` entry "
+    "(e.g. 'E 8 +strides', 'T 2x15\\' r2\\'', 'L 22 +6@M', 'RACE 15k @4:35 Name', 'B 60\\' Z2'). "
+    + _NEEDS_RETRY_TAIL
+)
+_STRUCTURE_SCHEMA_HINT = (
     "Nothing was staged: every Run/Bike workout you create, or whose distance/duration you change, needs a session "
     "`code` (e.g. 'E 8 +strides', 'T 2x15\\' r2\\'', 'L 22 +6@M', 'RACE 15k @4:35 Name', 'B 60\\' Z2') or complete `structure` "
     "(when `current_structure` is given and only one step changes, copy untouched blocks verbatim). "
@@ -57,9 +66,8 @@ _NEEDS_STRUCTURE_MESSAGE = (
     '(primaryIntensityMetric: omit for run pace; "percentOfThresholdHr"|bike "percentOfFtp"); '
     'step={"name","intensityClass":"warmUp"|"active"|"rest"|"coolDown"|"other","distance_m"|"duration_seconds",'
     '"pace":"M:SS-M:SS"|"intensity_min"+"intensity_max"}. '
-    "Ready items and `message` from this turn are kept automatically—re-send ONLY the `needs_structure` entries "
-    "(omit `message` and distance_km/duration_minutes) and do not ask the runner."
 )
+_NEEDS_STRUCTURE_MESSAGE = _STRUCTURE_SCHEMA_HINT + _NEEDS_RETRY_TAIL
 # Rejected (needs_structure) staging attempts allowed in one turn before the app stops the retries.
 MAX_NEEDS_STRUCTURE_ATTEMPTS = 3
 MAX_STAGED_PREVIEW_LINES = 12
@@ -199,6 +207,28 @@ async def _current_workouts(tool_context: ToolContext, workout_ids: list[str], c
     return {w: cached_details[w] for w in dict.fromkeys(workout_ids) if w in cached_details}
 
 
+def _compact_needs_structure(entries: list[dict]) -> list[dict]:
+    """Drops redundant `reason` and null `current_structure` keys to keep retry payloads lean."""
+    return [
+        {
+            k: v
+            for k, v in entry.items()
+            if not (k == "reason" and v == "needs_structure") and not (k == "current_structure" and v is None)
+        }
+        for entry in entries
+    ]
+
+
+def _needs_structure_message(entries: list[dict]) -> str:
+    code_only = all(
+        (why := str(n.get("why") or "")).startswith("invalid code ")
+        and "`structure`" not in why
+        and n.get("current_structure") is None
+        for n in entries
+    )
+    return _NEEDS_CODE_FIX_MESSAGE if code_only else _NEEDS_STRUCTURE_MESSAGE
+
+
 def _preview_staged_lines(staged: list[dict]) -> list[str]:
     lines = [compact_staged_line(c) for c in staged[:MAX_STAGED_PREVIEW_LINES]]
     extra = len(staged) - MAX_STAGED_PREVIEW_LINES
@@ -211,7 +241,7 @@ async def stage_workout_changes(
     tool_context: ToolContext, changes: list[Union[str, dict[str, Any]]], message: str = ""
 ) -> str:
     """Stages workout/note/event edits; why in `message` (omit on move/rename).
-`changes`: '2026-12-01: I 6x400 @4:10-4:15 w90"; delete strength' | '2026-12-25 -> 2026-12-26: run' | 'delete id=<wid>' | '2026-12-19: note Title | Text' | '2026-10-31: event B RunningRoad 10k Name | goal=42:30' (or {"date_str","title","structure"}).
+`changes`: '2026-12-01: I 6x400 @4:10-4:15 w90"; delete strength' | '2026-12-25 -> 2026-12-26: run' | 'delete id=<wid>' | '2026-12-19: note Title | Text' | '2026-10-31: event B RunningRoad 10k Name | goal=42:30' (or {"date_str","title","structure":{"steps":[{"name","intensityClass":"warmUp|active|rest|coolDown","distance_m"|"duration_seconds","pace"}]}}).
 Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|full|core-hips|plyo|mobility),X (swim|walk); r2'|w90"; am|mid|pm; +create,-strides."""
     invocation = getattr(tool_context, "invocation_id", None)
     saved_cache = tool_context.state.get(_TP_CACHE_STATE_KEY)
@@ -295,7 +325,11 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
     result: dict[str, Any] = {"staged": 0}
     if needs_structure:
         # Never stage a partial set the runner could apply: keep ready items in temp draft and re-stage only fixes.
-        result.update({"needs_structure": needs_structure, "ready": len(staged), "message": _NEEDS_STRUCTURE_MESSAGE})
+        result.update({
+            "needs_structure": _compact_needs_structure(needs_structure),
+            "ready": len(staged),
+            "message": _needs_structure_message(needs_structure),
+        })
         if count_invocation_attempts(tool_context, _ATTEMPTS_STATE_KEY) >= MAX_NEEDS_STRUCTURE_ATTEMPTS:
             result["give_up"] = True
             tool_context.state[_TP_CACHE_STATE_KEY] = None
@@ -353,7 +387,7 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
     all_window_days = sorted({*days, *event_days})
     if all_window_days:
         result["window"] = f"{iso_date(min(all_window_days))}..{iso_date(max(all_window_days))}"
-    return json.dumps(result)
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
 stage_workout_changes_tool = FunctionTool(stage_workout_changes)

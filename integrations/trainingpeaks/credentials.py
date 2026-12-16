@@ -133,7 +133,7 @@ async def resolve_tp_cookie(state: Any) -> str:
     profile = state.get("user_profile") if state is not None else None
     runner_id = profile_user_id(profile) if isinstance(profile, dict) else None
     cookie = await get_runner_tp_cookie(runner_id) if runner_id else None
-    if not cookie and (dev_email := dev_runner_email()):
+    if not runner_id and (dev_email := dev_runner_email()):
         cookie = await get_tp_cookie_for_email(dev_email)
     if not cookie:
         raise TrainingPeaksNotConnected("TrainingPeaks is not connected for this runner.")

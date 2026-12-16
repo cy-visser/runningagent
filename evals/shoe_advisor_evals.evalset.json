@@ -4,24 +4,24 @@
     "initial_session": {
       "state": {
         "user_profile": {
-          "firstname": "Cyrille",
-          "lastname": "Visser",
-          "age": "49",
-          "height": "1.92m",
-          "weight": "84kg",
-          "location": "Amsterdam, Netherlands",
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "age": "38",
+          "height": "1.80m",
+          "weight": "78kg",
+          "location": "Portland, OR",
           "goal_type": "plan",
           "north_star": {
             "goal": "Sub-3:20 Marathon",
-            "race_name": "London Marathon",
+            "race_name": "Spring City Marathon",
             "start_date": "2027-11-01",
-            "race_date": "2028-04-23",
+            "race_date": "2028-04-16",
             "planned": false
           },
           "sub_goals": [
             {
               "goal": "Sub-21 5K",
-              "race_name": "5k Twiskemolenloop",
+              "race_name": "Winter 5K",
               "start_date": "2026-11-30",
               "race_date": "2027-02-07",
               "planned": true
@@ -52,7 +52,7 @@
             }
           }
         ],
-        "reference": "The Brooks Ghost 18 uses a 10mm heel-to-toe drop (down from 12mm on older Ghost versions, ~36/26mm stack) with nitrogen-infused DNA LOFT v3 cushioning and no rigid carbon plate. For an 84kg runner building easy volume toward a Sub-3:20 marathon, that 10mm drop and flexible neutral platform moderate eccentric Achilles and soleus loading compared with lower-drop or stiff plated shoes."
+        "reference": "The Brooks Ghost 18 uses a 10mm heel-to-toe drop (down from 12mm on older Ghost versions, ~36/26mm stack) with nitrogen-infused DNA LOFT v3 cushioning and no rigid carbon plate. For a 78kg runner building easy volume toward a Sub-3:20 marathon, that 10mm drop and flexible neutral platform moderate eccentric Achilles and soleus loading compared with lower-drop or stiff plated shoes."
       }
     ]
   },
@@ -61,24 +61,24 @@
     "initial_session": {
       "state": {
         "user_profile": {
-          "firstname": "Cyrille",
-          "lastname": "Visser",
-          "age": "49",
-          "height": "1.92m",
-          "weight": "84kg",
-          "location": "Amsterdam, Netherlands",
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "age": "38",
+          "height": "1.80m",
+          "weight": "78kg",
+          "location": "Portland, OR",
           "goal_type": "plan",
           "north_star": {
             "goal": "Sub-3:20 Marathon",
-            "race_name": "London Marathon",
+            "race_name": "Spring City Marathon",
             "start_date": "2027-11-01",
-            "race_date": "2028-04-23",
+            "race_date": "2028-04-16",
             "planned": false
           },
           "sub_goals": [
             {
               "goal": "Sub-1:34 Half Marathon",
-              "race_name": "Amsterdam Half Marathon",
+              "race_name": "Autumn Half Marathon",
               "start_date": "2027-08-01",
               "race_date": "2027-10-31",
               "planned": false
@@ -109,7 +109,308 @@
             }
           }
         ],
-        "reference": "The Adidas Adizero Adios Pro 5 is already out and changed significantly from the Adios Pro 3: it drops weight to roughly 170-177g, tunes Lightstrike Pro firmer, and replaces individual EnergyRods with a perimeter carbon EnergyRim. Caution: its brand drop dropped to 4-5mm (lab-measured ~5.6-7.6mm), which is a genuine soleus/calf watchpoint at 84kg given your Metaspeed Edge Tokyo calf pain. Test it carefully on a 20km progression run, or compare current-generation 8-10mm drop racers and forgiving nylon-plated options like your Saucony Speed 5 for Sub-1:34 HM and Sub-3:20 Marathon paces."
+        "reference": "The Adidas Adizero Adios Pro 5 is already out and changed significantly from the Adios Pro 3: it drops weight to roughly 170-177g, tunes Lightstrike Pro firmer, and replaces individual EnergyRods with a perimeter carbon EnergyRim. Caution: its brand drop dropped to 4-5mm (lab-measured ~5.6-7.6mm), which is a genuine soleus/calf watchpoint at 78kg given your Metaspeed Edge Tokyo calf pain. Test it carefully on a 20km progression run, or compare current-generation 8-10mm drop racers and forgiving nylon-plated options like your Saucony Speed 5 for Sub-1:34 HM and Sub-3:20 Marathon paces."
+      }
+    ]
+  },
+  {
+    "name": "multi_shoe_rotation_and_calf_pain_racer",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "age": "38",
+          "height": "1.80m",
+          "weight": "78kg",
+          "location": "Portland, OR",
+          "goal_type": "plan",
+          "north_star": {
+            "goal": "Sub-3:20 Marathon",
+            "race_name": "Spring City Marathon",
+            "start_date": "2027-11-01",
+            "race_date": "2028-04-16",
+            "planned": false
+          },
+          "sub_goals": [
+            {
+              "goal": "Sub-1:34 Half Marathon",
+              "race_name": "Summer Half Marathon",
+              "start_date": "2027-03-22",
+              "race_date": "2027-06-12",
+              "planned": true
+            }
+          ],
+          "shoe_rotation": {
+            "easy": "Brooks Ghost 18",
+            "tempo": "Saucony Speed 5",
+            "interval": "Saucony Speed 5",
+            "long_run": "Asics Megablast",
+            "race": "Adidas Adios Pro 4"
+          }
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "I absolutely love my Brooks Ghost 18 shoes. Best shoes I ever had for easy runs. I also have Vomero Plus. These shoes run super nice but my muscles take a beating in them. Asics Megablast have served me well during my long runs and 2 marathons but late race I feel the high stack is killing my ankles and I think this is one of the reasons why I break down after 27k. Saucony Speed 5 are again amazing tempo/interval shoes. I dont feel fast in them but they feel very stable and make it easy to run in. The best race day shoes I have used was the Adios Pro 3. Never had an issue in it. I now have the Adios Pro 4 but I will not use that for my spring marathon. I also had the Endorphin Pro 5 and my calf hurt for a week after a 21k HM, and the Asics Metaspeed Edge Tokyo hurt my calf for 3 weeks after a HM. Im looking for a race day shoe for my summer half marathon (maybe the Adios Pro 4 I have with 46k on them, maybe the Pro 5, or a different shoe). Soft and high stack is not for me, and too harsh like the Ride 18 is also not for me.",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Based on verified specs, your pattern favors moderate-to-high drop, balanced firmness, and a stable base over ultra-soft high-stack foams or aggressive low-drop carbon plates. Give a clear recommendation for the summer half marathon using your low-mileage Adios Pro 4 only after a longer HM-pace test run, compare the Adios Pro 5's verified drop and geometry against your calf history, and shortlist one or two stable, current-generation racers without citing unverified specs."
+      }
+    ]
+  },
+  {
+    "name": "race_day_shoe_search_and_effortless_followup",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "age": "38",
+          "height": "1.80m",
+          "weight": "78kg",
+          "location": "Portland, OR",
+          "goal_type": "plan",
+          "north_star": {
+            "goal": "Sub-3:20 Marathon",
+            "race_name": "Spring City Marathon",
+            "start_date": "2027-11-01",
+            "race_date": "2028-04-16",
+            "planned": false
+          },
+          "shoe_rotation": {
+            "easy": "Brooks Ghost 18",
+            "tempo": "Saucony Speed 5",
+            "interval": "Saucony Speed 5",
+            "long_run": "Asics Megablast",
+            "race": "Adidas Adios Pro 4"
+          }
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "Im looking for a race day shoe. Brooks Ghost: amazing. Saucony Speed 5: amazing. Adios Pro 4: have to test but I think too soft for marathon. Megablast: I think it takes too much muscle correction after 27k. Metaspeed Edge Tokyo: calves hurt for 3 weeks after a HM. Endorphin Pro 4: calves hurt for 1 week after a HM. Adios Pro 3: calves were fine after a HM.",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Synthesize the verified drop, stack, foam firmness, plate/rod stiffness, and stability across the liked and problematic shoes, then recommend stable, calf-friendlier current-generation race-day options and how to test them before race day."
+      },
+      {
+        "query": "Check the Hoka Rocket X 3 specs",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {
+              "models": [
+                "Hoka Rocket X 3"
+              ]
+            }
+          }
+        ],
+        "reference": "Summarize the verified Hoka Rocket X 3 drop, stack height, weight, midsole foam, carbon plate, and stability/rocker mechanics, and compare its calf and ankle stability fit against the runner's history."
+      },
+      {
+        "query": "Does the Hoka Rocket X 3 make me feel run effortless at 4:35?",
+        "expected_tool_use": [],
+        "reference": "Answer directly from the already-fetched Hoka Rocket X 3 specs without re-querying: explain realistically how its geometry, foam, and plate suit 4:35/km cruising and late-race stability, noting that no shoe replaces aerobic fitness and it should be tested on a long run with goal-pace blocks."
+      }
+    ]
+  },
+  {
+    "name": "marathon_long_run_and_race_shoe_blocks",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "age": "38",
+          "height": "1.80m",
+          "weight": "78kg",
+          "location": "Portland, OR",
+          "goal_type": "plan",
+          "north_star": {
+            "goal": "Sub-3:20 Marathon",
+            "race_name": "Spring City Marathon",
+            "start_date": "2027-11-01",
+            "race_date": "2028-04-16",
+            "planned": false
+          },
+          "shoe_rotation": {
+            "easy": "Brooks Ghost 18",
+            "tempo": "Saucony Speed 5",
+            "interval": "Saucony Speed 5",
+            "long_run": "Asics Megablast",
+            "race": "Adidas Adios Pro 4"
+          }
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "when I start my marathon block, what would the best long run shoe (I will do lots of long runs with 4:30 blocks in them) and what would be the best racing shoe. I'll keep Speed 5 for tempo work and Brooks Ghost for all easy runs.",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Look up current-generation super-trainer and race-day candidates, note gently that 4:30/km is faster than Sub-3:20 marathon pace (~4:44/km), and recommend a stable long-run shoe plus a complementary race-day shoe paired with the Ghost 18 and Speed 5."
+      },
+      {
+        "query": "yeah I meant 4:40 blocks. I want a shoe which feels fast and stable. Megablast is great but after 27k I feel less stable. The SonicBlast 2 is much better for me. Im using that in 2027 for all long runs in both HM blocks.",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Verify the Asics SonicBlast 2 specs and explain how it fits 4:40/km marathon-pace blocks and late-run stability past 27 km compared with the Megablast, refining the long-run and race-day pairing."
+      }
+    ]
+  },
+  {
+    "name": "single_model_spec_followup_hyperion_elite_6",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "age": "38",
+          "height": "1.80m",
+          "weight": "78kg",
+          "location": "Portland, OR",
+          "training_goal": "Sub-3:20 Marathon",
+          "timeline": "2028-04-16",
+          "shoe_rotation": {
+            "easy": "Brooks Ghost 18",
+            "tempo": "Saucony Speed 5",
+            "long_run": "Asics Megablast",
+            "race": "Adidas Adios Pro 4"
+          }
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "and what about the Brooks Hyperion Elite 6?",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {
+              "models": [
+                "Brooks Hyperion Elite 6"
+              ]
+            }
+          }
+        ],
+        "reference": "Look up the Brooks Hyperion Elite 6 and report its verified release status, drop, stack height, weight, foam, plate, and stability/geometry, explaining how it fits a runner targeting a Sub-3:20 marathon who likes the Brooks Ghost 18."
+      }
+    ]
+  },
+  {
+    "name": "tempo_shoe_replacement_and_successor_correction",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "age": "38",
+          "height": "1.80m",
+          "weight": "78kg",
+          "location": "Portland, OR",
+          "training_goal": "Sub-3:20 Marathon",
+          "timeline": "2028-04-16",
+          "shoe_rotation": {
+            "easy": "Brooks Ghost 18",
+            "tempo": "Saucony Speed 5",
+            "interval": "Saucony Speed 5",
+            "long_run": "Asics Megablast",
+            "race": "Adidas Adios Pro 4"
+          }
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "I might replace the Speed 5 with a different tempo shoe before the marathon block. Any good options?",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Look up current-generation tempo trainers and recommend 2-3 verified alternatives to the Saucony Endorphin Speed 5, comparing drop, stack, weight, plate/flex, and stability."
+      },
+      {
+        "query": "The EVO sl is replaced with the EVO SL 2",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Verify the Adidas Adizero EVO SL 2 via lookup_shoes, acknowledge the newer generation accurately, and summarize its verified specs and fit as a tempo-shoe option."
+      }
+    ]
+  },
+  {
+    "name": "fresh_shoe_repurpose_and_walking_followup",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "age": "38",
+          "height": "1.80m",
+          "weight": "78kg",
+          "location": "Portland, OR",
+          "training_goal": "Sub-21 5K",
+          "timeline": "2027-02-07",
+          "shoe_rotation": {
+            "easy": "Brooks Ghost 18",
+            "tempo": "Saucony Speed 5",
+            "long_run": "Asics Megablast",
+            "race": "Adidas Adios Pro 4"
+          }
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "Not sure what I should do with the Vomero Plus. They are quite fresh, but they tire my legs. Selling them is difficult. Should I throw them away, or use them only for one easy run per week?",
+        "expected_tool_use": [
+          {
+            "tool_name": "lookup_shoes",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Verify the Nike Vomero Plus specs and give a practical recommendation: avoid tossing a fresh pair, explain why a tall soft midsole can fatigue stabilizing muscles compared with the Ghost 18, and suggest limiting it to short recovery runs, walking, or donating if legs still feel beat up."
+      },
+      {
+        "query": "Are they ok for walking?",
+        "expected_tool_use": [],
+        "reference": "Answer concisely from the already-fetched Vomero Plus specs without calling lookup_shoes again: explain that they are fine for casual walking if they feel stable underfoot, noting the high soft stack and rocker can feel slightly wobbly on uneven ground or long standing days."
       }
     ]
   }

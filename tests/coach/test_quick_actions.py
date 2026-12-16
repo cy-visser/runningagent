@@ -90,15 +90,18 @@ def test_quick_action_dispatches_without_routing_and_preserves_exact_prefix_for_
     report_req, chat_req = llm.requests[0], llm.requests[1]
     declared = {d.name for t in report_req.config.tools for d in getattr(t, "function_declarations", None) or []}
     assert "fetch_trend_data" not in declared
-    assert '<skill_protocol name="trend-analysis">' in (report_req.contents[-1].parts[0].text or "")
+    assert '<skill_protocol name="trend-analysis" scope="immediately-following-reply-only">' in (
+        report_req.contents[-1].parts[0].text or ""
+    )
     assert "### Next Block: Top 3" in (report_req.contents[-1].parts[0].text or "")
 
-    # Exact prefix-cache invariant across Turn 0 -> Turn 1:
+    # Exact prefix-cache invariant across Turn 0 -> Turn 1 (pinned report rubric stays in-place, not at tail):
     assert report_req.config.thinking_config == chat_req.config.thinking_config
     assert _system_text(report_req) == _system_text(chat_req)
     assert report_req.config.tools == chat_req.config.tools
-    assert report_req.contents[:3] == chat_req.contents[:3]
-    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in chat_req.contents for p in c.parts or [])
+    assert report_req.contents[:4] == chat_req.contents[:4]
+    assert sum(SKILL_PROTOCOL_START in (p.text or "") for c in chat_req.contents for p in c.parts or []) == 1
+    assert SKILL_PROTOCOL_START not in (chat_req.contents[-1].parts[0].text or "")
     assert chat_req.contents[1].parts[0].thought_signature == SYNTHETIC_THOUGHT_SIGNATURE
     assert QUICK_ACTION_STATE_KEY not in s.state
     user_texts = [p.text or "" for e in s.events if e.author == "user" for p in e.content.parts or []]

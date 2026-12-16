@@ -111,6 +111,41 @@ def _step_label(step: PlannedStep) -> str:
     return step.name
 
 
+def _is_short_stride_step(step: PlannedStep) -> bool:
+    if step.open_duration or "stride" not in (step.name or "").lower():
+        return False
+    if step.length_s is not None and step.length_s <= 45:
+        return True
+    if step.length_m is not None and step.length_m <= 200:
+        return True
+    return False
+
+
+def _collapsible_stride_blocks(blocks: dict[int, list[ExecutedStep]], is_bike: bool) -> set[int]:
+    """Repeated short-stride blocks safe to summarize only in `Repeated blocks:` (when a main work block exists)."""
+    if is_bike:
+        return set()
+    non_active = (WARMUP_INTENSITY, COOLDOWN_INTENSITY, REST_INTENSITY)
+    has_warmup = any(e.step.intensity == WARMUP_INTENSITY for execs in blocks.values() for e in execs)
+    has_main_work = any(
+        e.step.intensity not in non_active
+        and "stride" not in (e.step.name or "").lower()
+        and (e.step.block_reps >= 2 or has_warmup or (e.step.target_hi is not None and e.step.target_hi >= 88))
+        for execs in blocks.values()
+        for e in execs
+    )
+    if not has_main_work:
+        return set()
+    collapsed: set[int] = set()
+    for block_id, execs in blocks.items():
+        if execs[0].step.block_reps < 2 or any(is_short_step(e) for e in execs):
+            continue
+        active = [e for e in execs if e.step.intensity not in non_active]
+        if active and all(_is_short_stride_step(e.step) for e in active):
+            collapsed.add(block_id)
+    return collapsed
+
+
 def _block_title(execs: list[ExecutedStep]) -> str:
     """Human-readable set description (e.g. '3× 2.00 km Hard / 2:30 Easy') with no internal B1/B2/B3 index."""
     seen: dict[int, PlannedStep] = {}
@@ -172,9 +207,16 @@ def format_structured_execution(
         "percentOfFtp": "W",
     }.get(metric or "")
     delta_col = f"Δ ({delta_unit})" if delta_unit else "Δ vs target"
-    lines = [header, f"| Step | Target | {actual_col} | HR | {mech_col} | {delta_col} |", "|---|---|---|---|---|---|"]
+    blocks: dict[int, list[ExecutedStep]] = {}
+    for e in alignment.steps:
+        blocks.setdefault(e.step.block, []).append(e)
+    collapsed_blocks = _collapsible_stride_blocks(blocks, is_bike)
+
+    lines = [header, f"|Step|Target|{actual_col}|HR|{mech_col}|{delta_col}|", "|---|---|---|---|---|---|"]
     seen_targets: set[tuple[int, int]] = set()
     for e, dyn in zip(alignment.steps, step_dyns):
+        if e.step.block in collapsed_blocks:
+            continue
         key = (e.step.block, e.step.pos)
         if e.step.block_reps > 1 and e.step.rep > 1 and key in seen_targets and not is_short_step(e):
             tgt_cell = "″"
@@ -211,25 +253,27 @@ def format_structured_execution(
             delta_s = f"{round(raw_delta[0]):+d}"
         else:
             delta_s = f"{round(raw_delta[0]):+d} {raw_delta[1]}"
-        lines.append(f"| {_step_label(e.step)} | {tgt_cell} | {actual} | {hr} | {mech} | {delta_s} |")
+        lines.append(f"|{_step_label(e.step)}|{tgt_cell}|{actual}|{hr}|{mech}|{delta_s}|")
     for lap in alignment.extra_laps:
         lines.append(f"Extra lap (not in plan): {lap.get('Name') or 'lap'} {fmt_clock(lap_time(lap))}, {lap_km(lap):.2f} km")
 
     # Repeated blocks: compact rep-to-rep spread, HR drift, target hit rate, and mechanical drift.
     dyn_by_step = {id(e): d for e, d in zip(alignment.steps, step_dyns)}
-    blocks: dict[int, list[ExecutedStep]] = {}
-    for e in alignment.steps:
-        blocks.setdefault(e.step.block, []).append(e)
     rep_lines = []
-    for execs in blocks.values():
+    for block_id, execs in blocks.items():
         if execs[0].step.block_reps < 2:
             continue
+        is_collapsed = block_id in collapsed_blocks
         positions: dict[int, list[ExecutedStep]] = {}
         for e in execs:
             positions.setdefault(e.step.pos, []).append(e)
         summaries = []
         for p in positions.values():
             parts = []
+            if is_collapsed and p[0].step.intensity not in (WARMUP_INTENSITY, COOLDOWN_INTENSITY, REST_INTENSITY):
+                tgt_raw = format_target(p[0].step, metric, thr)
+                if tgt_raw != "no target":
+                    parts.append(f"target {tgt_raw}")
             if is_bike:
                 vals = [e.power for e in p if e.power]
                 if vals:
@@ -237,6 +281,10 @@ def format_structured_execution(
             else:
                 vals = [e.pace_s for e in p if e.pace_s]
                 if vals:
+                    if is_collapsed and p[0].step.intensity not in (WARMUP_INTENSITY, COOLDOWN_INTENSITY, REST_INTENSITY):
+                        lo_p, hi_p = min(vals), max(vals)
+                        actual_rng = fmt_pace(lo_p) if round(lo_p) == round(hi_p) else f"{fmt_clock(lo_p)}–{fmt_pace(hi_p)}"
+                        parts.append(f"actual {actual_rng}")
                     parts.append(f"spread {round(max(vals) - min(vals))}s")
             hrs = [e.hr_avg for e in p if e.hr_avg]
             if len(hrs) >= 2:

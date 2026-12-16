@@ -58,5 +58,7 @@ def web_app_url() -> Optional[str]:
 
 def dev_runner_email() -> Optional[str]:
     """Local-only fallback runner email for `adk web` and `adk eval` (never set in production)."""
+    if os.environ.get("K_SERVICE") or os.environ.get("APP_URL"):
+        return None
     value = (os.environ.get("DEV_RUNNER_EMAIL") or "").strip().lower()
     return value if value and "@" in value else None

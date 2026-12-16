@@ -820,3 +820,62 @@ def test_shoe_search_completeness_retry_discovery_sanitizer_and_prompts(monkeypa
     skill_text = get_skill_instructions("shoe-advisor") or ""
     assert 'never write "unverified"' in skill_text
     assert "never reject one full-carbon shoe for plate rigidity while recommending another" in skill_text
+
+
+def test_shoe_search_normalizes_brand_word_in_drop_without_retry(monkeypatch):
+    from running_coach.features.shoe_advisor.helpers.shoe_cache import ttl_days_for
+
+    # Trace 5e87a7#01: `Drop Asics 5mm` normalizes before lab-drop reconciliation and core-spec scoring.
+    raw = (
+        "**Asics Metaspeed Edge Tokyo** (2025, current, racing, neutral): "
+        "Drop Asics 5mm (lab 5mm) | Stack 39.5/34.5mm (lab 38.9/32.0mm) | 170g | FF Leap"
+    )
+    cleaned = shoe_search._sanitize_spec_summary(raw)
+    assert "Drop 5mm (lab 6.9mm)" in cleaned
+    assert shoe_search.has_core_specs(cleaned)
+    assert "Drop 6mm (lab 6.2mm)" in shoe_search._sanitize_spec_summary("Drop New Balance 6mm (lab 6.2mm)")
+    assert "Drop lab 5mm" in shoe_search._sanitize_spec_summary("Drop lab 5mm")
+
+    # Prompts no longer use `<brand>` inside `Drop ...mm`.
+    for prompt in (
+        shoe_search._build_single_spec_prompt("Asics Metaspeed Edge Tokyo", date(2026, 12, 13)),
+        shoe_search._build_completeness_retry_prompt("Asics Metaspeed Edge Tokyo", "partial", date(2026, 12, 13)),
+    ):
+        assert "Drop <X>mm (lab <Y>mm)" in prompt
+        assert "Drop <brand>mm" not in prompt
+
+    # Zero completeness retries and full 30-day TTL when the model emits `Drop Asics 5mm (lab 6.9mm)`.
+    meta = SimpleNamespace(
+        grounding_chunks=[SimpleNamespace(web=SimpleNamespace(title="runrepeat.com", uri="https://runrepeat.com"))],
+        web_search_queries=["Asics Metaspeed Edge Tokyo runrepeat"],
+    )
+    calls = {"n": 0}
+
+    class BrandDropModels:
+        async def generate_content(self, *, model: str, contents: str, config):
+            calls["n"] += 1
+            return SimpleNamespace(
+                text=(
+                    "**Asics Metaspeed Edge Tokyo** (2025, current, racing, neutral): "
+                    "Drop Asics 5mm (lab 6.9mm) | Stack 39.5/34.5mm (lab 38.9/32.0mm) | 170g | FF Leap"
+                ),
+                candidates=[SimpleNamespace(grounding_metadata=meta)],
+            )
+
+    class BrandDropClient:
+        def __init__(self, **kwargs):
+            self.aio = self
+
+        async def __aenter__(self):
+            return SimpleNamespace(models=BrandDropModels())
+
+        async def __aexit__(self, *args):
+            return None
+
+    monkeypatch.setattr(shoe_search.genai, "Client", BrandDropClient)
+    res = asyncio.run(shoe_search.lookup_shoe_specs(["Asics Metaspeed Edge Tokyo"], date(2026, 12, 13)))
+    assert calls["n"] == 1
+    rec = res["shoes"][0]
+    assert "Drop 5mm (lab 6.9mm)" in rec["summary"]
+    assert shoe_search.has_core_specs(rec["summary"])
+    assert ttl_days_for(rec) == 30

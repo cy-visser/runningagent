@@ -7,7 +7,7 @@ description: Power & physiological analysis of one completed ride.
 
 ## Protocol
 - Use windowed `Pw:Hr`, `EF` (`NP/HR`), and `Δ vs target` W as-is; ignore outdoor weather on indoor rides.
-- Weigh `NP` vs Avg W, `IF`, `Work (kJ)`, `TSS`, step/lap execution, and cadence against Sleep/HRV/RHR and leg fatigue before the next key/long run.
+- Weigh `NP` vs Avg W, `IF`, `Work (kJ)`, `TSS`, step/lap execution, and cadence against prior-day training (all sports, incl. evening S&C), PMC `TSB`, Sleep/HRV/RHR, and leg fatigue before the next key/long run. A single-day HRV dip with stable RHR and normal sleep after a hard/quality session, long run/ride, race, or heavy S&C is expected acute recovery (no `⚠️`); reserve `⚠️`/`🔴` for unexplained, multi-day, or multi-marker (`RHR >= +3 bpm`, poor sleep, or drift/breakdown) dips.
 
 ## Output (no intro/outro; cite stats only to back judgements)
 - **Structured & Long Rides (`<= 180 words`)**:

@@ -90,21 +90,24 @@ async def apply_training_plan(tool_context: ToolContext, staged_id: str, week: i
     staged = state.get(STAGED_PLAN_STATE_KEY)
     if not isinstance(staged, dict) or not staged.get("weeks"):
         reply(tool_context, NOTHING_STAGED_TEXT)
-        return json.dumps({"success": False, "reason": "nothing_staged"})
+        return json.dumps({"success": False, "reason": "nothing_staged"}, ensure_ascii=False, separators=(",", ":"))
     if staged_id != staged.get("staged_id"):
         reply(tool_context, REPLACED_TEXT)
-        return json.dumps({"success": False, "reason": "replaced"})
+        return json.dumps({"success": False, "reason": "replaced"}, ensure_ascii=False, separators=(",", ":"))
     week = int(week)
     spec_week = next((w for w in staged["spec"]["weeks"] if w["week"] == week), None)
     if spec_week is None:
         reply(tool_context, week_not_found_text(week))
-        return json.dumps({"success": False, "reason": "week_not_found"})
+        return json.dumps({"success": False, "reason": "week_not_found"}, ensure_ascii=False, separators=(",", ":"))
     applied = state.get(APPLIED_PLAN_STATE_KEY)
     if not isinstance(applied, dict) or applied.get("staged_id") != staged_id:
         applied = new_applied(staged)
     if week in applied["weeks_done"]:
         tool_context.actions.skip_summarization = True  # idempotent: a resumed loop may resend a week
-        return json.dumps({"success": True, "week": week, "skipped": "already applied", APPLIED_PLAN_STATE_KEY: applied})
+        return json.dumps(
+            {"success": True, "week": week, "skipped": "already applied", APPLIED_PLAN_STATE_KEY: applied},
+            ensure_ascii=False, separators=(",", ":"),
+        )
 
     spec = staged["spec"]
     monday = week_monday(spec, week)
@@ -127,7 +130,10 @@ async def apply_training_plan(tool_context: ToolContext, staged_id: str, week: i
         applied = applied_after_week(applied, staged, week, {}, 1)
         state[APPLIED_PLAN_STATE_KEY] = applied
         _finish(tool_context, staged, applied, week, week_failed_text(week, [f"calendar not readable: {e}"]))
-        return json.dumps({"success": False, "week": week, "reason": "calendar_unavailable", APPLIED_PLAN_STATE_KEY: applied})
+        return json.dumps(
+            {"success": False, "week": week, "reason": "calendar_unavailable", APPLIED_PLAN_STATE_KEY: applied},
+            ensure_ascii=False, separators=(",", ":"),
+        )
 
     changes = [c for c in (plan_write_change(d) for d in diff_week(expanded, workouts, spec["mode"])) if c]
     if week_events:
@@ -152,7 +158,7 @@ async def apply_training_plan(tool_context: ToolContext, staged_id: str, week: i
                               APPLIED_PLAN_STATE_KEY: applied}
     if errors:
         result["errors"] = errors
-    return json.dumps(result)
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
 apply_training_plan_tool = FunctionTool(apply_training_plan)

@@ -80,6 +80,10 @@ _ECHOED_TEMPLATE_SEGMENT_RE = re.compile(
     r"^(?:Mechanics|Geometry|Ride)\s*:\s*rocker\s*,\s*(?:heel/forefoot\s+)?base\s+width\b.*$",
     re.IGNORECASE,
 )
+_DROP_BRAND_WORD_RE = re.compile(
+    r"\b(Drop\s+)(?:(?!lab\b)[A-Za-z]+\s+){1,2}(\d+(?:\.\d+)?\s*mm)\b",
+    re.IGNORECASE,
+)
 _CORE_DROP_RE = re.compile(r"\bDrop\s+\d", re.IGNORECASE)
 _CORE_STACK_RE = re.compile(r"\bStack[^|]*\d+(?:\.\d+)?\s*/\s*\d+", re.IGNORECASE)
 _CORE_WEIGHT_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:g|oz)\b", re.IGNORECASE)
@@ -213,6 +217,7 @@ def _sanitize_spec_summary(line: str) -> str:
     out = _LAB_EMPTY_PLACEHOLDER_RE.sub("", out)
     out = _UNVERIFIED_PAREN_RE.sub("", out)
     out = re.sub(r"\bplate/stiffness\b", "plate", out, flags=re.IGNORECASE)
+    out = _DROP_BRAND_WORD_RE.sub(r"\1\2", out)
 
     # Reconcile lab drop against lab heel/forefoot stack when both are present and inconsistent (> 1mm).
     stack_match = _LAB_STACK_RE.search(out)
@@ -459,7 +464,7 @@ def _build_single_spec_prompt(model: str, today: date) -> str:
         "if a version IS given, output that version and mark `superseded by <Newer>` if a newer one exists.\n"
         "Output ONLY ONE compact line (<=36 words, no intro/outro):\n"
         "**Canonical Name** (<year>, current|superseded by <Newer>|upcoming|discontinued|unknown, "
-        "<category>, neutral|stable_neutral|stability): Drop <brand>mm (lab <lab>mm) | Stack <H>/<F>mm "
+        "<category>, neutral|stable_neutral|stability): Drop <X>mm (lab <Y>mm) | Stack <H>/<F>mm "
         "(lab <H>/<F>mm) | <weight>g | <foam & verified HA/ER%> | <plate/rods & verified stiffness N> | "
         "Mechanics: <rocker, base width, torsional stability>\n"
         "Rules: report ONLY objective specs, lab measurements, and physical geometry/flex (never invent subjective "
@@ -476,7 +481,7 @@ def _build_completeness_retry_prompt(model: str, partial_summary: str, today: da
         f"Previous partial line was missing core numbers: {partial_summary}\n"
         "Output ONLY ONE compact line (<=36 words, no intro/outro) in the exact format:\n"
         "**Canonical Name** (<year>, current|superseded by <Newer>|upcoming|discontinued|unknown, "
-        "<category>, neutral|stable_neutral|stability): Drop <brand>mm (lab <lab>mm) | Stack <H>/<F>mm "
+        "<category>, neutral|stable_neutral|stability): Drop <X>mm (lab <Y>mm) | Stack <H>/<F>mm "
         "(lab <H>/<F>mm) | <weight>g | <foam & verified HA/ER%> | <plate/rods & verified stiffness N> | "
         "Mechanics: <rocker, base width, torsional stability>\n"
         "Rules: report ONLY objective specs, lab measurements, and physical geometry/flex (never invent subjective "

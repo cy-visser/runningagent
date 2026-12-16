@@ -494,7 +494,7 @@ describe("plan builder: Build Plan card and week-by-week apply loop", () => {
     const sseBody = [
       'event: session\ndata: {"session_id":"sess-usage-1"}\n\n',
       'event: message\ndata: {"text":"### Assessment\\nSchedule looks solid.","kind":"audit"}\n\n',
-      'event: usage\ndata: {"input_tokens":11409,"cached_tokens":4284,"output_tokens":445,"calls":2,"steps":[{"input_tokens":4859,"cached_tokens":0,"output_tokens":76},{"input_tokens":6550,"cached_tokens":4284,"output_tokens":369}]}\n\n',
+      'event: usage\ndata: {"input_tokens":11409,"cached_tokens":4284,"output_tokens":445,"calls":2,"steps":[{"input_tokens":4859,"cached_tokens":0,"output_tokens":76},{"input_tokens":6550,"cached_tokens":4284,"output_tokens":369,"model":"gemini-4-hydrogen"}]}\n\n',
       'event: done\ndata: {"session_id":"sess-usage-1"}\n\n',
     ].join("");
 
@@ -519,7 +519,7 @@ describe("plan builder: Build Plan card and week-by-week apply loop", () => {
     await waitFor(() => expect(screen.getByText("Tokens")).toBeInTheDocument());
     const tooltip = screen.getByRole("tooltip", { hidden: true });
     expect(tooltip).toHaveTextContent("Call 1: 4,859 in · 0 cached · 76 out");
-    expect(tooltip).toHaveTextContent("Call 2: 6,550 in · 4,284 cached · 369 out");
+    expect(tooltip).toHaveTextContent("Call 2 (gemini-4-hydrogen): 6,550 in · 4,284 cached · 369 out");
     expect(tooltip).toHaveTextContent("Total: 11,409 in · 4,284 cached · 445 out");
   });
 

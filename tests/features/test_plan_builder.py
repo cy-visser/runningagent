@@ -213,11 +213,75 @@ def test_clock_pace_range_on_steady_runs_uses_nearest_rounding():
     assert event_clock["title"] == "Event: Nescioloop 15k (@4:35)"
 
 
-@pytest.mark.parametrize("code", ["L 16 @M", "RACE 5k @4:99", "B 60' @4:10", "E 8 @4:99"])
+@pytest.mark.parametrize("code", ["L 16 @M", "RACE 5k @4:99", "B 60' @4:10", "E 8 @4:99", "E 10 @Z9"])
 def test_clock_pace_misuse_is_rejected_with_a_reason(code):
     with pytest.raises(CodeError) as err:
         build_session(code, ZONES)
     assert str(err.value)
+
+
+@pytest.mark.parametrize(
+    ("code", "baseline"),
+    [
+        ("E 10k @H1-H2", "E 10k"),
+        ("E 8.5k @Z1-Z2", "E 8.5k"),
+        ("E 10k @Z1–Z2", "E 10k"),
+        ("E 10k @HR1-HR2", "E 10k"),
+        ("E 10k @EASY", "E 10k"),
+        ("R 6k @Z1", "R 6k"),
+        ("L 18k @Z2", "L 18k"),
+        ("E 6k +strides @Z2", "E 6k +strides"),
+        ("E 10km @<135bpm", "E 10km"),
+        ("E 10km @HR<135", "E 10km"),
+        ("E 10km @HR<=140bpm", "E 10km"),
+        ("E 10km @≤135bpm", "E 10km"),
+        ("R 6km @<130bpm", "R 6km"),
+        ("L 18km @HR<140", "L 18km"),
+        ("E 6k +strides @<135bpm", "E 6k +strides"),
+    ],
+)
+def test_easy_zone_aliases_map_to_default_steady_band(code, baseline):
+    assert _work_targets(build_session(code, ZONES)["structured_workout"]) == _work_targets(
+        build_session(baseline, ZONES)["structured_workout"]
+    )
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'E 6k @5:48-6:20 +strides 6x20"@R w40"',
+        'E 6k @5:48-6:20 +strides 6x20" @Rp w40"',
+        'E 6k @5:48-6:20 +strides 6x20" @3:50-4:05 w40"',
+    ],
+)
+def test_stride_addon_accepts_trailing_intensity_tag_and_keeps_reps(code):
+    built = build_session(code, ZONES)
+    assert "6×" in built["description"] and '20"' in built["description"] and '40" walk' in built["description"]
+
+
+@pytest.mark.parametrize(
+    ("code", "expected_sport"),
+    [
+        ("L 21km (4km E + 5km @4:35-4:38 + 10km @4:26-4:28 + 2km E)", "Run"),
+        ("E 10 (5:45-6:15/km)", "Run"),
+        ('E 8 (with 4x20" strides)', "Run"),
+        ("B 60' (20' Z2 + 3x8' @SS r4')", "Bike"),
+    ],
+)
+def test_paced_parentheticals_raise_code_error_without_breaking_code_sport(code, expected_sport):
+    from running_coach.shared.session_codes.session_codes import code_sport
+
+    assert code_sport(code) == expected_sport
+    with pytest.raises(CodeError) as err:
+        build_session(code, ZONES)
+    assert "`structure`" in str(err.value)
+
+
+def test_harmless_nested_and_non_run_parentheticals_still_build():
+    assert build_session("EASY 10 (HR <135) @E", ZONES)["title"] == "Easy Run 10 km"
+    assert build_session('I 2x(4x400 @4:10 w60") r3\'', ZONES)["sport"] == "Run"
+    assert build_session("S 45' (3x8 squats)", ZONES)["sport"] == "Strength"
+    assert build_session("RACE 15k (goal 1:08:00) City 15K", ZONES, day=date(2027, 5, 23))["sport"] == "Run"
 
 
 @pytest.mark.parametrize(

@@ -12,12 +12,17 @@ Invariants for zero-config Vertex AI Implicit Prefix Caching:
    drop their signatures (never part of the prior turn's cached prefix; rationale is in `args["message"]`).
 4. Feature `SKILL.md` / `PROMPT.md` rubrics attach transiently at the tail of `contents` (`_append_transient`)
    only on the active step—never persisted to `session.events` and never mutating `system_instruction`.
-   Note: `gemini-4-argon` implicit caching requires a 4,096-token minimum (durable caching enabled
-   by default; explicit caching unsupported). Short Turn-1 prompts below 4,096 tokens log
-   `cached_tokens=0` until the shared prefix reaches 4,096 tokens on subsequent calls/turns.
+   `_PINNED_SKILLS` (the 5 report rubrics: `plan-audit`, `workout-analysis`, `bike-workout-analysis`,
+   `check-in-report`, `trend-analysis`) are re-inserted statelessly right after their non-error
+   `function_response` on later turns too, keeping `contents` strictly append-only so short follow-ups do
+   not shrink below the prior turn's implicit-cache checkpoint (`new_in < prev_in`).
+   Note: `gemini-4-argon` on `eu` uses implicit caching (explicit caching unsupported) with a ~2,049-token
+   uncached tail; live traces hit `prev_in - 2,049` down to `prev_in = 3,270` whenever `new_in >= prev_in`
+   (and `prev_in - 2,049 >= ~1,024`), while shorter Turn-1 prompts log `cached_tokens=0`.
 """
 
 import os
+import re
 from typing import Any, Optional
 
 import yaml
@@ -30,12 +35,14 @@ from opentelemetry import trace
 
 from ...features.trend_analysis.fetch_trend_data_tool import TREND_SYNTHESIS_PROMPT
 from ...integrations import package_paths
+from ...shared.athlete_settings import sport_family
 from ...shared.session_state import (
     APPLIED_PLAN_STATE_KEY,
     STAGED_PLAN_STATE_KEY,
     STANDALONE_WORKOUT_ALLOWED_TOOLS,
     WORKOUT_REPORT_STATE_KEY,
 )
+from ...shared.sports import BIKE_SPORTS, RUN_SPORTS
 from ..model_config import COACH_THINKING_LEVEL, SKILL_PROTOCOL_START
 from .quick_actions import (
     BIKE_WORKOUT_SKILL,
@@ -67,9 +74,21 @@ DEFAULT_THINKING = types.ThinkingConfig(
 _TOOL_TO_SKILL = {
     "fetch_checkin_data": "check-in-report",
     "fetch_plan_audit_data": "plan-audit",
+    "fetch_trend_data": TREND_ANALYSIS,
     "fetch_nutrition_context": "nutrition-planner",
     "lookup_shoes": "shoe-advisor",
 }
+# Report rubrics whose capped replies can be shorter than the rubric stay pinned right after their
+# function_response so `new_in < prev_in` never drops the implicit prefix cache.
+_PINNED_SKILLS = frozenset({
+    "plan-audit",
+    RUN_WORKOUT_SKILL,
+    BIKE_WORKOUT_SKILL,
+    "check-in-report",
+    TREND_ANALYSIS,
+})
+_WORKOUT_HEADER_SPORT_RE = re.compile(r"^### Workout Analysis\b.*\(([^()]+)\)\s*$", re.MULTILINE)
+_KNOWN_WORKOUT_SPORTS = frozenset(RUN_SPORTS | BIKE_SPORTS)
 _TERMINAL_STAGE_TOOLS = frozenset({"stage_workout_changes", "stage_training_plan"})
 _PLAN_INTAKE_PROMPT = (
     "Propose the training block for the NEXT UNPLANNED GOAL from `PLAN CONTEXT` above (<= 160 words, do NOT call "
@@ -258,8 +277,29 @@ def strip_stale_thoughts(
     return None
 
 
+def _is_skill_protocol_content(content: types.Content) -> bool:
+    parts = content.parts or []
+    return (
+        content.role == "user"
+        and bool(parts)
+        and all(p.function_response is None for p in parts)
+        and any((p.text or "").lstrip().startswith(SKILL_PROTOCOL_START) for p in parts)
+    )
+
+
+def _is_pinned_skill_protocol(content: types.Content) -> bool:
+    if not _is_skill_protocol_content(content):
+        return False
+    text = "\n".join(p.text or "" for p in (content.parts or []))
+    return any(f'{SKILL_PROTOCOL_START} name="{name}"' in text for name in _PINNED_SKILLS)
+
+
 def _is_runner_message(content: types.Content) -> bool:
-    return content.role == "user" and any(not p.function_response for p in content.parts or [])
+    return (
+        content.role == "user"
+        and not _is_skill_protocol_content(content)
+        and any(not p.function_response for p in content.parts or [])
+    )
 
 
 def _response_text(resp: types.FunctionResponse) -> str:
@@ -308,27 +348,125 @@ def _append_transient(llm_request: LlmRequest, text: str) -> None:
     llm_request.contents = [*(llm_request.contents or []), transient]
 
 
+def _skill_body(skill_name: str) -> Optional[str]:
+    return TREND_SYNTHESIS_PROMPT if skill_name == TREND_ANALYSIS else get_skill_instructions(skill_name)
+
+
+def _workout_skill_for_response(text: str, state: Any, *, is_active_turn: bool) -> str:
+    m = _WORKOUT_HEADER_SPORT_RE.search(text)
+    if m and m.group(1).strip().lower() in _KNOWN_WORKOUT_SPORTS:
+        return BIKE_WORKOUT_SKILL if sport_family(m.group(1)) == "bike" else RUN_WORKOUT_SKILL
+    # Legacy responses or synthetic fixtures without a trailing `(Sport)` tag: consult mutable
+    # `state` only on the active turn so a later run/bike analysis never flips an older prefix.
+    if is_active_turn and state:
+        report = state.get(WORKOUT_REPORT_STATE_KEY)
+        if isinstance(report, dict) and report.get("sport_family") == "bike":
+            return BIKE_WORKOUT_SKILL
+    return RUN_WORKOUT_SKILL
+
+
+def _pin_skill_protocols(contents: list[types.Content], state: Any = None) -> list[types.Content]:
+    """Re-inserts `_PINNED_SKILLS` immediately after each non-error `function_response` (stateless, idempotent)."""
+    turn_start = max((i for i, c in enumerate(contents) if _is_runner_message(c)), default=-1)
+    out: list[types.Content] = []
+    changed = False
+    turn_tools: set[str] = set()
+    for idx, content in enumerate(contents):
+        out.append(content)
+        if _is_runner_message(content):
+            turn_tools = set()
+            continue
+        if content.role == "model":
+            for part in content.parts or []:
+                if part.function_call and part.function_call.name:
+                    turn_tools.add(part.function_call.name)
+            continue
+        resps = [
+            p.function_response
+            for p in (content.parts or [])
+            if p.function_response and p.function_response.name
+        ]
+        if not resps:
+            continue
+        for resp in resps:
+            text = _response_text(resp)
+            if resp.name in _TERMINAL_STAGE_TOOLS or (text and not text.startswith("Error")):
+                turn_tools.add(resp.name)
+        if turn_tools & _TERMINAL_STAGE_TOOLS:
+            continue
+        is_active_turn = idx > turn_start
+        pinned: list[str] = []
+        for resp in resps:
+            text = _response_text(resp)
+            if not text or text.startswith("Error"):
+                continue
+            if resp.name == "analyze_workout":
+                # Standalone workout analysis gets the report rubric; multi-tool schedule/edit turns do not.
+                if "### Workout Analysis" not in text or (turn_tools - STANDALONE_WORKOUT_ALLOWED_TOOLS):
+                    continue
+                skill_name: Optional[str] = _workout_skill_for_response(text, state, is_active_turn=is_active_turn)
+            else:
+                skill_name = _TOOL_TO_SKILL.get(resp.name)
+            if skill_name in _PINNED_SKILLS and skill_name not in pinned:
+                pinned.append(skill_name)
+        if not pinned:
+            continue
+        following_texts: list[str] = []
+        j = idx + 1
+        while j < len(contents) and _is_skill_protocol_content(contents[j]):
+            following_texts.extend(p.text or "" for p in (contents[j].parts or []))
+            j += 1
+        following_blob = "\n".join(following_texts)
+        for skill_name in pinned:
+            tag = f'{SKILL_PROTOCOL_START} name="{skill_name}"'
+            if tag in following_blob:
+                continue
+            body = _skill_body(skill_name)
+            if not body:
+                continue
+            out.append(
+                types.Content(
+                    role="user",
+                    parts=[
+                        types.Part.from_text(
+                            text=f'{tag} scope="immediately-following-reply-only">\n{body}\n{SKILL_PROTOCOL_END}'
+                        )
+                    ],
+                )
+            )
+            changed = True
+    return out if changed else contents
+
+
 def inject_active_skill_protocol(
     callback_context: Optional[CallbackContext], llm_request: LlmRequest
 ) -> Optional[LlmResponse]:
-    """Attaches the active step's `SKILL.md` / `PROMPT.md` transiently at the tail of `contents`."""
+    """Pins `_PINNED_SKILLS` in-place and attaches the active step's `SKILL.md` / `PROMPT.md` at the tail."""
     contents = llm_request.contents or []
-    if not contents or any(
-        SKILL_PROTOCOL_START in (p.text or "") for c in contents for p in (c.parts or [])
-    ):
+    if not contents:
         return None
-
     state = callback_context.state if callback_context is not None else None
     inv_id = getattr(callback_context, "invocation_id", None) if callback_context is not None else None
+    contents = _pin_skill_protocols(contents, state=state)
+    llm_request.contents = contents
+
+    turn_start = max((i for i, c in enumerate(contents) if _is_runner_message(c)), default=-1)
+    active_slice = contents[turn_start + 1 :]
+    if _is_skill_protocol_content(contents[-1]) or any(
+        SKILL_PROTOCOL_START in (p.text or "")
+        for c in active_slice
+        if not _is_pinned_skill_protocol(c)
+        for p in (c.parts or [])
+    ):
+        return None
 
     if is_plan_intake(state, inv_id):
         _append_transient(llm_request, f'{SKILL_PROTOCOL_START} name="plan-intake">\n{_PLAN_INTAKE_PROMPT}\n{SKILL_PROTOCOL_END}')
         return None
 
-    turn_start = max((i for i, c in enumerate(contents) if _is_runner_message(c)), default=-1)
     active_resps = [
         p.function_response
-        for c in contents[turn_start + 1 :]
+        for c in active_slice
         for p in (c.parts or [])
         if p.function_response and p.function_response.name
     ]
@@ -348,21 +486,12 @@ def inject_active_skill_protocol(
             # Standalone workout analysis gets the report rubric; multi-tool schedule/edit turns do not.
             if data_tools - STANDALONE_WORKOUT_ALLOWED_TOOLS:
                 continue
-            report = state.get(WORKOUT_REPORT_STATE_KEY) if state else None
-            skill_name = (
-                BIKE_WORKOUT_SKILL
-                if isinstance(report, dict) and report.get("sport_family") == "bike"
-                else RUN_WORKOUT_SKILL
-            )
-            body = get_skill_instructions(skill_name)
-            break
-        if resp.name == "fetch_trend_data":
-            skill_name = TREND_ANALYSIS
-            body = TREND_SYNTHESIS_PROMPT
+            skill_name = _workout_skill_for_response(text, state, is_active_turn=True)
+            body = _skill_body(skill_name)
             break
         if resp.name in _TOOL_TO_SKILL:
             skill_name = _TOOL_TO_SKILL[resp.name]
-            body = get_skill_instructions(skill_name)
+            body = _skill_body(skill_name)
             break
 
     if not body:
@@ -373,7 +502,7 @@ def inject_active_skill_protocol(
             if body and staged_id and not _staged_id_in_contents(contents, staged_id):
                 body = f'{body}\n\n[Active unapplied staged plan: staged_id="{staged_id}"]'
 
-    if skill_name and body:
+    if skill_name and body and skill_name not in _PINNED_SKILLS:
         _append_transient(llm_request, f'{SKILL_PROTOCOL_START} name="{skill_name}">\n{body}\n{SKILL_PROTOCOL_END}')
     return None
 
@@ -424,7 +553,9 @@ def after_coach_model(
         getattr(usage, "tool_use_prompt_token_count", None)
     )
     step_cached = _int_metric(getattr(usage, "cached_content_token_count", None))
+    step_uncached = max(0, step_input - step_cached)
     step_thoughts = _int_metric(getattr(usage, "thoughts_token_count", None))
+    step_output = _int_metric(getattr(usage, "candidates_token_count", None)) + step_thoughts
 
     prev = state.get(SPAN_USAGE_STATE_KEY) if state is not None else None
     if isinstance(prev, dict) and inv_id and prev.get("invocation") == inv_id:
@@ -432,7 +563,9 @@ def after_coach_model(
             "invocation": inv_id,
             "input_tokens": prev.get("input_tokens", 0) + step_input,
             "cached_tokens": prev.get("cached_tokens", 0) + step_cached,
+            "uncached_tokens": prev.get("uncached_tokens", 0) + step_uncached,
             "thoughts_tokens": prev.get("thoughts_tokens", 0) + step_thoughts,
+            "output_tokens": prev.get("output_tokens", 0) + step_output,
             "llm_calls": prev.get("llm_calls", 0) + 1,
         }
     else:
@@ -440,7 +573,9 @@ def after_coach_model(
             "invocation": inv_id,
             "input_tokens": step_input,
             "cached_tokens": step_cached,
+            "uncached_tokens": step_uncached,
             "thoughts_tokens": step_thoughts,
+            "output_tokens": step_output,
             "llm_calls": 1,
         }
     if state is not None and inv_id:
@@ -449,6 +584,8 @@ def after_coach_model(
     span = trace.get_current_span()
     span.set_attribute("coach.input_tokens", totals["input_tokens"])
     span.set_attribute("coach.cached_tokens", totals["cached_tokens"])
+    span.set_attribute("coach.uncached_tokens", totals["uncached_tokens"])
     span.set_attribute("coach.thoughts_tokens", totals["thoughts_tokens"])
+    span.set_attribute("coach.output_tokens", totals["output_tokens"])
     span.set_attribute("coach.llm_calls", totals["llm_calls"])
     return None

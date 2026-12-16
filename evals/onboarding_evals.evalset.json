@@ -7,7 +7,7 @@
           "firstname": "Alex",
           "lastname": "Runner",
           "timeline": "2026-08-01",
-          "training_goal": "Berlin Marathon"
+          "training_goal": "City Marathon"
         }
       },
       "app_name": "running_coach",
@@ -15,14 +15,14 @@
     },
     "data": [
       {
-        "query": "I finished the Berlin Marathon last week! I want to start training for a 10K race in November.",
+        "query": "I finished the City Marathon last week! I want to start training for a 10K race in November.",
         "expected_tool_use": [
           {
             "tool_name": "request_new_goal",
             "tool_input": {}
           }
         ],
-        "reference": "Congratulations on finishing the Berlin Marathon! That is a huge accomplishment. Let's transition into setting up your new 10K goal and target race date."
+        "reference": "Congratulations on finishing the City Marathon! That is a huge accomplishment. Let's transition into setting up your new 10K goal and target race date."
       }
     ]
   },
@@ -56,7 +56,7 @@
           "firstname": "Taylor",
           "lastname": "Smith",
           "age": 34,
-          "location": "Utrecht"
+          "location": "Boulder, CO"
         }
       },
       "app_name": "running_coach",
@@ -78,7 +78,7 @@
           "firstname": "Taylor",
           "lastname": "Smith",
           "age": 34,
-          "location": "Utrecht"
+          "location": "Boulder, CO"
         }
       },
       "app_name": "running_coach",
@@ -86,7 +86,7 @@
     },
     "data": [
       {
-        "query": "I want a north star: sub 3:15 at the London Marathon in April 2028. Sub goals in 2027: sub 21 5K, sub 43 10K and sub 1:34 half marathon.",
+        "query": "I want a north star: sub 3:15 at the Spring City Marathon in April 2028. Sub goals in 2027: sub 21 5K, sub 43 10K and sub 1:34 half marathon.",
         "expected_tool_use": [],
         "reference": "Great plan: those sub goals line up as a progression toward 3:15. Each sub goal is a full training block, so for the 5K: when does the block start and on which date is the race that finishes it?"
       }
@@ -100,7 +100,7 @@
           "firstname": "Taylor",
           "lastname": "Smith",
           "age": 34,
-          "location": "Utrecht"
+          "location": "Boulder, CO"
         }
       },
       "app_name": "running_coach",
@@ -108,7 +108,7 @@
     },
     "data": [
       {
-        "query": "North star sub 3:15 London Marathon 2028-04-23. Sub goals: sub 21 5K from 2026-11-30 with a race on 2027-02-07, and sub 43 10K from 2027-01-15 with a race on 2027-03-14.",
+        "query": "North star sub 3:15 Spring City Marathon 2028-04-16. Sub goals: sub 21 5K from 2026-11-30 with a race on 2027-02-07, and sub 43 10K from 2027-01-15 with a race on 2027-03-14.",
         "expected_tool_use": [],
         "reference": "One concern: the 10K block starts on 2027-01-15, before your 5K race on 2027-02-07, so the two blocks overlap. Do you want to start the 10K block after the 5K race, for example on 2027-02-15?"
       }

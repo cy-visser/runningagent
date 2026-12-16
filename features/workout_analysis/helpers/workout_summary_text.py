@@ -114,7 +114,7 @@ def format_workout_analysis(
     header_parts = [f"[{w_id}]"]
     if title:
         header_parts.append(title)
-    if sport and sport.lower() not in (title or "").lower():
+    if sport:
         header_parts.append(f"({sport})")
     lines = [f"### Workout Analysis {' '.join(header_parts)}"]
 

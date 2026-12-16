@@ -1,13 +1,14 @@
-from datetime import date
+from datetime import date, timedelta
 import re
 from typing import Optional
 
 from ....shared.dates import monday_of, parse_date, parse_iso_timestamp
-from ....shared.sports import BIKE_SPORTS, RUN_SPORTS, sport_tier
+from ....shared.sports import BIKE_SPORTS, NON_TRAINING_SPORTS, RUN_SPORTS, sport_tier
 from ....shared.units import as_float
 from ....shared.workout_status import is_workout_completed
 
 _SPORT_FAMILIES = {"run": RUN_SPORTS, "bike": BIKE_SPORTS}
+_NON_TRAINING_LOWER = frozenset(s.lower() for s in NON_TRAINING_SPORTS)
 MAX_QUERY_CANDIDATES = 12
 
 
@@ -61,6 +62,91 @@ def format_other_sessions(others: list[dict], date_iso: str) -> str:
         f"Other completed sessions on {date_iso} (not analysed): {'; '.join(items)}. "
         "Call analyze_workout(workout_id=...) to analyse one."
     )
+
+
+def _local_hhmm(start_time: Optional[str]) -> Optional[str]:
+    text = str(start_time or "")
+    if "T" not in text:
+        return None
+    hhmm = text.split("T", 1)[1][:5]
+    return hhmm if len(hhmm) == 5 and hhmm != "00:00" else None
+
+
+def _format_prior_day_items(day_workouts: list[dict]) -> str:
+    if not day_workouts:
+        return "No completed sessions."
+    items: list[str] = []
+    tss_vals: list[float] = []
+    for w in sorted(day_workouts, key=_start_ordinal):
+        details = [str(w.get("sport") or "Workout").strip()]
+        hhmm = _local_hhmm(w.get("start_time"))
+        if hhmm:
+            details.append(hhmm)
+        dist_km = as_float(w.get("distance_actual_km"))
+        if dist_km is not None and dist_km > 0:
+            details.append(f"{dist_km:.1f} km")
+        hours = as_float(w.get("duration_actual"))
+        if hours is not None and hours > 0:
+            mins = round(hours * 60)
+            if mins > 0:
+                details.append(f"{mins} min")
+        tss = as_float(w.get("tss_actual"))
+        if tss is not None:
+            details.append(f"TSS {round(tss)}")
+            tss_vals.append(tss)
+        title = str(w.get("title") or w.get("sport") or "Workout").strip()
+        items.append(f"'{title}' ({', '.join(details)})")
+    line = "; ".join(items)
+    if len(tss_vals) >= 2:
+        line += f" — total TSS {round(sum(tss_vals))}"
+    return line
+
+
+def format_prior_training(workouts: Optional[list[dict]], workout_date: date, *, days: int = 1) -> str:
+    """Compact factual summary of completed training before `workout_date`, or '' when unavailable."""
+    if workouts is None or days < 1:
+        return ""
+    by_day: dict[date, list[dict]] = {}
+    for w in workouts:
+        if not isinstance(w, dict) or not is_workout_completed(w):
+            continue
+        if _sport_key(w) in _NON_TRAINING_LOWER:
+            continue
+        d = parse_date(w.get("date") or w.get("start_time"))
+        if d is not None:
+            by_day.setdefault(d, []).append(w)
+    prior_days = [workout_date - timedelta(days=offset) for offset in range(days, 0, -1)]
+    if days == 1:
+        d = prior_days[0]
+        return f"**Prior-day training ({d.isoformat()}, {d.strftime('%a')}):** {_format_prior_day_items(by_day.get(d, []))}"
+    lines = [f"**Prior training ({days} days before {workout_date.isoformat()}):**"]
+    for d in prior_days:
+        lines.append(f"- {d.isoformat()} ({d.strftime('%a')}): {_format_prior_day_items(by_day.get(d, []))}")
+    return "\n".join(lines)
+
+
+def format_pmc_line(daily_pmc: Optional[list[dict]], workout_date: date) -> str:
+    """Single-line CTL/ATL/TSB summary for `workout_date`, or '' when missing."""
+    if not daily_pmc:
+        return ""
+    iso = workout_date.isoformat()
+    row = next((r for r in daily_pmc if isinstance(r, dict) and str(r.get("date", ""))[:10] == iso), None)
+    if not row:
+        return ""
+    ctl = as_float(row.get("ctl"))
+    atl = as_float(row.get("atl"))
+    tsb = as_float(row.get("tsb"))
+    parts: list[str] = []
+    if ctl is not None:
+        parts.append(f"CTL {ctl:.1f}")
+    if atl is not None:
+        parts.append(f"ATL {atl:.1f}")
+    if tsb is not None:
+        parts.append(f"TSB {tsb:+.1f}")
+    if not parts:
+        return ""
+    ratio = f" (ATL:CTL {atl / ctl:.2f})" if (atl is not None and ctl is not None and ctl > 0) else ""
+    return f"- Load (PMC): {' | '.join(parts)}{ratio}"
 
 
 NO_WORKOUT_PREFIX = "No completed workout"

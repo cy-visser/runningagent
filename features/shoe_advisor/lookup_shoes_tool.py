@@ -278,7 +278,7 @@ async def lookup_shoes(
     models: Optional[list[str]] = None,
     query: Optional[str] = None,
 ) -> str:
-    """ONE call/turn: `models` ONLY for runner-named shoes (<=5; never guess picks); `query` for open picks (omit for specs)."""
+    """ONE call/turn: `models` ONLY for runner-named shoes (<=5; never guess picks); `query` for open picks (omit for specs; pass both to compare + get picks)."""
     profile = tool_context.state.get("user_profile") or {}
     clean_models = _dedupe_models(models)
     clean_query = (query or "").strip() or None

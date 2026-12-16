@@ -133,5 +133,91 @@
         "reference": "Here is the audit of your next 3 months of scheduled training: weekly volume ramp, spacing, long-run progression, and concrete recommendations."
       }
     ]
+  },
+  {
+    "name": "single_day_future_vo2max_lookup",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "timeline": "2027-02-07",
+          "training_goal": "Sub-21 5K"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "next VO2 max session is in 2 weeks on Tuesday. Check it",
+        "expected_tool_use": [
+          {
+            "tool_name": "get_schedule",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Fetch only that Tuesday's schedule rather than a full plan audit, report the planned VO2max workout details, and briefly assess whether the reps, pace, and recovery fit."
+      }
+    ]
+  },
+  {
+    "name": "next_friday_recovery_type_lookup",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "timeline": "2027-02-07",
+          "training_goal": "Sub-21 5K"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "So next Friday I should jog between the 3x 1.5k reps?",
+        "expected_tool_use": [
+          {
+            "tool_name": "get_schedule",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Look up next Friday's 3x1.5 km workout via get_schedule and confirm whether the prescribed recovery is a jog or walk, along with practical execution guidance."
+      }
+    ]
+  },
+  {
+    "name": "twelve_week_hm_block_and_in_context_recap",
+    "initial_session": {
+      "state": {
+        "user_profile": {
+          "firstname": "Alex",
+          "lastname": "Runner",
+          "timeline": "2027-06-12",
+          "training_goal": "Sub-1:34 Half Marathon"
+        }
+      },
+      "app_name": "running_coach",
+      "user_id": "test_user"
+    },
+    "data": [
+      {
+        "query": "Check my HM block between March 21st and June 12tgh. When would a 10k race be optimal?",
+        "expected_tool_use": [
+          {
+            "tool_name": "get_schedule",
+            "tool_input": {}
+          }
+        ],
+        "reference": "Fetch the half-marathon block schedule across March 21 to June 12 and recommend the best weekend for a 10K tune-up race without disrupting peak HM-specific long runs or the taper."
+      },
+      {
+        "query": "Great, show me the last 6 weeks before the HM of June 12th",
+        "expected_tool_use": [],
+        "reference": "Summarize the final 6 weeks leading into June 12 directly from the schedule already in conversation context without re-fetching."
+      }
+    ]
   }
 ]

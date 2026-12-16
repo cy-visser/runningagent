@@ -105,8 +105,8 @@ def _int_field(mapping: dict[str, Any], *keys: str) -> Optional[int]:
     return None
 
 
-def _extract_call_usage(adk_event: dict[str, Any]) -> Optional[dict[str, int]]:
-    """Extracts one LLM call's token counts from ADK `usageMetadata` / `usage_metadata`."""
+def _extract_call_usage(adk_event: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Extracts one LLM call's token counts (and optional model version) from an ADK event."""
     raw = adk_event.get("usageMetadata") or adk_event.get("usage_metadata")
     if not isinstance(raw, dict):
         return None
@@ -117,11 +117,15 @@ def _extract_call_usage(adk_event: dict[str, Any]) -> Optional[dict[str, int]]:
     thoughts = _int_field(raw, "thoughtsTokenCount", "thoughts_token_count")
     if prompt is None and tool_prompt is None and candidates is None and thoughts is None:
         return None
-    return {
+    step: dict[str, Any] = {
         "input_tokens": (prompt or 0) + (tool_prompt or 0),
         "cached_tokens": cached or 0,
         "output_tokens": (candidates or 0) + (thoughts or 0),
     }
+    model = adk_event.get("modelVersion") or adk_event.get("model_version")
+    if isinstance(model, str) and model.strip():
+        step["model"] = model.strip()
+    return step
 
 
 class TurnEventTranslator:
@@ -135,7 +139,7 @@ class TurnEventTranslator:
         # then the coded "changes staged" line), and the bubble shows all of them.
         self._final_texts: list[str] = []
         self._delta_open: bool = False
-        self._usage_steps: list[dict[str, int]] = []
+        self._usage_steps: list[dict[str, Any]] = []
         self._seen_usage_ids: set[str] = set()
 
     def _record_usage(self, adk_event: dict[str, Any], out: list[tuple[str, dict[str, Any]]]) -> None:

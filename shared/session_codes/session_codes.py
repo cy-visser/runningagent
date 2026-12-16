@@ -42,6 +42,13 @@ PACE_ALIASES = {
     "T": "T", "I": "I", "RP": "Rp", "H": "H", "F": "I", "E": "E", "L": "L", "R": "R",
     "5K": "5K", "10K": "10K", "HM": "HM", "M": "M", "MP": "M", "HMP": "HM",
 }
+_EASY_ZONE_ALIASES = frozenset({
+    "Z1", "Z2", "Z1-Z2", "Z1-2", "Z1/Z2",
+    "H1", "H2", "H1-H2", "H1-2", "H1/H2",
+    "HR1", "HR2", "HR1-HR2", "HR1-2", "HR1/HR2",
+    "EASY", "REC", "RECOVERY", "AEROBIC",
+})
+_EASY_HR_CAP_RE = re.compile(r"^(?:HR)?(?:<|<=|≤)\d{2,3}(?:BPM)?$")
 BIKE_INTENSITY = {"SS": "Sweet Spot", "T": "Threshold Ride", "VO2": "VO2 Ride", "Z3": "Tempo Ride"}
 BIKE_STEADY = {"Z1": "Recovery Ride", "Z2": "Endurance Ride", "Z3": "Tempo Ride"}
 CROSS_SPORTS = {
@@ -90,6 +97,8 @@ _CUES = {
 _BARE_RE = re.compile(r"^(\d+(?:\.\d+)?)$")
 _REPS_RE = re.compile(r"^(\d+)x(.+)$")
 _NESTED_RE = re.compile(r"^(?P<sets>\d+)x\((?P<inner>.+)\)(?P<tail>.*)$", re.IGNORECASE)
+_NON_REP_PAREN_RE = re.compile(r"(?<!\dx)\([^)]*\)")
+_PACED_PAREN_RE = re.compile(r"@|\d{1,2}:\d\d|\+|\b\d+\s*x\s*\d+", re.IGNORECASE)
 _CLOCK_RE = re.compile(r"^\d{1,2}:\d\d(?:[-–—]\d{1,2}:\d\d)?(?:/km)?$", re.IGNORECASE)
 _CLOCK_RANGE_RE = re.compile(r"^\d{1,2}:[0-5]\d[-–—]\d{1,2}:[0-5]\d(?:/km)?$", re.IGNORECASE)
 _AMBIGUOUS_CLOCK_RE = re.compile(r"^\d{1,2}:[0-5]\d$")
@@ -146,6 +155,10 @@ _RUN_ECHO_WORDS = frozenset({
 _BIKE_ECHO_WORDS = frozenset({"bike", "ride", "cycling", "endurance", "recovery", "tempo", "threshold", "with", "at"})
 
 
+def _is_easy_pace_tag(tag: str) -> bool:
+    return tag in _EASY_ZONE_ALIASES or bool(_EASY_HR_CAP_RE.match(tag))
+
+
 def _resolved_head(raw_head: str) -> str:
     up = raw_head.upper()
     if up in _CROSS_HEAD_ALIASES:
@@ -186,7 +199,15 @@ def normalize(code: Any) -> str:
     for src, dst in (("’", "'"), ("‘", "'"), ("′", "'"), ("″", '"'), ("“", '"'), ("”", '"'), ("×", "x")):
         text = text.replace(src, dst)
     text = re.sub(r"\b(\d+)\s*x\s*\(", r"\1x(", text, flags=re.IGNORECASE)
-    text = re.sub(r"(?<!\dx)\([^)]*\)", " ", text).strip()
+    head_parts = text.split(None, 1)
+    raw_head = _resolved_head(head_parts[0]) if head_parts else ""
+    if raw_head in RUN_KINDS or raw_head == "B":
+        text = _NON_REP_PAREN_RE.sub(
+            lambda m: m.group(0) if _PACED_PAREN_RE.search(m.group(0)) else " ",
+            text,
+        ).strip()
+    else:
+        text = _NON_REP_PAREN_RE.sub(" ", text).strip()
     text = re.sub(r"(?<![@+\w])(\d{1,2}:\d\d(?:[-–—]\d{1,2}:\d\d)?/km)\b", r"@\1", text, flags=re.IGNORECASE)
     parts = text.split(None, 1)
     if len(parts) == 2:
@@ -361,8 +382,20 @@ def _parse_stride_addon(tokens: list[str], full_code: str, meta: dict[str, Any])
             meta["head_clock_pace"] = low[1:].removesuffix("/km")
         elif _CLOCK_RANGE_RE.match(token) and not saw_len:
             meta["head_clock_pace"] = low.removesuffix("/km")
-        elif token.startswith("@") and PACE_ALIASES.get(token[1:].upper()) in ("E", "R", "L") and not saw_len:
-            meta["head_pace"] = token[1:].upper()
+        elif (
+            not saw_len
+            and token.startswith("@")
+            and (
+                PACE_ALIASES.get(token[1:].upper()) in ("E", "R", "L")
+                or _is_easy_pace_tag(token[1:].upper().replace("–", "-"))
+            )
+        ):
+            meta["head_pace"] = token[1:].upper().replace("–", "-")
+        elif saw_len and token.startswith("@") and (
+            token[1:].upper() in ("R", "RP", "I", "5K") or _CLOCK_RE.match(token[1:])
+        ):
+            # build_strides() fixes stride intensity at 105-115%; don't reject explicit `@R` after `6x20"`.
+            continue
         elif (rec_chain := _parse_recovery_chain(token)) is not None:
             recoveries = rec_chain
         elif not saw_len and (m := _REPS_RE.match(low)):
@@ -622,7 +655,8 @@ def _steady_run(parsed: dict, kind: str, zones: dict, allow_strides: bool = True
     head = clauses[0]
     addons = clauses[1:]
     main = _positive(head["main"], "the run")
-    if head["pace"] and PACE_ALIASES.get(head["pace"].upper()) != kind:
+    pace_tag = head["pace"].upper().replace("–", "-") if head["pace"] else ""
+    if pace_tag and PACE_ALIASES.get(pace_tag) != kind and not _is_easy_pace_tag(pace_tag):
         raise CodeError(
             "easy, recovery and long runs take no @zone (use a clock pace like L 16 @5:31-5:52; "
             "a long-run segment is +8@M or +4x4k@HM)"
@@ -1050,6 +1084,13 @@ def build_session(
     raw_head = tokens[0].upper()
     cross_seed = _CROSS_HEAD_ALIASES.get(raw_head)
     kind = "X" if cross_seed else _KIND_ALIASES.get(raw_head, raw_head)
+    if kind in RUN_KINDS or kind == "B":
+        paren_m = _NON_REP_PAREN_RE.search(text)
+        if paren_m:
+            raise CodeError(
+                f"parenthetical '{paren_m.group(0)}' contains paces or segments; "
+                "use '+seg@pace' (e.g. 'L 21 +5@4:35-4:38 +10@4:26-4:28') or a JSON `structure` object"
+            )
     if kind in RUN_KINDS:
         parsed = _parse_run(text, kind)
         if forced_strides and allow_strides and not parsed["strides_specs"]:
