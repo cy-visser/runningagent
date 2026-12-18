@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 
 from running_coach.features.check_in_report.fetch_checkin_data_tool import fetch_checkin_data
 from running_coach.features.trend_analysis.fetch_trend_data_tool import fetch_trend_data
@@ -274,3 +275,39 @@ def test_tp_calls_caches_fitness_and_metrics_subranges(monkeypatch):
     tp_calls.clear_session_tp_cache()
 
 
+
+
+def _mark_missed(runner, day: str, sport: str = "Run") -> dict:
+    """Turns a completed session into a planned-only (missed) one."""
+    from running_coach.integrations.trainingpeaks import tp_calls
+    w = next(w for w in runner.workouts if w["date"] == day and w["sport"] == sport)
+    w["type"] = "planned"
+    for k in ("distance_actual_km", "duration_actual", "tss_actual"):
+        w.pop(k, None)
+    tp_calls.clear_session_tp_cache()
+    return w
+
+
+def test_check_in_counts_only_completed_workouts_and_lists_missed_sessions(runner):
+    base = asyncio.run(fetch_checkin_data(runner.ctx()))
+    missed_w = _mark_missed(runner, "2026-10-23")  # Fri 'Easy Run' 8 km, TSS 42
+    ctx = runner.ctx()
+    out = asyncio.run(fetch_checkin_data(ctx))
+
+    def week_line(text: str) -> str:
+        return next(l for l in text.splitlines() if "Oct 19 - Oct 25" in l)
+
+    def week_km(text: str) -> float:
+        return float(re.search(r"\*\* ([\d.]+) km", week_line(text)).group(1))
+
+    assert week_km(base) - week_km(out) == 8.0
+    assert "Missed: 1 planned session (8.0 km, TSS 42)" in week_line(out)
+    assert "Missed" not in week_line(base)
+    completed = out[out.find("Completed Workouts"):out.find("**5.")]
+    assert f"[{missed_w['id']}]" not in completed
+
+    report = json.loads(json.dumps(ctx.state["checkin_report_data"]))
+    week = next(w for w in report["weeks"] if w["week"] == "2026-10-19")
+    assert week["missed"] == {"count": 1, "km": 8.0, "tss": 42.0}
+    assert report["missed"] == [{"id": missed_w["id"], "date": "2026-10-23", "title": "Easy Run",
+                                 "sport": "Run", "km": 8.0, "tss": 42.0}]

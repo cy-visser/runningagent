@@ -45,16 +45,17 @@ def format_events_audit_section(
         (ev for ev in events if is_running_event(ev) and (d := event_date_iso(ev)) and s_iso <= d <= e_iso),
         key=lambda ev: event_date_iso(ev) or "",
     )
-    planned_runs_by_day: dict[str, list[dict[str, Any]]] = {}
+    runs_by_day: dict[str, list[dict[str, Any]]] = {}
     planned_races_by_day: dict[str, list[dict[str, Any]]] = {}
     for w in workouts or []:
         d = parse_date(w.get("date") or w.get("start_time"))
-        if not d or not (q_start <= d <= q_end) or is_workout_completed(w):
+        if not d or not (q_start <= d <= q_end):
             continue
         d_iso = iso_date(d)
         sport_low = str(w.get("sport") or "").strip().lower()
+        # A completed run on a race day pairs its Event too: an already-run race is not "missing".
         if sport_low in ("run", "running", "trail run", "treadmill", "race"):
-            planned_runs_by_day.setdefault(d_iso, []).append(w)
+            runs_by_day.setdefault(d_iso, []).append(w)
         if _is_planned_race_workout(w):
             planned_races_by_day.setdefault(d_iso, []).append(w)
 
@@ -84,7 +85,7 @@ def format_events_audit_section(
             findings.append(
                 f"- ⚠️ Block goal Event '{ev.get('name')}' on {g_iso} has priority {event_priority(ev) or 'unset'} (expected A)."
             )
-        if not planned_runs_by_day.get(g_iso):
+        if not runs_by_day.get(g_iso):
             findings.append(f"- ⚠️ Missing planned race workout on {g_iso} for block goal '{label}' (need Event + Workout).")
 
     for r_iso, r_workouts in sorted(planned_races_by_day.items()):
@@ -109,7 +110,7 @@ def format_events_audit_section(
             findings.append(
                 f"- ⚠️ Intermediate TP Event '{ev.get('name')}' on {ev_iso} is priority A (should be B or C if inside another block)."
             )
-        if not planned_runs_by_day.get(ev_iso):
+        if not runs_by_day.get(ev_iso):
             findings.append(
                 f"- ⚠️ TP Event '{ev.get('name')}' on {ev_iso} has no paired planned race workout (need Event + Workout)."
             )

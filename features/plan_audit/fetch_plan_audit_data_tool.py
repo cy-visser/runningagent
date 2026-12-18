@@ -13,6 +13,7 @@ from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.tp_payloads import coerce_mcp_payload
 from ...shared.weekly_buckets import build_week_buckets
+from ...shared.workout_status import split_missed
 from .helpers.audit_summary_text import format_events_audit_section, format_plan_audit_summary
 from .helpers.long_run_annotations import (
     annotate_long_runs,
@@ -55,17 +56,19 @@ async def fetch_plan_audit_data(
                 "schedule cannot be audited. This is a data-loading failure: do NOT tell the runner the "
                 "schedule is empty. Say the data could not be loaded and suggest trying again shortly.")
     all_workouts = raw["workouts"]
-    weeks = build_week_buckets(all_workouts, q_start, q_end)
+    # Past sessions never executed are missed: they must not count as done volume in any week.
+    done_or_planned, _ = split_missed(all_workouts, today_date)
+    weeks = build_week_buckets(done_or_planned, q_start, q_end)
     # A window starting mid-week makes its first week partial: no week-over-week change for it.
     prior_km = None
     if q_start.weekday() == 0:
-        prior_weeks = build_week_buckets(all_workouts, prior_start, prior_end)
+        prior_weeks = build_week_buckets(done_or_planned, prior_start, prior_end)
         prior_km = sum(w["total_distance_km"] or 0.0 for w in prior_weeks.values())
     add_notes_to_weeks(weeks, raw["calendar notes"] or [])
     week_list = annotate_long_runs(list(weeks.values()), profile)
     annotate_week_over_week(week_list, prior_km)
     if q_start.weekday() != 0 and len(week_list) >= 2:
-        first_full = build_week_buckets(all_workouts, monday_of(q_start), week_list[0]["end_date"])
+        first_full = build_week_buckets(done_or_planned, monday_of(q_start), week_list[0]["end_date"])
         first_full_km = sum(w["total_distance_km"] or 0.0 for w in first_full.values())
         annotate_week_over_week(week_list[1:], first_full_km)
     history_entries = await get_or_fetch_volume_history(

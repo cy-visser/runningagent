@@ -93,6 +93,7 @@ def checkin_report_data(
     lt_paces: Optional[dict[str, Any]] = None,
     dynamics: Optional[dict[str, Any]] = None,
     layoff_info: Optional[tuple[date, Optional[int]]] = None,
+    missed: Optional[list[dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Structured check-in payload (`checkin_report_data`) stored in session state."""
     fit = fitness_data or {}
@@ -171,6 +172,7 @@ def checkin_report_data(
             "aerobic_ef": _opt_round(w.get("aerobic_ef"), 3),
             "ef_confounded": bool(w.get("ef_confounded")),
             "ef_confound_reason": w.get("ef_confound_reason"),
+            "missed": w.get("missed"),
         }
         for w in (weekly_totals or [])
     ]
@@ -198,6 +200,17 @@ def checkin_report_data(
         "pmc": pmc_series,
         "projection": projection_payload,
         "weeks": weeks_payload,
+        "missed": [
+            {
+                "id": str(w["id"]) if w.get("id") is not None else None,
+                "date": str(w.get("date") or w.get("start_time") or "")[:10],
+                "title": w.get("title") or w.get("sport"),
+                "sport": w.get("sport"),
+                "km": _opt_round(w.get("distance_planned_km"), 1),
+                "tss": _opt_round(w.get("tss_planned"), 1),
+            }
+            for w in (missed or [])
+        ],
         "recovery": _build_recovery_payload(dated_metrics, q_start, q_end),
         "lt": _build_lt_payload(lt_paces),
         "dynamics": _build_dynamics_payload(dynamics),

@@ -3,7 +3,7 @@
 There is deliberately no computed long-run or weekly-volume target, floor, or cap: tools report measured
 facts (12-week weekly km history, peak, sustained streak, recent active mean, longest runs, week-over-week
 change) and cache the 12-week completed totals in Firestore (`users/{user_id}/cache/volume_history`, 28-day
-refresh) so the coach reasons directly toward the goal / north star.
+refresh, recomputed when the ISO week rolls over) so the coach reasons directly toward the goal / north star.
 """
 
 from datetime import date, datetime, timedelta, timezone
@@ -88,9 +88,17 @@ def _parse_utc(ts: Any) -> Optional[datetime]:
     return None
 
 
-def is_volume_cache_fresh(doc: Optional[dict[str, Any]], now_utc: Optional[datetime] = None) -> bool:
-    """True when `doc` holds a non-empty `weeks` list and `fetched_at` is at most 28 days old."""
+def is_volume_cache_fresh(
+    doc: Optional[dict[str, Any]], now_utc: Optional[datetime] = None, today: Optional[date] = None
+) -> bool:
+    """True when `doc` holds a non-empty `weeks` list computed this ISO week and at most 28 days old.
+
+    The 12 weeks are "the complete weeks before this week": a doc from an earlier week is missing the
+    latest weeks, so it is stale as soon as the week rolls over.
+    """
     if not isinstance(doc, dict) or not isinstance(doc.get("weeks"), list) or not doc["weeks"]:
+        return False
+    if today is not None and doc.get("as_of_monday") != iso_date(monday_of(today)):
         return False
     fetched_at = _parse_utc(doc.get("fetched_at"))
     if fetched_at is None:
@@ -122,15 +130,15 @@ async def get_or_fetch_volume_history(
     prefetched_workouts: Optional[list[dict]] = None,
     prefetched_start: Optional[date] = None,
 ) -> Optional[list[dict]]:
-    """Returns 12-week completed volume/long-run entries from Firestore cache (<= 28 days old) or TrainingPeaks.
+    """Returns 12-week completed volume/long-run entries from Firestore cache (same ISO week) or TrainingPeaks.
 
-    When missing or older than 28 days, pulls only the uncached completed days from TrainingPeaks, writes
+    When missing or from an earlier week, pulls only the uncached completed days from TrainingPeaks, writes
     the aggregated 12-week totals + `fetched_at` UTC timestamp to Firestore, and returns them.
     """
     user_id = profile_user_id(profile or {}) if profile else None
     now_utc = get_now_utc()
     doc = await read_cached_volume_history(user_id) if cached_doc is _UNSET else cached_doc
-    if is_volume_cache_fresh(doc, now_utc):
+    if is_volume_cache_fresh(doc, now_utc, today):
         return list(doc["weeks"])
 
     h_start, h_end = history_window(today, VOLUME_HISTORY_WEEKS)

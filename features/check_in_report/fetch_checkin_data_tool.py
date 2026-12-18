@@ -21,7 +21,7 @@ from ...shared.running_dynamics import (
     reference_easy_speed,
 )
 from ...shared.weekly_buckets import build_week_buckets
-from ...shared.workout_status import partition_workouts_by_date
+from ...shared.workout_status import partition_workouts_by_date, split_missed
 from .helpers.checkin_summary_text import compile_checkin_summary
 from ...shared.goal_projection.goal_trajectory import summarize_fitness
 from ...shared.goal_projection.health_flag import health_readiness, recent_hard_effort
@@ -31,7 +31,7 @@ from .helpers.north_star_progress import north_star_progress
 from ...shared.goal_projection.predictor import build_goal_prediction, effective_window_start, required_history_start
 from .helpers.run_weather import fetch_checkin_weather_map
 from .helpers.web_report import CHECKIN_REPORT_STATE_KEY, checkin_report_data
-from .helpers.weekly_totals import annotate_week_progression
+from .helpers.weekly_totals import annotate_missed, annotate_week_progression
 
 PROJECTION_LOOKBACK_DAYS = 90
 
@@ -87,6 +87,8 @@ async def fetch_checkin_data(
         if (parse_date(w.get("date") or w.get("start_time")) or q_start) >= q_start
     ]
     workouts_past, workouts_future = partition_workouts_by_date(in_window, today_date)
+    # A past session that was never executed is missed, not done: it never counts as completed volume.
+    workouts_past, missed = split_missed(workouts_past, today_date)
 
     dated_metrics = extract_health_metrics_dated(raw["recovery metrics"]) if raw["recovery metrics"] else None
     metrics_data = (
@@ -109,9 +111,11 @@ async def fetch_checkin_data(
          if (parse_date(w.get("date") or w.get("start_time")) or q_start) >= week_start],
         today_date,
     )
+    weekly_source, weekly_missed = split_missed(weekly_source, today_date)
     weekly_totals = annotate_week_progression(
         list(build_week_buckets(weekly_source, week_start, window_end).values()), week_start, window_end
     )
+    annotate_missed(weekly_totals, weekly_missed, week_start, window_end)
     fit = fitness_data or {}
     recent_effort = recent_hard_effort(all_workouts, today_date, fit.get("history"), goal_race_dates(profile))
     recovery_baseline = health_readiness(
@@ -177,7 +181,7 @@ async def fetch_checkin_data(
     # coach reasons over the same numbers in the summary below and writes only the judgement.
     tool_context.state[CHECKIN_REPORT_STATE_KEY] = checkin_report_data(
         q_start, q_end, fitness_data, race_projection, weekly_totals, dated_metrics,
-        lt_paces=lt, dynamics=checkin_dynamics, layoff_info=layoff_info,
+        lt_paces=lt, dynamics=checkin_dynamics, layoff_info=layoff_info, missed=missed,
     )
 
     summary = compile_checkin_summary(
