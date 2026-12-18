@@ -1,5 +1,6 @@
 import asyncio
-from datetime import timedelta
+from datetime import date, timedelta
+import logging
 from typing import Optional
 
 from google.adk.tools import FunctionTool, ToolContext
@@ -34,6 +35,22 @@ from .helpers.web_report import CHECKIN_REPORT_STATE_KEY, checkin_report_data
 from .helpers.weekly_totals import annotate_missed, annotate_week_progression
 
 PROJECTION_LOOKBACK_DAYS = 90
+logger = logging.getLogger(__name__)
+
+
+async def _goal_prediction(
+    tool_context: ToolContext, goal_label: Optional[str], profile: dict, workouts: list[dict],
+    fitness_data: Optional[dict], raw: dict, dated_metrics: Optional[dict], today: date, refresh: bool,
+) -> dict:
+    """The goal projection; a predictor failure degrades only the projection row, never the check-in."""
+    try:
+        return await build_goal_prediction(
+            tool_context, goal_label, profile, workouts, fitness_data, raw.get("athlete settings"),
+            dated_metrics, today, refresh_cache=refresh, training_records=raw.get("training records"),
+        )
+    except Exception:
+        logger.exception("Goal projection failed in fetch_checkin_data")
+        return {"goal_label": goal_label, "status": "insufficient_data", "projection": None, "failed": True}
 
 
 async def fetch_checkin_data(
@@ -125,15 +142,12 @@ async def fetch_checkin_data(
 
     # Phase 2: project the goal race (cache-first analyses) while fetching run-time weather.
     race_projection, weather_map = await asyncio.gather(
-        build_goal_prediction(
-            tool_context, goal_label, profile, all_workouts, fitness_data,
-            raw.get("athlete settings"), dated_metrics, today_date,
-            refresh_cache=refresh_analysis_cache,
-            training_records=raw.get("training records"),
-        ),
+        _goal_prediction(tool_context, goal_label, profile, all_workouts, fitness_data, raw, dated_metrics,
+                         today_date, refresh_analysis_cache),
         fetch_checkin_weather_map(profile, workouts_past, raw.get("training records")),
     )
-    await save_projection_to_cache(profile, race_projection, today_date, trigger="check_in")
+    if not race_projection.get("failed"):  # never replace a good cached projection with a failure
+        await save_projection_to_cache(profile, race_projection, today_date, trigger="check_in")
 
     # LT1 (top of TP HR zone 2) / LT2 (LTHR) paces and weekly aerobic EF, shared with Trend Analysis.
     records = raw.get("training records") or []

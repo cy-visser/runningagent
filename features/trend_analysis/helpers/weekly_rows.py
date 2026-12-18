@@ -6,11 +6,13 @@ from typing import Optional
 from ....shared.calendar_notes import truncate_note
 from ....shared.dates import parse_date
 from ....shared.goal_projection.predictor import LAYOFF_RUN_FREE_DAYS
-from ....shared.goal_projection.projection_evidence import QUALITY_MIN_LAP_S, _record_has_quality
+from ....shared.goal_projection.projection_evidence import QUALITY_MIN_LAP_S, record_has_quality
 from ....shared.health_metrics import HEALTH_BASELINE_DAYS
 from ....shared.hr_pace_fit import is_race_record, is_run, lt_paces, week_aerobic_ef
 from ....shared.running_dynamics import form_at_speed
-from ....shared.units import fmt_clock
+from ....shared.sports import NON_TRAINING_SPORTS, RUN_SPORTS
+from ....shared.units import as_float, fmt_clock
+from ....shared.workout_status import is_workout_completed
 
 SHORT_GOALS = frozenset({"5K", "10K"})   # key run = tempo/threshold steps (longer goals: the long run)
 NIGGLE_RE = re.compile(r"\b(pain|painful|sore|soreness|niggle|tight|tightness|calf|achilles|knee|shin|injur\w*)\b",
@@ -103,7 +105,7 @@ def key_run_decoupling(record: dict, goal_label: Optional[str]) -> Optional[floa
     if not is_run(record) or is_race_record(record):
         return None
     if goal_label in SHORT_GOALS:
-        if not _record_has_quality(record):
+        if not record_has_quality(record):
             return None
         steps = _key_steps(record, KEY_REP_MIN_S)
         if steps:
@@ -117,15 +119,35 @@ def key_run_decoupling(record: dict, goal_label: Optional[str]) -> Optional[floa
     return _weighted_decoupling(steps) if steps else record.get("session_decoupling")
 
 
+def _tp_week_volume(workouts: list[dict], week: date, week_end: date) -> dict:
+    """Completed running km, all-sport TSS, run count and longest run from the TrainingPeaks list."""
+    done = [
+        w for w in workouts
+        if is_workout_completed(w) and (w.get("sport") or "") not in NON_TRAINING_SPORTS
+        and week.isoformat() <= str(w.get("date") or "")[:10] <= week_end.isoformat()
+    ]
+    run_kms = [as_float(w.get("distance_actual_km")) or 0.0
+               for w in done if str(w.get("sport") or "").lower() in RUN_SPORTS]
+    return {
+        "km": sum(run_kms),
+        "tss": sum(as_float(w.get("tss_actual")) or 0.0 for w in done),
+        "runs": len(run_kms),
+        "long_km": max(run_kms, default=0.0),
+    }
+
+
 def weekly_rows(
     records: list[dict], daily_pmc: list[dict], dated_metrics: dict, start: date, end: date,
     unrecorded_dates: Optional[list[str]] = None, goal_label: Optional[str] = None,
     lthr: Optional[float] = None, lt1_hr: Optional[float] = None,
     ref_speed_ms: Optional[float] = None, threshold_speed: Optional[float] = None,
+    workouts: Optional[list[dict]] = None,
 ) -> list[dict]:
     """One row per ISO week (Monday) from `start` to `end`.
 
-    `complete` is False for the current week and for weeks with completed workouts not yet in
+    Weekly km / TSS / runs / long run come from the TrainingPeaks `workouts` list when given (always
+    complete), else from the training log; `volume_complete` is False only for the current week.
+    `complete` (lap-based markers) is also False for weeks with completed workouts not yet in
     the training log (`unrecorded`). `aerobic_ef` reflects all non-race, non-interval runs using
     calm/cool runs when available and flags `ef_confounded` otherwise.
     """
@@ -142,8 +164,14 @@ def weekly_rows(
         week_end = week + timedelta(days=6)
         recs = [r for r in records if week.isoformat() <= (r.get("date") or "") <= week_end.isoformat()]
         runs = [r for r in recs if is_run(r)]
+        vol = _tp_week_volume(workouts, week, week_end) if workouts is not None else {
+            "km": sum(r.get("distance_km") or 0 for r in runs),
+            "tss": sum(r.get("tss") or 0 for r in recs),
+            "runs": len(runs),
+            "long_km": max((r.get("distance_km") or 0 for r in runs), default=0.0),
+        }
         aerobic_ef, clean_ef, ef_confounded, ef_reason = week_aerobic_ef(runs, lthr, threshold_speed)
-        is_layoff = not runs and any(s <= week_end and e >= week for s, e in layoffs)
+        is_layoff = not vol["runs"] and any(s <= week_end and e >= week for s, e in layoffs)
         key_decs = [d for d in (key_run_decoupling(r, goal_label) for r in runs) if d is not None]
         comments = [f"{r['date']}: {r['athlete']['comment']}" for r in recs
                     if (r.get("athlete") or {}).get("comment")]
@@ -163,13 +191,14 @@ def weekly_rows(
         rows.append({
             "week": week,
             "complete": week_end <= end and not unrecorded,
+            "volume_complete": week_end <= end and (workouts is not None or not unrecorded),
             "unrecorded": unrecorded,
             "is_layoff": is_layoff,
-            "km": round(sum(r.get("distance_km") or 0 for r in runs), 1),
-            "tss": round(sum(r.get("tss") or 0 for r in recs), 1),
-            "runs": len(runs),
-            "quality": sum(is_race_record(r) or _record_has_quality(r) for r in runs),
-            "long_km": max((r.get("distance_km") or 0 for r in runs), default=0.0),
+            "km": round(vol["km"], 1),
+            "tss": round(vol["tss"], 1),
+            "runs": vol["runs"],
+            "quality": sum(is_race_record(r) or record_has_quality(r) for r in runs),
+            "long_km": round(vol["long_km"], 1),
             "ctl": last_pmc.get("ctl"),
             "tsb": last_pmc.get("tsb"),
             "hrv": health["hrv"],

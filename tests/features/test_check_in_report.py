@@ -311,3 +311,50 @@ def test_check_in_counts_only_completed_workouts_and_lists_missed_sessions(runne
     assert week["missed"] == {"count": 1, "km": 8.0, "tss": 42.0}
     assert report["missed"] == [{"id": missed_w["id"], "date": "2026-10-23", "title": "Easy Run",
                                  "sport": "Run", "km": 8.0, "tss": 42.0}]
+
+
+def test_check_in_survives_predictor_failure_and_missing_pmc(runner, monkeypatch):
+    import running_coach.features.check_in_report.fetch_checkin_data_tool as mod
+
+    async def boom(*a, **k):
+        raise RuntimeError("predictor bug")
+
+    real = mod.build_goal_prediction
+    monkeypatch.setattr(mod, "build_goal_prediction", boom)
+    ctx = runner.ctx()
+    out = asyncio.run(fetch_checkin_data(ctx))
+    assert "**3. Weekly Totals" in out and "**4. Completed Workouts" in out
+    assert ctx.state["checkin_report_data"]["projection"]["status"] == "insufficient_data"
+    assert runner.race_projection_cache == {}
+    monkeypatch.setattr(mod, "build_goal_prediction", real)
+
+    from running_coach.integrations.trainingpeaks import tp_calls
+    tp_calls.clear_session_tp_cache()
+    runner.failing_tools.add("tp_get_fitness")
+    out = asyncio.run(fetch_checkin_data(runner.ctx()))
+    assert "**3. Weekly Totals" in out
+
+
+def test_projection_analyses_run_with_bounded_concurrency(runner, monkeypatch):
+    from running_coach.integrations.trainingpeaks import tp_calls
+    from running_coach.shared.goal_projection import projection_evidence as pe
+
+    active, peak = 0, 0
+    real = tp_calls.run_tp_tool
+
+    async def tracked(ctx, name, /, **kw):
+        nonlocal active, peak
+        if name != "tp_analyze_workout":
+            return await real(ctx, name, **kw)
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        try:
+            return await real(ctx, name, **kw)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(tp_calls, "run_tp_tool", tracked)
+    runs = [w for w in runner.workouts if w["sport"] == "Run" and w["type"] == "completed"][:8]
+    out = asyncio.run(pe.load_workout_summaries(runner.ctx(), runs))
+    assert len(out) == 8 and peak == pe.ANALYSIS_CONCURRENCY

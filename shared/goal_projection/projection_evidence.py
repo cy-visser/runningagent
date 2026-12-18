@@ -19,6 +19,7 @@ from ..sports import RUN_SPORTS, is_quality_title, is_race_title
 logger = logging.getLogger(__name__)
 
 MAX_ANALYSES = 14             # uncached key-session cap (cached/logged runs are free)
+ANALYSIS_CONCURRENCY = 2      # concurrent tp_analyze_workout calls: TP's analysis API rate-limits (429) bursts
 # Runs this long are long runs whatever the goal (their MP blocks are not threshold work).
 ABSOLUTE_LONG_KM = 20.0
 
@@ -113,7 +114,7 @@ def has_quality_kms(laps: Optional[list[dict]], **kwargs: Any) -> bool:
     return total_km > 0 and (bool(kwargs.get("is_race")) or is_race_title(kwargs.get("title", "")))
 
 
-def _record_has_quality(record: Optional[dict]) -> bool:
+def record_has_quality(record: Optional[dict]) -> bool:
     if not isinstance(record, dict):
         return False
     if record.get("kind") == "race":
@@ -149,7 +150,7 @@ def classify_run(
         return "race"
     if km >= ABSOLUTE_LONG_KM or "long" in title.lower():
         return "long"
-    if is_quality_title(title) or _record_has_quality(record):
+    if is_quality_title(title) or record_has_quality(record):
         return "quality"
     if km >= long_km:
         return "long"
@@ -247,10 +248,13 @@ async def load_workout_summaries(
 
     pending = [w for w in workouts if str(w.get("id") or "") and str(w.get("id")) not in by_id]
     ids = [str(w.get("id")) for w in pending]
-    raws = await asyncio.gather(
-        *(tp_calls.run_tp_tool(tool_context, "tp_analyze_workout", workout_id=wid) for wid in ids),
-        return_exceptions=True,
-    )
+    sem = asyncio.Semaphore(ANALYSIS_CONCURRENCY)
+
+    async def _analyze(wid: str) -> Any:
+        async with sem:
+            return await tp_calls.run_tp_tool(tool_context, "tp_analyze_workout", workout_id=wid)
+
+    raws = await asyncio.gather(*(_analyze(wid) for wid in ids), return_exceptions=True)
     for w, wid, raw in zip(pending, ids, raws):
         raw = result_or_none(raw, f"analysis {wid}")
         summary = summarize_analysis(raw, w) if raw else None

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 
 from datetime import date
 
@@ -346,3 +347,32 @@ def test_load_capacity_goal_targets_statuses_confounded_ef_and_complete_load_rat
     assert week_tolerated({"easy_ef": 1.30}, {"easy_ef": 1.20, "ef_confounded": True}) is True
     assert week_tolerated({"easy_ef": 1.30}, {"easy_ef": 1.20, "ef_confounded": False}) is False
 
+
+
+def test_trend_gapfill_is_capped_per_call_newest_first_and_does_not_write_projection_cache(runner):
+    from running_coach.features.trend_analysis.fetch_trend_data_tool import GAPFILL_MAX_PER_CALL
+
+    assert GAPFILL_MAX_PER_CALL == 20
+    out = asyncio.run(fetch_trend_data(runner.ctx(), weeks=12))
+    detail_ids = [kw["workout_id"] for n, kw in runner.tp_calls if n == "tp_get_workout"]
+    assert len(set(detail_ids)) == GAPFILL_MAX_PER_CALL
+    newest = max(runner.training_records.values(), key=lambda r: r["date"])["date"]
+    assert newest == "2026-10-27" or newest >= "2026-10-25"
+    assert "still waiting (gap-fill is capped at 20 per call" in out
+    # The trend's short-window estimate never overwrites the shared race-projection cache.
+    assert runner.race_projection_cache == {}
+
+    # The next call fills the remaining (older) workouts.
+    runner.tp_calls.clear()
+    before = len(runner.training_records)
+    asyncio.run(fetch_trend_data(runner.ctx(), weeks=12))
+    assert len(runner.training_records) > before
+
+
+def test_trend_load_capacity_uses_tp_volume_when_workouts_are_unrecorded(runner):
+    # Every analysis is rate-limited: no run reaches the training log, but TP still lists the volume.
+    runner.rate_limited_workout_ids.update(w["id"] for w in runner.workouts)
+    out = asyncio.run(fetch_trend_data(runner.ctx(), weeks=6))
+    cap = out.split("### Load capacity", 1)[1]
+    assert "highest week 0 km" not in cap
+    assert int(re.search(r"Load capacity: highest week (\d+) km", cap).group(1)) >= 50

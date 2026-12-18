@@ -47,10 +47,15 @@ def spearman(xs: list[float], ys: list[float]) -> Optional[float]:
     return round(sxy / (sxx * syy) ** 0.5, 2) if sxx and syy else None
 
 
+def _volume_complete(row: dict) -> bool:
+    """Week whose km/TSS are complete (TP list: every past week; training log only: no unrecorded runs)."""
+    return bool(row.get("volume_complete", row.get("complete")))
+
+
 def add_load_ratio(rows: list[dict]) -> list[dict]:
     """Adds `load_ratio` (weekly TSS / mean of the prior 4 complete weeks); None when fewer exist."""
     for i, r in enumerate(rows):
-        prior = [p["tss"] for p in rows[:i] if p.get("complete") and p.get("tss") is not None][-RATIO_WEEKS:]
+        prior = [p["tss"] for p in rows[:i] if _volume_complete(p) and p.get("tss") is not None][-RATIO_WEEKS:]
         base = mean(prior) if len(prior) == RATIO_WEEKS else None
         r["load_ratio"] = round(r["tss"] / base, 2) if base else None
     return rows
@@ -82,7 +87,7 @@ def week_tolerated(row: dict, next_row: Optional[dict]) -> bool:
 
 def volume_levels(rows: list[dict]) -> list[dict]:
     """Per 10-km level L: weeks >= L, longest consecutive streak >= L, niggle weeks, tolerated share, medians."""
-    weeks = [r for r in rows if r["complete"]]
+    weeks = [r for r in rows if _volume_complete(r)]
     if not weeks:
         return []
     for i, r in enumerate(weeks):
@@ -140,7 +145,7 @@ def capacity_outlook(
     targets: Iterable[int] = (),
 ) -> dict:
     """Per weekly-km target: weeks at or above it, longest streak, factual status, and gap from current level."""
-    complete = [r for r in rows if r["complete"]]
+    complete = [r for r in rows if _volume_complete(r)]
     proven = max((lv["level"] for lv in levels if lv["proven"]), default=None)
     max_km = max((r["km"] for r in complete), default=0.0)
     recent = [r["km"] for r in complete[-3:]]
@@ -160,7 +165,8 @@ def capacity_outlook(
             "weeks_at": sum(1 for r in complete if r["km"] >= t),
             "streak": longest_streak([r["km"] >= t for r in complete]),
         })
-    return {"proven_km": proven, "max_km": max_km, "current_km": current, "targets": out}
+    return {"proven_km": proven, "max_km": max_km, "current_km": current, "targets": out,
+            "complete_weeks": len(complete)}
 
 
 def ratio_vs_next_hrv(rows: list[dict]) -> tuple[Optional[float], int]:
@@ -188,6 +194,8 @@ def format_levels_table(levels: list[dict]) -> str:
 
 
 def format_outlook(outlook: dict, rho: Optional[float], n_pairs: int) -> str:
+    if not outlook.get("complete_weeks", 1):
+        return "Load capacity: not enough complete weeks yet."
     lines = [f"Load capacity: highest week {outlook['max_km']:.0f} km; "
              f"current (last 3 complete weeks) {outlook['current_km']:.0f} km/week."]
     for t in outlook["targets"]:
