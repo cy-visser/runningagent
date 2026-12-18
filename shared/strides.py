@@ -34,7 +34,6 @@ KEPT = "kept"
 ADDED = "added"
 
 
-
 def default_strides() -> dict:
     """4x (20" stride @ 105-115 % / 40" jog @ 75-80 %) in the coach format."""
     return {"type": "repetition", "reps": 4, "steps": [
