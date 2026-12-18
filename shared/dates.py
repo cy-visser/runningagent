@@ -1,6 +1,12 @@
+import logging
+import os
 import re
+from contextvars import ContextVar, Token
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional, Union
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+logger = logging.getLogger(__name__)
 
 DateLike = Union[str, date, datetime, None]
 
@@ -9,7 +15,49 @@ ISO_DATETIME_FMT = "%Y-%m-%dT%H:%M:%S"
 ISO_DATETIME_NO_SECONDS_FMT = "%Y-%m-%dT%H:%M"
 
 
+def zone_or_none(name: Any) -> Optional[ZoneInfo]:
+    """`ZoneInfo(name)` for a valid IANA name, else None."""
+    if not isinstance(name, str) or not name.strip():
+        return None
+    try:
+        return ZoneInfo(name.strip())
+    except (ZoneInfoNotFoundError, ValueError):
+        logger.warning("Unknown timezone %r", name)
+        return None
+
+
+DEFAULT_RUNNER_TZ = zone_or_none(os.getenv("RUNNER_DEFAULT_TZ", "Europe/Amsterdam")) or zone_or_none(
+    "Europe/Amsterdam"
+) or timezone.utc
+# The runner's timezone for this run ("today" is the runner's local date, not the container's UTC date);
+# set per turn by `coach/runner_timezone.RunnerTimezonePlugin` from `user_profile["timezone"]`.
+_runner_tz: ContextVar[Any] = ContextVar("runner_tz", default=DEFAULT_RUNNER_TZ)
+
 _now = datetime.now
+
+
+def set_runner_timezone(name: Any) -> Token:
+    """Sets the runner timezone for the current context (unknown/missing names fall back to the default)."""
+    return _runner_tz.set(zone_or_none(name) or DEFAULT_RUNNER_TZ)
+
+
+def reset_runner_timezone(token: Token) -> None:
+    _runner_tz.reset(token)
+
+
+def runner_timezone() -> Any:
+    return _runner_tz.get()
+
+
+def _local_now() -> datetime:
+    """Current wall-clock time in the runner's timezone.
+
+    Tests monkeypatch `_now`: naive values are taken as runner-local wall clock, aware values are converted.
+    """
+    if _now is datetime.now:
+        return datetime.now(_runner_tz.get())
+    dt = _now()
+    return dt.astimezone(_runner_tz.get()) if dt.tzinfo is not None else dt
 
 
 def get_now_utc() -> datetime:
@@ -19,14 +67,14 @@ def get_now_utc() -> datetime:
 
 
 def get_today_date() -> date:
-    """Returns today's date."""
-    return _now().date()
+    """Returns today's date in the runner's timezone."""
+    return _local_now().date()
 
 
 def get_today_str(with_weekday: bool = False) -> str:
-    """Returns today's date formatted as YYYY-MM-DD or YYYY-MM-DD (Weekday)."""
+    """Returns the runner-local date formatted as YYYY-MM-DD or YYYY-MM-DD (Weekday)."""
     fmt = "%Y-%m-%d (%A)" if with_weekday else ISO_DATE_FMT
-    return _now().strftime(fmt)
+    return _local_now().strftime(fmt)
 
 
 def iso_date(day: Any) -> str:
