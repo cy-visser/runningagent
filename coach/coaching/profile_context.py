@@ -34,7 +34,7 @@ async def _reload_profile(callback_context: CallbackContext) -> Optional[dict]:
         found = await find_profile_by_email(email)
         return await activate_profile(callback_context, *found) if found else None
     except Exception:
-        logger.exception("Failed to reload the runner profile for %s", email)
+        logger.exception("Failed to reload the runner profile (email lookup)")
         return None
 
 

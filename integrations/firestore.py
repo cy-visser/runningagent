@@ -134,7 +134,7 @@ async def find_user_profile_by_email(email: str) -> Optional[tuple[str, dict[str
         return None
     if len(matches) > 1:
         ids = ", ".join(doc_id for doc_id, _ in matches)
-        raise RuntimeError(f"Multiple runner profiles match email {clean_email!r}: {ids}")
+        raise RuntimeError(f"Multiple runner profiles match one email: {ids}")
     runner_id, profile = matches[0]
     _known_runner_ids.add(runner_id)
     remember_email_runner_id(clean_email, runner_id)

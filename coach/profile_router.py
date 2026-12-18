@@ -100,7 +100,7 @@ async def profile_router(ctx: Context, node_input: Any = None) -> None:
         try:
             found, connected = await _resolve_profile_and_connection(email, known_id)
         except Exception:
-            logger.exception("Failed to resolve the runner profile for %s", email)
+            logger.exception("Failed to resolve the runner profile (email lookup)")
             ctx.route = ROUTE_UNAVAILABLE
             return
         if not found:

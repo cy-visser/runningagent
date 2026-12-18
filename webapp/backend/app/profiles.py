@@ -63,7 +63,7 @@ class ProfileStore:
             return None
         if len(matches) > 1:
             ids = ", ".join(doc_id for doc_id, _ in matches)
-            raise RuntimeError(f"Multiple runner profiles match email {clean!r}: {ids}")
+            raise RuntimeError(f"Multiple runner profiles match one email: {ids}")
         return matches[0]
 
     async def get_tp_status(self, runner_id: Optional[str]) -> dict[str, Any]:
