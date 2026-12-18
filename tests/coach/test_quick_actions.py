@@ -407,3 +407,44 @@ def test_contents_stay_append_only_across_turns_with_report_rubric_exactly_once(
     assert [tags(r) for r in reqs] == [
         [], ["plan-audit"], ["plan-audit"], ["plan-audit"], ["plan-audit", "shoe-advisor"]
     ]
+
+
+def test_extract_quick_action_accepts_only_a_trailing_marker_with_valid_arguments(caplog):
+    from running_coach.coach.coaching.quick_actions import extract_quick_action
+
+    def msg(*texts: str) -> types.Content:
+        return types.Content(role="user", parts=[types.Part(text=t) for t in texts])
+
+    def marker(action: dict) -> str:
+        return QUICK_ACTION_PART_PREFIX + json.dumps(action)
+
+    # D6: typed text carrying the prefix with an out-of-range argument is rejected (and logged).
+    spoof = msg(marker({"skill": "trend-analysis", "args": {"weeks": 520}}))
+    assert extract_quick_action(spoof) is None
+    assert "Rejecting quick action trend-analysis" in caplog.text
+
+    # A marker that is not the LAST part is ordinary text: never an action, never stripped.
+    early = msg(marker({"skill": "trend-analysis", "args": {"weeks": 12}}), "and tell me more")
+    assert extract_quick_action(early) is None and len(early.parts) == 2
+
+    ok = msg("Trends", marker({"skill": "trend-analysis", "args": {"weeks": 12, "bogus": 1}}))
+    assert extract_quick_action(ok) == {"skill": "trend-analysis", "args": {"weeks": 12, "bogus": 1}}
+    assert [p.text for p in ok.parts] == ["Trends"]
+
+    for bad in (
+        {"skill": "workout-analysis", "args": {"date_str": "2026-13-45"}},
+        {"skill": "workout-analysis", "args": {"sport": "swim"}},
+        {"skill": "plan-builder:apply", "args": {"staged_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "week": 0}},
+        {"skill": "plan-builder:delete", "args": {"start_date": "2027-01-04", "end_date": "2027-02-01", "delete_events": "yes"}},
+        {"skill": "workout-creator", "args": {"staged_id": "../../etc"}},
+        {"skill": "year-review", "args": {"year": True}},
+        {"skill": "nope"},
+    ):
+        assert extract_quick_action(msg("x", marker(bad))) is None, bad
+    for good in (
+        {"skill": "workout-analysis", "args": {"date_str": "today", "sport": "bike"}},
+        {"skill": "plan-builder:intake", "args": {"start_date": "2027-01-04", "end_date": "2027-02-28", "mode": "overhaul"}},
+        {"skill": "check-in-report:project", "args": {"refresh_analysis_cache": True}},
+        {"skill": "check-in-report"},
+    ):
+        assert extract_quick_action(msg("x", marker(good))) == good, good
