@@ -138,11 +138,25 @@ def list_loaded_skill_names() -> set[str]:
 # Static tool-declaration cleanup
 # ------------------------------------------------------------------------------
 
+_NULL_SCHEMA = {"type": "null"}
+
+
 def _clean_json_schema(node: Any) -> Any:
+    """Drops Pydantic noise: `title`, empty defaults and `Optional`'s `| null` branch.
+
+    Optional parameters are already expressed by being absent from `required`, so `anyOf: [X, null]`
+    collapses to `X` (~30 chars per optional parameter on every call).
+    """
     if isinstance(node, list):
         return [_clean_json_schema(item) for item in node]
     if not isinstance(node, dict):
         return node
+    any_of = node.get("anyOf")
+    if isinstance(any_of, list) and _NULL_SCHEMA in any_of:
+        rest = [s for s in any_of if s != _NULL_SCHEMA]
+        if len(rest) == 1 and isinstance(rest[0], dict):
+            merged = {**{k: v for k, v in node.items() if k != "anyOf"}, **rest[0]}
+            return _clean_json_schema(merged)
     cleaned: dict[str, Any] = {}
     for k, v in node.items():
         if k == "title" or (k == "default" and v in (None, "")):

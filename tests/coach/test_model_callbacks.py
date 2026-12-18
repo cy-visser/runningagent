@@ -128,6 +128,12 @@ def test_internal_tool_emits_zero_declarations_and_clean_tool_declarations_strip
                                 "title": "analyzeParams",
                                 "properties": {
                                     "date_str": {"type": "string", "title": "Date", "default": None, "nullable": True},
+                                    "query": {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None},
+                                    "models": {
+                                        "anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}],
+                                        "default": None,
+                                    },
+                                    "mixed": {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "null"}]},
                                     "include_weather": {"type": "boolean", "default": True},
                                     "include_recovery": {"type": "boolean", "default": True},
                                 },
@@ -153,7 +159,13 @@ def test_internal_tool_emits_zero_declarations_and_clean_tool_declarations_strip
     assert "secret_op" not in by_name
     assert by_name["analyze_workout"].parameters_json_schema == {
         "type": "object",
-        "properties": {"date_str": {"type": "string", "nullable": True}},
+        "properties": {
+            "date_str": {"type": "string", "nullable": True},
+            # Pydantic `Optional[X]` collapses to `X`: optionality is already "not in `required`".
+            "query": {"type": "string"},
+            "models": {"items": {"type": "string"}, "type": "array"},
+            "mixed": {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "null"}]},
+        },
     }
     assert by_name["analyze_workout"].response_json_schema is None
     assert by_name["apply_staged_changes"].parameters_json_schema is None
