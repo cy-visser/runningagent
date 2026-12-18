@@ -1,17 +1,54 @@
-from datetime import date
+from datetime import date, datetime
+import re
 from typing import Optional
 
 from ....shared.calendar_notes import truncate_note
-from ....shared.dates import format_display_date
 from ....shared.health_metrics import format_recovery_metrics
 from ....shared.running_dynamics import FORM_FIT_WEEKS, format_late_fade_lines, format_ref_pace
 from .metrics_tables import format_fitness_pmc
 from .weekly_totals import format_weekly_totals
 
 
+# Weather is only worth the coach's attention when it plausibly moved HR / pace.
+NOTABLE_FEELS_HOT_C, NOTABLE_FEELS_COLD_C, NOTABLE_WIND_KMH, NOTABLE_PRECIP_MM = 20.0, 0.0, 20.0, 0.5
+_FEELS_RE = re.compile(r"feels (-?\d+(?:\.\d+)?)\s*°C")
+_WIND_RE = re.compile(r"wind (\d+(?:\.\d+)?) km/h")
+_PRECIP_RE = re.compile(r"(\d+(?:\.\d+)?) mm")
+
+
+def _num_match(pattern: re.Pattern, text: str) -> Optional[float]:
+    m = pattern.search(text)
+    return float(m.group(1)) if m else None
+
+
 def _run_time_weather(snippet: Optional[str]) -> str:
-    """Hourly conditions when present (drops the redundant `| [Day: ...]`), else the day summary."""
-    return str(snippet).split(" | [Day:", 1)[0] if snippet else ""
+    """Hourly conditions (drops the redundant `| [Day: ...]`) only when notable (hot, cold, windy or wet)."""
+    text = str(snippet).split(" | [Day:", 1)[0] if snippet else ""
+    feels, wind, precip = (_num_match(r, text) for r in (_FEELS_RE, _WIND_RE, _PRECIP_RE))
+    notable = (
+        (feels is not None and (feels > NOTABLE_FEELS_HOT_C or feels < NOTABLE_FEELS_COLD_C))
+        or (wind is not None and wind >= NOTABLE_WIND_KMH)
+        or (precip is not None and precip > NOTABLE_PRECIP_MM)
+    )
+    return text if notable else ""
+
+
+def _short_date(value: object, with_time: bool = False) -> str:
+    """'Tue 13 Oct' (or 'Tue 13 Oct 07:30' when a non-midnight time is known); raw text on parse failure."""
+    raw = str(value or "").strip()
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return raw
+    out = dt.strftime("%a %d %b")
+    if with_time and len(raw) > 10 and dt.strftime("%H:%M") != "00:00":
+        out += dt.strftime(" %H:%M")
+    return out
+
+
+def _latest(metrics_data: dict, key: str, unit: str) -> str:
+    vals = metrics_data.get(key) or []
+    return f"{round(vals[-1], 1):g}{unit}" if vals else f"n/a{unit}"
 
 
 def format_completed_workouts(
@@ -29,7 +66,7 @@ def format_completed_workouts(
         w_title = w.get("title") or sport
         start_time = w.get("start_time")
         time_identifier = start_time or w.get("date", "")
-        time_display = format_display_date(time_identifier)
+        time_display = _short_date(time_identifier, with_time=True)
         dist_km = round(w.get("distance_actual_km") or 0.0, 1)
         dur_hrs = w.get("duration_actual")
         dur_str = f" | Dur: {round(dur_hrs, 2)}h" if dur_hrs and isinstance(dur_hrs, (int, float)) else ""
@@ -37,7 +74,7 @@ def format_completed_workouts(
         actual_tss = w.get("tss_actual") or w.get("tss") or 0
 
         wx = _run_time_weather(weather_map.get(str(start_time))) if start_time else ""
-        wx_str = f" [Weather: {wx}]" if wx else ""
+        wx_str = f" [Weather: {wx}]" if wx else ""  # only notable conditions
 
         completed_items.append(
             f"- [{sport}] '{w_title}' [{w_id}] on {time_display}{dist_str}{dur_str} | TSS: {actual_tss}{wx_str}"
@@ -57,7 +94,7 @@ def format_planned_workouts(workouts_future: Optional[list[dict]]) -> str:
         planned_km = round(w.get("distance_planned_km") or 0.0, 1)
         planned_tss = w.get("tss_planned") or 0
         date_str = str(w.get("date", ""))[:10]
-        date_display = format_display_date(date_str)
+        date_display = _short_date(date_str)
         dist_str = f": {planned_km}km" if planned_km > 0 else ""
         upcoming_items.append(
             f"- [{sport}] '{w_title}' [{w_id}] on {date_display}{dist_str} | Planned TSS: {planned_tss}"
@@ -72,7 +109,7 @@ def format_calendar_notes(notes_list: Optional[list[dict]]) -> str:
     notes_summary_list = []
     for n in notes_list:
         n_date = str(n.get("date", ""))[:10]
-        date_display = format_display_date(n_date)
+        date_display = _short_date(n_date)
         n_title = n.get("title") or "Note"
         n_desc = truncate_note(n.get("description") or "")
         desc_str = f" | {n_desc}" if n_desc else ""
@@ -144,9 +181,13 @@ def compile_checkin_summary(
         )
 
     if metrics_data is not None:
-        recovery = format_recovery_metrics(metrics_data)
         if recovery_baseline:
-            recovery += f"\n- 5-day vs 28-day baseline, recent hard effort & load (pre-computed facts): {recovery_baseline}"
+            # The dated facts line already carries the 5-day vs 28-day deltas: only the latest values are added.
+            recovery = (f"- Latest: {_latest(metrics_data, 'hrv', ' ms HRV')}, {_latest(metrics_data, 'rhr', ' bpm RHR')}, "
+                        f"{_latest(metrics_data, 'sleep', ' h sleep')}\n"
+                        f"- 5-day vs 28-day baseline, recent hard effort & load (pre-computed facts): {recovery_baseline}")
+        else:
+            recovery = format_recovery_metrics(metrics_data)
         parts.append(f"**2. Autonomic & Physiological Recovery Trends (Past {lookback_days} days):**\n{recovery}\n")
 
     if weekly_totals is not None:

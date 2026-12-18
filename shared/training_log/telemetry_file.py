@@ -40,13 +40,15 @@ def load_analysis_file(path: Any) -> tuple[Optional[list[dict]], Optional[dict]]
     except (OSError, ValueError, AttributeError) as e:
         logger.info("Time series unavailable (%s): %s", path, e)
         return None, None
-    _delete_if_analysis_file(path)
+    delete_analysis_file(path)
     series = [{k: p[k] for k in _SERIES_KEYS if k in p} for p in points if isinstance(p, dict)]
     return (series or None), extract_start_position(points)
 
 
-def _delete_if_analysis_file(path: Any) -> None:
-    """Deletes a loaded tp-mcp analysis file (each tp_analyze_workout call rewrites it); never touches other paths."""
+def delete_analysis_file(path: Any) -> None:
+    """No-op without a path. Deletes a loaded tp-mcp analysis file (each tp_analyze_workout call rewrites it); never touches other paths."""
+    if not path:
+        return
     resolved = Path(str(path)).resolve()
     if resolved.parent != ANALYSIS_DATA_DIR.resolve():
         return

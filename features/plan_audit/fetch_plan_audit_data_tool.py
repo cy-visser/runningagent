@@ -9,11 +9,12 @@ from ...integrations.trainingpeaks import tp_calls
 from ...shared.calendar_notes import add_notes_to_weeks
 from ...shared.dates import get_today_date, iso_date, monday_of, parse_date
 from ...shared.long_run_facts import get_or_fetch_volume_history, read_cached_volume_history
+from ...shared import ui_channel
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.skill_protocol import PLAN_AUDIT_SKILL, with_protocol
 from ...shared.tp_payloads import coerce_mcp_payload
-from ...shared.weekly_buckets import build_week_buckets
+from ...shared.weekly_buckets import build_week_buckets, split_missed
 from .helpers.audit_summary_text import format_events_audit_section, format_plan_audit_summary
 from .helpers.long_run_annotations import (
     annotate_long_runs,
@@ -56,17 +57,19 @@ async def fetch_plan_audit_data(
                 "schedule cannot be audited. This is a data-loading failure: do NOT tell the runner the "
                 "schedule is empty. Say the data could not be loaded and suggest trying again shortly.")
     all_workouts = raw["workouts"]
-    weeks = build_week_buckets(all_workouts, q_start, q_end)
+    # Past sessions never executed are missed: they must not count as done volume in any week.
+    done_or_planned, _ = split_missed(all_workouts, today_date)
+    weeks = build_week_buckets(done_or_planned, q_start, q_end)
     # A window starting mid-week makes its first week partial: no week-over-week change for it.
     prior_km = None
     if q_start.weekday() == 0:
-        prior_weeks = build_week_buckets(all_workouts, prior_start, prior_end)
+        prior_weeks = build_week_buckets(done_or_planned, prior_start, prior_end)
         prior_km = sum(w["total_distance_km"] or 0.0 for w in prior_weeks.values())
     add_notes_to_weeks(weeks, raw["calendar notes"] or [])
     week_list = annotate_long_runs(list(weeks.values()), profile)
     annotate_week_over_week(week_list, prior_km)
     if q_start.weekday() != 0 and len(week_list) >= 2:
-        first_full = build_week_buckets(all_workouts, monday_of(q_start), week_list[0]["end_date"])
+        first_full = build_week_buckets(done_or_planned, monday_of(q_start), week_list[0]["end_date"])
         first_full_km = sum(w["total_distance_km"] or 0.0 for w in first_full.values())
         annotate_week_over_week(week_list[1:], first_full_km)
     history_entries = await get_or_fetch_volume_history(
@@ -77,7 +80,7 @@ async def fetch_plan_audit_data(
         prefetched_workouts=all_workouts,
         prefetched_start=prior_start,
     )
-    tool_context.state[AUDIT_REPORT_STATE_KEY] = audit_report_data(q_start, q_end, week_list)
+    ui_channel.report(tool_context, AUDIT_REPORT_STATE_KEY, audit_report_data(q_start, q_end, week_list))
     daily = coerce_mcp_payload(raw["fitness PMC"]).get("daily_data") or [] if raw["fitness PMC"] else []
     ctl = next((d.get("ctl") for d in reversed(daily) if d.get("ctl") is not None), None)
     goal_context = format_goal_context(ctl, history_entries)

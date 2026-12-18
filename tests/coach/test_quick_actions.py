@@ -83,7 +83,11 @@ def test_quick_action_dispatches_without_routing_and_preserves_exact_prefix_for_
     feature, chat, s = asyncio.run(scenario())
 
     assert _calls(feature) == [("fetch_trend_data", {"weeks": 12})]
-    assert s.state.get("trend_report_data", {}).get("version") == 1
+    # The UI-only report travels on the tool's response event (render_ui_widgets), never in session state.
+    widgets = [w for e in feature for w in (e.actions.render_ui_widgets or []) if w.payload.get("kind") == "report"]
+    assert widgets and widgets[0].payload["data"]["key"] == "trend_report_data"
+    assert widgets[0].payload["data"]["report"]["version"] == 1
+    assert "trend_report_data" not in s.state
     assert _calls(chat) == []
     assert len(llm.requests) == 2
 

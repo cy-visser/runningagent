@@ -17,22 +17,19 @@ from ...shared.dates import get_now_utc, get_today_date, iso_date
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.tp_payloads import coerce_mcp_payload
+from ...shared.ui_channel import reply
 from .helpers.aggregation import aggregate_year, calendar_year_window
 from .helpers.fitness_progress import (
     PEAK_DISTANCES,
     compute_fitness_shift,
     format_peak_performances,
 )
-from .helpers.incremental import (
-    build_raw_snapshot,
+from .helpers.year_data import (
     compact_race_detail,
-    deserialize_daily_pmc,
-    deserialize_health,
-    merge_daily_pmc,
-    merge_events,
-    merge_health,
-    merge_workouts,
-    plan_fetch_window,
+    window_daily_pmc,
+    window_events,
+    window_health,
+    window_workouts,
 )
 from .helpers.payload import (
     YEAR_REVIEW_VERSION,
@@ -116,26 +113,23 @@ async def compile_and_cache_annual_review(
     fetch_peak_fn: Callable[[str, str, str], Awaitable[Any]],
     fetch_workout_fn: Callable[[str], Awaitable[Any]],
 ) -> dict[str, Any]:
-    """Computes and persists `year_review_{year}`, `year_review_raw_{year}`, and `year_review_index`.
+    """Computes and persists `year_review_{year}` and `year_review_index` (only computed payloads are cached).
 
+    A finished year never changes, so its cached payload is reused (zero TP calls) unless `force_full`; the
+    current year is recomputed from a full Jan 1..today fetch. Nothing is saved when the workouts or fitness
+    fetch failed (`status: fetch_failed`): a failed read must never replace a good cached year.
     Shared by the zero-LLM ADK quick action tool and the standalone historical backfill script.
     """
     start, end, is_complete = calendar_year_window(year, today)
     start_iso, end_iso = iso_date(start), iso_date(end)
 
-    raw_cache = await firestore.get_cached_year_review_raw(user_id, year)
-    mode, fetch_start, fetch_end = plan_fetch_window(
-        raw_cache,
-        year=year,
-        start=start,
-        end=end,
-        is_complete=is_complete,
-        force_full=force_full,
-    )
-
-    if mode == "cached":
+    if is_complete and not force_full:
         existing = await firestore.get_cached_year_review(user_id, year)
-        if isinstance(existing, dict) and existing.get("version") == YEAR_REVIEW_VERSION:
+        if (
+            isinstance(existing, dict)
+            and existing.get("version") == YEAR_REVIEW_VERSION
+            and existing.get("is_complete") is True
+        ):
             await firestore.upsert_year_review_index(user_id, build_year_index_entry(existing))
             total_w = int((existing.get("kpis") or {}).get("total_workouts") or 0)
             return {
@@ -146,66 +140,25 @@ async def compile_and_cache_annual_review(
                 "workouts": total_w,
                 "races": len(existing.get("races") or []),
             }
-        # Computed doc missing or older schema: recompute cleanly from cached raw or full fetch.
-        mode, fetch_start, fetch_end = "full", start, end
 
-    assert fetch_start is not None and fetch_end is not None
-    is_incremental = mode == "incremental" and isinstance(raw_cache, dict)
-    fetch_start_iso, fetch_end_iso = iso_date(fetch_start), iso_date(fetch_end)
-
-    fetches: dict[str, Any] = {
-        "workouts": fetch_workouts_fn(fetch_start, fetch_end),
-        "fitness": fetch_fitness_fn(fetch_start_iso, fetch_end_iso),
-        "events": _safe_fetch_events(fetch_events_fn, fetch_start, fetch_end),
-        "health": fetch_health_fn(fetch_start, fetch_end),
+    raw = await gather_labeled({
+        "workouts": fetch_workouts_fn(start, end),
+        "fitness": fetch_fitness_fn(start_iso, end_iso),
+        "events": _safe_fetch_events(fetch_events_fn, start, end),
+        "health": fetch_health_fn(start, end),
         "athlete_settings": fetch_settings_fn(),
         "records": firestore.list_training_records(user_id, start_iso, end_iso),
         "peaks": _safe_fetch_peaks(fetch_peak_fn, start_iso, end_iso),
-    }
-    raw = await gather_labeled(fetches)
+    })
+    if raw.get("workouts") is None or raw.get("fitness") is None:
+        failed = [k for k in ("workouts", "fitness") if raw.get(k) is None]
+        return {"status": "fetch_failed", "year": year, "mode": "full", "is_complete": is_complete, "failed": failed}
 
-    fresh_workouts = raw.get("workouts") or []
-    fresh_events = raw.get("events")  # None on transient error, list otherwise
-    fresh_health = raw.get("health") or {}
-    fresh_pmc = coerce_mcp_payload(raw["fitness"]).get("daily_data") or [] if raw.get("fitness") else []
+    workouts = window_workouts(raw["workouts"], start, end)
+    events = window_events(raw.get("events") or [], start, end)
+    dated_metrics = window_health(raw.get("health") or {}, start, end)
+    daily_pmc = window_daily_pmc(coerce_mcp_payload(raw["fitness"]).get("daily_data") or [], start, end)
     fresh_peaks = raw.get("peaks") or {}
-
-    if is_incremental:
-        workouts = merge_workouts(
-            raw_cache.get("workouts") or [],
-            fresh_workouts,
-            window_start=start,
-            delta_start=fetch_start,
-            end=end,
-        )
-        events = merge_events(
-            raw_cache.get("events") or [],
-            fresh_events,
-            window_start=start,
-            delta_start=fetch_start,
-            end=end,
-        )
-        dated_metrics = merge_health(
-            deserialize_health(raw_cache.get("health")),
-            fresh_health,
-            window_start=start,
-            delta_start=fetch_start,
-            end=end,
-        )
-        daily_pmc = merge_daily_pmc(
-            deserialize_daily_pmc(raw_cache.get("daily_pmc")),
-            fresh_pmc,
-            window_start=start,
-            delta_start=fetch_start,
-            end=end,
-        )
-        cached_race_details: dict[str, dict[str, Any]] = dict(raw_cache.get("race_details") or {})
-    else:
-        workouts = merge_workouts([], fresh_workouts, window_start=start, delta_start=start, end=end)
-        events = merge_events([], fresh_events or [], window_start=start, delta_start=start, end=end)
-        dated_metrics = merge_health({}, fresh_health, window_start=start, delta_start=start, end=end)
-        daily_pmc = merge_daily_pmc([], fresh_pmc, window_start=start, delta_start=start, end=end)
-        cached_race_details = {}
 
     records = raw.get("records") or []
     thresholds = extract_thresholds(raw.get("athlete_settings"))
@@ -225,13 +178,12 @@ async def compile_and_cache_annual_review(
         lthr=lthr,
     )
 
-    missing_detail_ids = [wid for wid in unlogged_race_ids if wid not in cached_race_details]
-    if missing_detail_ids:
-        fetched_details = await _fetch_race_details(fetch_workout_fn, missing_detail_ids)
-        for wid, detail in fetched_details.items():
-            cached_race_details[wid] = compact_race_detail(detail)
-    if cached_race_details:
-        enrich_races_with_details(races, cached_race_details, lthr=lthr)
+    race_details = {
+        wid: compact_race_detail(detail)
+        for wid, detail in (await _fetch_race_details(fetch_workout_fn, unlogged_race_ids)).items()
+    }
+    if race_details:
+        enrich_races_with_details(races, race_details, lthr=lthr)
 
     aggregated = aggregate_year(
         year=year,
@@ -267,29 +219,16 @@ async def compile_and_cache_annual_review(
         races=races,
         fitness_shift=fitness_shift,
         peaks=peaks,
-        sync_mode=mode,
-    )
-    raw_snapshot = build_raw_snapshot(
-        year=year,
-        window_start=start,
-        end=end,
-        is_complete=is_complete,
-        workouts=workouts,
-        events=events,
-        dated_metrics=dated_metrics,
-        daily_pmc=daily_pmc,
-        race_details=cached_race_details,
     )
     await asyncio.gather(
         firestore.save_year_review(user_id, year, payload),
-        firestore.save_year_review_raw(user_id, year, raw_snapshot),
         firestore.upsert_year_review_index(user_id, build_year_index_entry(payload)),
     )
     status = "ready" if payload["kpis"]["total_workouts"] > 0 else "empty"
     return {
         "status": status,
         "year": year,
-        "mode": mode,
+        "mode": "full",
         "is_complete": is_complete,
         "workouts": payload["kpis"]["total_workouts"],
         "races": len(payload["races"]),
@@ -301,7 +240,7 @@ async def refresh_year_review(
     year: Optional[int] = None,
     force_full: bool = False,
 ) -> str:
-    """Computes a calendar-year Annual Review (Jan 1 – Dec 31) incrementally or full and persists it to Firestore."""
+    """Computes a calendar-year Annual Review (Jan 1 – Dec 31) and persists it to Firestore."""
     tool_context.actions.skip_summarization = True
     profile = tool_context.state.get("user_profile") or {}
     user_id = profile_user_id(profile)
@@ -329,6 +268,9 @@ async def refresh_year_review(
         ),
         fetch_workout_fn=lambda wid: tp_calls.fetch_workout_detail(tool_context, wid),
     )
+    if result["status"] == "fetch_failed":
+        reply(tool_context, f"I couldn't refresh your {target_year} annual review: TrainingPeaks didn't return "
+                            "your data. Your saved review is unchanged; please try again in a few minutes.")
     return json.dumps(result)
 
 

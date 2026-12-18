@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 
 from running_coach.features.check_in_report.fetch_checkin_data_tool import fetch_checkin_data
 from running_coach.features.trend_analysis.fetch_trend_data_tool import fetch_trend_data
@@ -28,7 +29,8 @@ def test_check_in_report_populates_sections_tables_and_web_payload(runner):
     # Metrics are rendered by the web app from the payload; nothing is spliced into the coach's text.
     assert ctx.state.get("checkin_tables") is None
 
-    report = json.loads(json.dumps(ctx.state.get("checkin_report_data")))
+    report = json.loads(json.dumps(ctx.report("checkin_report_data")))
+    assert "checkin_report_data" not in ctx.state  # UI-only payload: a render_ui_widget, never session state
     assert report["version"] == 1
     assert report["ctl"]["current"] > 0
     assert report["projection"]["goal_label"] == "10K"
@@ -85,7 +87,7 @@ def test_check_in_report_includes_pace_matched_running_dynamics_facts_only(runne
     for verdict in ("🟢", "🟡", "🔴", "⚪", "✅", "⚠️"):
         assert verdict not in out, verdict
 
-    dyn = ctx.state["checkin_report_data"]["dynamics"]
+    dyn = ctx.report("checkin_report_data")["dynamics"]
     assert dyn is not None
     assert dyn["gct_ms"] is not None
     assert dyn["late_fade"]["checked"] >= 1
@@ -274,3 +276,112 @@ def test_tp_calls_caches_fitness_and_metrics_subranges(monkeypatch):
     tp_calls.clear_session_tp_cache()
 
 
+
+
+def _mark_missed(runner, day: str, sport: str = "Run") -> dict:
+    """Turns a completed session into a planned-only (missed) one."""
+    from running_coach.integrations.trainingpeaks import tp_calls
+    w = next(w for w in runner.workouts if w["date"] == day and w["sport"] == sport)
+    w["type"] = "planned"
+    for k in ("distance_actual_km", "duration_actual", "tss_actual"):
+        w.pop(k, None)
+    tp_calls.clear_session_tp_cache()
+    return w
+
+
+def test_check_in_counts_only_completed_workouts_and_lists_missed_sessions(runner):
+    base = asyncio.run(fetch_checkin_data(runner.ctx()))
+    missed_w = _mark_missed(runner, "2026-10-23")  # Fri 'Easy Run' 8 km, TSS 42
+    ctx = runner.ctx()
+    out = asyncio.run(fetch_checkin_data(ctx))
+
+    def week_line(text: str) -> str:
+        return next(l for l in text.splitlines() if "Oct 19 - Oct 25" in l)
+
+    def week_km(text: str) -> float:
+        return float(re.search(r"\*\* ([\d.]+) km", week_line(text)).group(1))
+
+    assert week_km(base) - week_km(out) == 8.0
+    assert "Missed: 1 planned session (8.0 km, TSS 42)" in week_line(out)
+    assert "Missed" not in week_line(base)
+    completed = out[out.find("Completed Workouts"):out.find("**5.")]
+    assert f"[{missed_w['id']}]" not in completed
+
+    report = json.loads(json.dumps(ctx.report("checkin_report_data")))
+    week = next(w for w in report["weeks"] if w["week"] == "2026-10-19")
+    assert week["missed"] == {"count": 1, "km": 8.0, "tss": 42.0}
+    assert report["missed"] == [{"id": missed_w["id"], "date": "2026-10-23", "title": "Easy Run",
+                                 "sport": "Run", "km": 8.0, "tss": 42.0}]
+
+
+def test_check_in_survives_predictor_failure_and_missing_pmc(runner, monkeypatch):
+    import running_coach.features.check_in_report.fetch_checkin_data_tool as mod
+
+    async def boom(*a, **k):
+        raise RuntimeError("predictor bug")
+
+    real = mod.build_goal_prediction
+    monkeypatch.setattr(mod, "build_goal_prediction", boom)
+    ctx = runner.ctx()
+    out = asyncio.run(fetch_checkin_data(ctx))
+    assert "**3. Weekly Totals" in out and "**4. Completed Workouts" in out
+    assert ctx.report("checkin_report_data")["projection"]["status"] == "insufficient_data"
+    assert runner.race_projection_cache == {}
+    monkeypatch.setattr(mod, "build_goal_prediction", real)
+
+    from running_coach.integrations.trainingpeaks import tp_calls
+    tp_calls.clear_session_tp_cache()
+    runner.failing_tools.add("tp_get_fitness")
+    out = asyncio.run(fetch_checkin_data(runner.ctx()))
+    assert "**3. Weekly Totals" in out
+
+
+def test_projection_analyses_run_with_bounded_concurrency(runner, monkeypatch):
+    from running_coach.integrations.trainingpeaks import tp_calls
+    from running_coach.shared.goal_projection import projection_evidence as pe
+
+    active, peak = 0, 0
+    real = tp_calls.run_tp_tool
+
+    async def tracked(ctx, name, /, **kw):
+        nonlocal active, peak
+        if name != "tp_analyze_workout":
+            return await real(ctx, name, **kw)
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        try:
+            return await real(ctx, name, **kw)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(tp_calls, "run_tp_tool", tracked)
+    runs = [w for w in runner.workouts if w["sport"] == "Run" and w["type"] == "completed"][:8]
+    out = asyncio.run(pe.load_workout_summaries(runner.ctx(), runs))
+    assert len(out) == 8 and peak == pe.ANALYSIS_CONCURRENCY
+
+
+def test_projection_analyses_delete_their_tp_mcp_data_files(runner, monkeypatch, tmp_path):
+    from running_coach.integrations.trainingpeaks import tp_calls
+    from running_coach.shared.goal_projection import projection_evidence as pe
+    from running_coach.shared.training_log import telemetry_file
+
+    monkeypatch.setattr(telemetry_file, "ANALYSIS_DATA_DIR", tmp_path)
+    real = tp_calls.run_tp_tool
+    written = []
+
+    async def with_file(ctx, name, /, **kw):
+        res = await real(ctx, name, **kw)
+        if name == "tp_analyze_workout":
+            f = tmp_path / f"{kw['workout_id']}.json"
+            f.write_text("{}")
+            written.append(f)
+            data = json.loads(res["content"][0]["text"])
+            data["data_file"] = str(f)
+            res = {"content": [{"type": "text", "text": json.dumps(data)}]}
+        return res
+
+    monkeypatch.setattr(tp_calls, "run_tp_tool", with_file)
+    runs = [w for w in runner.workouts if w["sport"] == "Run" and w["type"] == "completed"][:3]
+    out = asyncio.run(pe.load_workout_summaries(runner.ctx(), runs))
+    assert len(out) == 3 and written and not any(f.exists() for f in written)

@@ -7,10 +7,12 @@ any >= 10 consecutive run-free days layoff), or immediately on a same-distance r
 unlocked even as volume tapers down.
 
 Every completed run drives weekly progression via Friel's Efficiency Factor (EF = speed m/min / HR),
-matched within aerobic, threshold, and interval (+-50% rep duration) tiers using asymmetric rules:
-lower effort (>= 2 runs) improves projected speed (capped at +3%/wk); higher effort holds flat on
-partial, windy (>= 20 km/h), warm (> 20 C feels-like), low-readiness, recovery-window, taper, or
-single dip weeks, stepping slower only after 2+ consecutive unconfounded build weeks (-3%/wk cap).
+matched within aerobic, threshold, and interval (+-50% rep duration) tiers using one symmetric rule:
+a week whose EF moved less than 0.5% is steady; partial (< 2 runs), windy (>= 20 km/h), warm
+(> 20 C feels-like), low-readiness, recovery-window and taper weeks are held flat and reset the streak;
+a step in either direction needs 2 consecutive unconfounded same-direction weeks and moves the projected
+speed by their mean EF change (capped at +-3%/wk). Equal evidence both ways keeps the estimate unbiased
+between races (gains show about a week later; real declines are no longer hidden).
 """
 
 from __future__ import annotations
@@ -74,8 +76,7 @@ MAX_HISTORY_LOOKBACK_DAYS = 224  # 24-week marathon block + 8-week rolling windo
 
 # Anchor threshold -> race speed ratio for 5K / 10K (also reused in goal-derived volume).
 ANCHOR_VLT2_RATIO: dict[str, float] = {
-    "5K": 1.05,
-    "10K": 1.00,
+    label: float(DISTANCE_PROFILES[label]["ratios"]["moderate"]) for label in ("5K", "10K")
 }
 
 # Structural minimums for Categories 4 (Threshold Blocks) and 5 (Race-Specific Work).
@@ -165,7 +166,7 @@ _MARATHON_TIERS: tuple[tuple[float, int, int], ...] = (
 _MARATHON_DEFAULT_TIER = (30, 4)
 _MARATHON_NOVICE_TIER = (24, 3)
 
-# Lap parsing, layoff truncation, direct-race match, and asymmetric weekly EF bounds.
+# Lap parsing, layoff truncation, direct-race match, and symmetric weekly EF step bounds.
 RAW_PACE_BELOW_S = 240.0        # bypass short-lap TrainingPeaks NGP spikes
 EDGE_TRIM_PACE_RATIO = 1.05     # strip warm-up / drifted cool-down >= 5% slower than neighbor
 COALESCE_SPEED_TOL = 0.06       # merge contiguous steady auto-laps within +-6% speed
@@ -175,9 +176,9 @@ DIRECT_RACE_TOL = 0.05
 INTERVAL_EF_MAX_REP_S = 420.0
 INTERVAL_DUR_MATCH_TOL = 0.50
 MAX_WEEKLY_EF_STEP = 0.03
-MIN_IMPROVE_DELTA = 0.0005
+MIN_IMPROVE_DELTA = 0.005       # deadband: weekly EF noise is 1-2%, smaller moves are steady
 MIN_WEEK_RUNS_FOR_STEP = 2
-DECLINE_STREAK_WEEKS = 2
+STEP_STREAK_WEEKS = 2           # consecutive same-direction unconfounded weeks before a step (both ways)
 WIND_CONFOUND_KMH = 20.0
 HEAT_CONFOUND_C = 20.0
 
@@ -572,11 +573,7 @@ def _prepare_runs(
         elif thr_blocks:
             tier = "threshold"
             ef = _weighted_ef(thr_blocks)
-        elif s:
-            ef = run_aerobic_ef(s)
-            if ef is not None:
-                tier = "aerobic"
-
+        # Plain runs, and interval/threshold runs without a usable EF, fall back to the aerobic tier.
         if ef is None and s and not is_race:
             ef = run_aerobic_ef(s)
             if ef is not None:
@@ -1042,7 +1039,7 @@ def _init_unlocked(
     return {
         "speed_ms": spd, "anchor_speed_ms": spd, "anchor_week": w_label,
         "unlocked_by": by, "anchor_summary": summary_txt,
-        "baselines": _seed_tier_baselines(active_runs), "down_streak": [], "last_as_of": week_as_of,
+        "baselines": _seed_tier_baselines(active_runs), "streak": [], "last_as_of": week_as_of,
     }
 
 
@@ -1065,7 +1062,7 @@ def _apply_speed_step(unlocked: dict[str, Any], goal_km: float, step: float, upd
     unlocked["speed_ms"] *= 1.0 + step
     new_s = round(goal_km * 1000.0 / unlocked["speed_ms"])
     _apply_baseline_updates(unlocked["baselines"], updates, seed_only=False)
-    unlocked["down_streak"] = []
+    unlocked["streak"] = []
     return new_s - prev_s
 
 
@@ -1193,31 +1190,34 @@ def predict_race(
                     _apply_baseline_updates(unlocked["baselines"], updates, seed_only=True)
                     held = True
                     status_note = f"Held flat · {confound or 'no comparable heart-rate runs'}"
-                elif tier_delta >= MIN_IMPROVE_DELTA and len(w_runs) >= MIN_WEEK_RUNS_FOR_STEP:
-                    step = min(tier_delta, MAX_WEEKLY_EF_STEP)
-                    saved_s = max(0, -_apply_speed_step(unlocked, goal_km, step, updates))
-                    prefix = "Taper fresh legs" if is_taper else f"Less effort ({step * 100:+.1f}% EF)"
-                    status_note = f"{prefix} → −{format_seconds_hms(saved_s)}"
-                elif tier_delta <= -MIN_IMPROVE_DELTA:
-                    if confound:
-                        _apply_baseline_updates(unlocked["baselines"], updates, seed_only=True)
-                        unlocked["down_streak"] = []
-                        held = True
-                        status_note = f"Held flat · {confound}"
-                    else:
-                        unlocked["down_streak"].append(tier_delta)
-                        if len(unlocked["down_streak"]) >= DECLINE_STREAK_WEEKS:
-                            mean_drop = max(-MAX_WEEKLY_EF_STEP, sum(unlocked["down_streak"]) / len(unlocked["down_streak"]))
-                            added_s = max(0, _apply_speed_step(unlocked, goal_km, mean_drop, updates))
-                            status_note = f"2-wk higher effort ({mean_drop * 100:.1f}% EF) → +{format_seconds_hms(added_s)}"
-                        else:
-                            _apply_baseline_updates(unlocked["baselines"], updates, seed_only=True)
-                            held = True
-                            status_note = "Held flat · 1-wk effort dip"
-                else:
+                elif confound:
+                    # Confounded weeks (incl. < 2 runs, taper) never step in either direction.
                     _apply_baseline_updates(unlocked["baselines"], updates, seed_only=True)
-                    unlocked["down_streak"] = []
-                    status_note = "Taper steady" if is_taper else "Steady effort"
+                    unlocked["streak"] = []
+                    held = True
+                    status_note = f"Held flat · {confound}"
+                elif abs(tier_delta) < MIN_IMPROVE_DELTA:
+                    _apply_baseline_updates(unlocked["baselines"], updates, seed_only=True)
+                    unlocked["streak"] = []
+                    status_note = "Steady effort"
+                else:
+                    # A step in either direction needs STEP_STREAK_WEEKS consecutive same-direction weeks.
+                    streak = unlocked["streak"]
+                    if streak and (streak[-1] > 0) != (tier_delta > 0):
+                        streak.clear()
+                    streak.append(tier_delta)
+                    if len(streak) >= STEP_STREAK_WEEKS:
+                        step = max(-MAX_WEEKLY_EF_STEP, min(MAX_WEEKLY_EF_STEP, sum(streak) / len(streak)))
+                        delta_s = _apply_speed_step(unlocked, goal_km, step, updates)
+                        status_note = (
+                            f"{STEP_STREAK_WEEKS}-wk less effort ({step * 100:+.1f}% EF) → −{format_seconds_hms(max(0, -delta_s))}"
+                            if step > 0 else
+                            f"{STEP_STREAK_WEEKS}-wk higher effort ({step * 100:.1f}% EF) → +{format_seconds_hms(max(0, delta_s))}"
+                        )
+                    else:
+                        _apply_baseline_updates(unlocked["baselines"], updates, seed_only=True)
+                        held = True
+                        status_note = "Held flat · 1-wk effort " + ("gain" if tier_delta > 0 else "dip")
 
         if disp_ef is not None and not held:
             prev_display_ef = disp_ef
@@ -1361,10 +1361,7 @@ def format_prediction_row(
     target_col = f"Goal: `{format_seconds_hms(goal_s)}`{weeks_str}" if goal_s else (weeks_str.strip() or "-")
     est_s = projection.get("estimate_s")
     if est_s is None:
-        missing = [c["label"] for c in (projection.get("categories") or []) if not c.get("met")]
         note = f"Building evidence (`{projection.get('met_count', 0)}/5` in {win} wk)"
-        if missing:
-            note += f" | missing: {', '.join(missing)}"
         if projection.get("layoff_days"):
             note += f" | reset after {projection['layoff_days']}d layoff"
         return f"| **{goal_label} Prediction** | `Locked` | {target_col} | {note} |\n"

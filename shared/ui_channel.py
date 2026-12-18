@@ -19,3 +19,16 @@ def reply(tool_context: ToolContext, text: str) -> None:
         UiWidget(id=f"{REPLY}:{call_id}", provider=UI_PROVIDER, payload={"kind": REPLY, "data": {"text": text}})
     )
     tool_context.actions.skip_summarization = True
+
+
+REPORT = "report"  # payload data: {"key": "<x>_report_data", "report": {...}} (contract with events.py)
+
+
+def report(tool_context: ToolContext, key: str, payload: dict) -> None:
+    """Sends a UI-only report payload to the web app on the tool's response event, never to session state
+    (state is re-read and re-persisted every turn) nor to the model."""
+    call_id = getattr(tool_context, "function_call_id", None) or uuid.uuid4().hex
+    tool_context.render_ui_widget(
+        UiWidget(id=f"{REPORT}:{key}:{call_id}", provider=UI_PROVIDER,
+                 payload={"kind": REPORT, "data": {"key": key, "report": payload}})
+    )

@@ -9,6 +9,7 @@ from google.adk.tools import FunctionTool, ToolContext
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.dates import get_today_date, iso_date
 from ...shared.runner_weather import fetch_weather_text
+from ...shared.workout_status import partition_workouts_by_date
 from .helpers.nutrition_context_text import format_nutrition_context_summary
 
 logger = logging.getLogger(__name__)
@@ -38,8 +39,11 @@ async def fetch_nutrition_context(
         logger.warning("Failed to fetch weather for nutrition context: %s", weather_str)
         weather_str = "Weather forecast unavailable."
 
+    # Sessions already completed today are done, not upcoming.
+    _, upcoming = partition_workouts_by_date(upcoming, today_date)
     return format_nutrition_context_summary(
-        upcoming_workouts=upcoming,
+        upcoming_workouts=upcoming or [],
+        profile=profile,
         weather_forecast=weather_str,
         days_forward=days_forward,
     )

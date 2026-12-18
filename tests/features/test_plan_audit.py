@@ -47,7 +47,7 @@ def test_plan_audit_surfaces_goal_context_long_run_facts_and_web_payload(runner)
     header_lines = [ln for ln in out.splitlines() if ln.startswith("* **")]
     assert header_lines and not any("⚠" in ln or "10%" in ln or "%/week" in ln or "path" in ln for ln in header_lines)
 
-    report = json.loads(json.dumps(ctx.state.get("audit_report_data")))
+    report = json.loads(json.dumps(ctx.report("audit_report_data")))
     assert report["version"] == 1
     assert len(report["weeks"]) >= 4
     assert "volume_reference" not in report
@@ -61,7 +61,7 @@ def test_plan_audit_surfaces_goal_context_long_run_facts_and_web_payload(runner)
     assert "(1 wk to 10K): 0.0 km (no runs planned)" in late
 
 
-def test_plan_audit_caches_12_week_volume_history_in_firestore_for_28_days(runner):
+def test_plan_audit_caches_12_week_volume_history_in_firestore_for_the_current_iso_week(runner):
     # 1. Cold cache: pulls 12-week history from TrainingPeaks and stores weekly totals + fetched_at in Firestore.
     asyncio.run(fetch_plan_audit_data(runner.ctx(), start_date="2026-11-16", end_date="2026-12-13"))
     cached = runner.volume_history_cache.get("alex_runner")
@@ -74,9 +74,9 @@ def test_plan_audit_caches_12_week_volume_history_in_firestore_for_28_days(runne
     ]
     assert len(workout_ranges_cold) == 2  # audited window + 12-week baseline fetch
 
-    # 2. Within 28 days (e.g. +20 days): Firestore cache hit -> zero 12-week history tp_get_workouts call.
+    # 2. Same ISO week (Tue -> Sun): Firestore cache hit -> zero 12-week history tp_get_workouts call.
     runner.tp_calls.clear()
-    runner.now = runner.now + timedelta(days=20)
+    runner.now = runner.now + timedelta(days=5)
     warm_out = asyncio.run(fetch_plan_audit_data(runner.ctx(), start_date="2026-11-16", end_date="2026-12-13"))
     assert "- Last 12 complete weeks (oldest first): weekly km `" in warm_out
     workout_ranges_warm = [
@@ -87,9 +87,9 @@ def test_plan_audit_caches_12_week_volume_history_in_firestore_for_28_days(runne
     assert workout_ranges_warm == [("2026-11-09", "2026-12-13")]
     assert runner.volume_history_cache["alex_runner"]["fetched_at"] == first_ts
 
-    # 3. Older than 28 days (e.g. +29 days total): cache expired -> repulls from TrainingPeaks and updates timestamp.
+    # 3. Next ISO week (only 6 days old): the 12 complete weeks moved on -> repulls and updates the timestamp.
     runner.tp_calls.clear()
-    runner.now = runner.now + timedelta(days=9)
+    runner.now = runner.now + timedelta(days=1)
     stale_out = asyncio.run(fetch_plan_audit_data(runner.ctx(), start_date="2026-12-07", end_date="2026-12-27"))
     assert "- Last 12 complete weeks (oldest first): weekly km `" in stale_out
     workout_ranges_stale = [
@@ -131,7 +131,7 @@ def test_plan_audit_over_90_days_is_chunked_and_populated(runner):
     assert "Taper starts" in out
     assert "Threshold 2 x 15'" in out           # planned sessions near the start of the window too
     assert "unavailable" not in out.lower()
-    report = ctx.state.get("audit_report_data")
+    report = ctx.report("audit_report_data")
     assert report and len(report["weeks"]) == 15
 
 
@@ -143,7 +143,7 @@ def test_plan_audit_reports_tp_failure_instead_of_empty_schedule(runner):
     assert out.startswith("Error:")
     assert "TrainingPeaks" in out and "empty" in out
     assert "no runs planned" not in out
-    assert "audit_report_data" not in ctx.state
+    assert ctx.report("audit_report_data") is None
 
 
 def test_plan_audit_midweek_sunday_start_uses_full_iso_week_for_week2_vs_prior(runner):
@@ -220,7 +220,7 @@ def test_plan_audit_surfaces_workout_prescriptions_for_single_pass_evaluation(ru
     assert "Gym Heavy Machine & Unilateral S&C Protocol" not in out
 
     # Web payload sessions carry the full cleaned description (Plan code stripped) for hover breakdowns.
-    web_sessions = {s["title"]: s for s in ctx.state["audit_report_data"]["weeks"][0]["sessions"]}
+    web_sessions = {s["title"]: s for s in ctx.report("audit_report_data")["weeks"][0]["sessions"]}
     assert web_sessions["Intervals 6x800m"]["description"] == (
         '15\' WU · 4× (20" @ 4:08–4:31/km / 40" jog) · 6× (800 m @ 3:56–3:59/km / 2\' jog) · 10\' CD'
     )
@@ -251,9 +251,32 @@ def test_plan_audit_dedups_repeated_prescriptions_across_weeks_without_mutating_
     assert out.count(body) == 1
     assert "Str 'Strength: full body' 30' (same)" in out
     wk2_sc = next(
-        s for s in ctx.state["audit_report_data"]["weeks"][1]["sessions"]
+        s for s in ctx.report("audit_report_data")["weeks"][1]["sessions"]
         if s["title"] == "Strength: full body"
     )
     assert wk2_sc["description"] == sc_desc
 
 
+
+
+def test_plan_audit_does_not_flag_an_already_run_goal_race_and_drops_missed_sessions(runner):
+    # The Autumn 5K goal race (2026-10-20) was run: its completed workout pairs the A-priority Event.
+    runner.events.append({"id": "ev-past", "name": "Autumn 5K", "eventDate": "2026-10-20", "eventType": "RunningRoad",
+                          "atpPriority": "A", "distance": 5000.0, "distanceUnits": "Meters"})
+    base = asyncio.run(fetch_plan_audit_data(runner.ctx(), start_date="2026-10-19", end_date="2026-11-15"))
+    assert not [l for l in base.splitlines() if "missing planned race" in l.lower() or "no paired" in l.lower()]
+
+    # A past session that was never executed is missed: it no longer counts toward the week's km.
+    w = next(w for w in runner.workouts if w["date"] == "2026-10-23" and w["sport"] == "Run")
+    w["type"] = "planned"
+    for k in ("distance_actual_km", "duration_actual", "tss_actual"):
+        w.pop(k, None)
+    from running_coach.integrations.trainingpeaks import tp_calls
+    tp_calls.clear_session_tp_cache()
+    out = asyncio.run(fetch_plan_audit_data(runner.ctx(), start_date="2026-10-19", end_date="2026-11-15"))
+
+    def week_tss(text: str) -> int:
+        line = next(l for l in text.splitlines() if l.startswith("**2026-10-19") or "2026-10-19" in l[:20])
+        return int(re.search(r"TSS (\d+)", line).group(1))
+
+    assert week_tss(base) - week_tss(out) == 42

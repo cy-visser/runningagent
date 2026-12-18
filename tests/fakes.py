@@ -139,6 +139,12 @@ class FakeContext:
     def render_ui_widget(self, ui_widget) -> None:
         self.ui_widgets.append(ui_widget)
 
+    def report(self, key: str) -> dict | None:
+        """The latest UI-only report payload (`ui_channel.report`) a tool sent under `key`, or None."""
+        found = [w.payload["data"]["report"] for w in self.ui_widgets
+                 if w.payload.get("kind") == "report" and w.payload["data"].get("key") == key]
+        return found[-1] if found else None
+
     def reply_text(self) -> str | None:
         """The latest coded reply a tool showed the runner (None if none)."""
         texts = [w.payload["data"]["text"] for w in self.ui_widgets if w.payload.get("kind") == "reply"]
@@ -161,9 +167,10 @@ class FakeRunnerEnv:
         self.year_review_raw_cache: dict[tuple[str, int], dict] = {}
         self.year_review_index: dict[str, dict] = {}
         self.shoe_specs_cache: dict[str, dict] = {}
-        self.shoe_search_calls: list[tuple[str, Any]] = []
-        self.shoe_spec_overrides: dict[str, dict] = {}
-        self.shoe_discovery_response: dict | None = None
+        # Grounded shoe search fake: `(models, query)` per call; payload/sources override the default response.
+        self.shoe_search_calls: list[tuple[list[str], str | None]] = []
+        self.shoe_search_payload: dict | None = None
+        self.shoe_search_sources: list[str] = ["RunRepeat", "Doctors of Running"]
         self.shoe_search_error: Exception | None = None
         self.events: list[dict] = []
         self.peaks: dict[tuple, list[dict]] = {}

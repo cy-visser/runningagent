@@ -1,5 +1,6 @@
 import asyncio
-from datetime import timedelta
+from datetime import date, timedelta
+import logging
 from typing import Optional
 
 from google.adk.tools import FunctionTool, ToolContext
@@ -12,6 +13,7 @@ from ...shared.goal_distance import resolve_goal_distance
 from ...shared.goal_plan import current_goal, goal_race_dates
 from ...shared.health_metrics import HEALTH_BASELINE_DAYS, extract_health_metrics_dated
 from ...shared.hr_pace_fit import LT_FIT_WEEKS, is_run, week_aerobic_ef
+from ...shared import ui_channel
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.skill_protocol import CHECK_IN_SKILL, with_protocol
@@ -21,7 +23,7 @@ from ...shared.running_dynamics import (
     late_fade_summary,
     reference_easy_speed,
 )
-from ...shared.weekly_buckets import build_week_buckets
+from ...shared.weekly_buckets import build_week_buckets, split_missed
 from ...shared.workout_status import partition_workouts_by_date
 from .helpers.checkin_summary_text import compile_checkin_summary
 from ...shared.goal_projection.goal_trajectory import summarize_fitness
@@ -32,9 +34,25 @@ from .helpers.north_star_progress import north_star_progress
 from ...shared.goal_projection.predictor import build_goal_prediction, effective_window_start, required_history_start
 from .helpers.run_weather import fetch_checkin_weather_map
 from .helpers.web_report import CHECKIN_REPORT_STATE_KEY, checkin_report_data
-from .helpers.weekly_totals import annotate_week_progression
+from .helpers.weekly_totals import annotate_missed, annotate_week_progression
 
 PROJECTION_LOOKBACK_DAYS = 90
+logger = logging.getLogger(__name__)
+
+
+async def _goal_prediction(
+    tool_context: ToolContext, goal_label: Optional[str], profile: dict, workouts: list[dict],
+    fitness_data: Optional[dict], raw: dict, dated_metrics: Optional[dict], today: date, refresh: bool,
+) -> dict:
+    """The goal projection; a predictor failure degrades only the projection row, never the check-in."""
+    try:
+        return await build_goal_prediction(
+            tool_context, goal_label, profile, workouts, fitness_data, raw.get("athlete settings"),
+            dated_metrics, today, refresh_cache=refresh, training_records=raw.get("training records"),
+        )
+    except Exception:
+        logger.exception("Goal projection failed in fetch_checkin_data")
+        return {"goal_label": goal_label, "status": "insufficient_data", "projection": None, "failed": True}
 
 
 async def fetch_checkin_data(
@@ -88,6 +106,8 @@ async def fetch_checkin_data(
         if (parse_date(w.get("date") or w.get("start_time")) or q_start) >= q_start
     ]
     workouts_past, workouts_future = partition_workouts_by_date(in_window, today_date)
+    # A past session that was never executed is missed, not done: it never counts as completed volume.
+    workouts_past, missed = split_missed(workouts_past, today_date)
 
     dated_metrics = extract_health_metrics_dated(raw["recovery metrics"]) if raw["recovery metrics"] else None
     metrics_data = (
@@ -110,9 +130,11 @@ async def fetch_checkin_data(
          if (parse_date(w.get("date") or w.get("start_time")) or q_start) >= week_start],
         today_date,
     )
+    weekly_source, weekly_missed = split_missed(weekly_source, today_date)
     weekly_totals = annotate_week_progression(
         list(build_week_buckets(weekly_source, week_start, window_end).values()), week_start, window_end
     )
+    annotate_missed(weekly_totals, weekly_missed, week_start, window_end)
     fit = fitness_data or {}
     recent_effort = recent_hard_effort(all_workouts, today_date, fit.get("history"), goal_race_dates(profile))
     recovery_baseline = health_readiness(
@@ -122,15 +144,12 @@ async def fetch_checkin_data(
 
     # Phase 2: project the goal race (cache-first analyses) while fetching run-time weather.
     race_projection, weather_map = await asyncio.gather(
-        build_goal_prediction(
-            tool_context, goal_label, profile, all_workouts, fitness_data,
-            raw.get("athlete settings"), dated_metrics, today_date,
-            refresh_cache=refresh_analysis_cache,
-            training_records=raw.get("training records"),
-        ),
+        _goal_prediction(tool_context, goal_label, profile, all_workouts, fitness_data, raw, dated_metrics,
+                         today_date, refresh_analysis_cache),
         fetch_checkin_weather_map(profile, workouts_past, raw.get("training records")),
     )
-    await save_projection_to_cache(profile, race_projection, today_date, trigger="check_in")
+    if not race_projection.get("failed"):  # never replace a good cached projection with a failure
+        await save_projection_to_cache(profile, race_projection, today_date, trigger="check_in")
 
     # LT1 (top of TP HR zone 2) / LT2 (LTHR) paces and weekly aerobic EF, shared with Trend Analysis.
     records = raw.get("training records") or []
@@ -176,10 +195,10 @@ async def fetch_checkin_data(
 
     # The web report renders the metrics, projection drivers and charts from this payload; the
     # coach reasons over the same numbers in the summary below and writes only the judgement.
-    tool_context.state[CHECKIN_REPORT_STATE_KEY] = checkin_report_data(
+    ui_channel.report(tool_context, CHECKIN_REPORT_STATE_KEY, checkin_report_data(
         q_start, q_end, fitness_data, race_projection, weekly_totals, dated_metrics,
-        lt_paces=lt, dynamics=checkin_dynamics, layoff_info=layoff_info,
-    )
+        lt_paces=lt, dynamics=checkin_dynamics, layoff_info=layoff_info, missed=missed,
+    ))
 
     summary = compile_checkin_summary(
         lookback_days=(today_date - q_start).days,

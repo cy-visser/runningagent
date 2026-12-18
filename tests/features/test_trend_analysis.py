@@ -2,12 +2,12 @@
 
 import asyncio
 import json
+import re
 
 from datetime import date
 
 from running_coach.features.trend_analysis.fetch_trend_data_tool import fetch_trend_data
 from running_coach.features.trend_analysis.helpers.load_capacity import (
-    add_load_ratio,
     capacity_outlook,
     goal_volume_targets,
     week_tolerated,
@@ -38,7 +38,7 @@ def test_trend_analysis_gap_fills_flags_rate_limited_runs_and_builds_web_payload
     assert "Long-run history (longest run of each of the last " in out
     assert "no computed long-run target" in out and "Long-run target" not in out
     assert "### Pacing" in out
-    assert "### Training patterns" in out
+    assert "### Training patterns" not in out and "Load ratio" not in out and "R²" not in out
     assert "Felt strong and controlled" in out
     assert "### Goal context" in out
     assert "- Current block (upcoming block, not started yet): Sub-43 10K, race 2027-02-14" in out
@@ -64,19 +64,20 @@ def test_trend_analysis_gap_fills_flags_rate_limited_runs_and_builds_web_payload
     rows_section = out26.split("### Weekly rows", 1)[1].split("###", 1)[0]
     assert "(last 8 of 27 weeks" in rows_section
     assert sum(1 for line in rows_section.splitlines() if line.startswith("| 20")) == 8
-    assert len(ctx26.state["trend_report_data"]["weeks"]) == 27
+    assert len(ctx26.report("trend_report_data")["weeks"]) == 27
     comments = out26.split("### Athlete comments", 1)[1]
     assert "2026-09-01" not in comments and "2026-10-27" in comments   # older non-niggle comments dropped
+    assert comments.count("Felt strong and controlled") == 1 and "(x" in comments  # repeated text once
 
     # Tables are rendered by the web UI from the payload, never spliced into the coach's text.
     assert ctx.state.get("trend_tables") is None
-    report = json.loads(json.dumps(ctx.state.get("trend_report_data")))
+    report = json.loads(json.dumps(ctx.report("trend_report_data")))
     assert report["version"] == 1
     assert len(report["weeks"]) >= 6
     assert report["key_run_label"] == "tempo/threshold"
-    progress26 = ctx26.state["trend_report_data"]["progress"]
+    progress26 = ctx26.report("trend_report_data")["progress"]
     assert progress26 and all("verdict" not in p and "arrow" in p and "higher_is_better" in p for p in progress26)
-    assert ctx26.state["trend_report_data"]["progress_basis"]["mode"] in ("window", "post_layoff")
+    assert ctx26.report("trend_report_data")["progress_basis"]["mode"] in ("window", "post_layoff")
     assert all("proven" in lv and "tolerated_share" in lv for lv in report["levels"])
     assert all("status" in t for t in report["outlook"]["targets"]) and "proven_km" in report["outlook"]
 
@@ -119,7 +120,7 @@ def test_trend_analysis_running_dynamics_backfill_does_not_mark_weeks_incomplete
     # Initial fill populates all records, then simulate stale pre-dynamics records missing dynamics_version.
     base_ctx = runner.ctx()
     asyncio.run(fetch_trend_data(base_ctx, weeks=6))
-    base_complete = {w["week"]: w["complete"] for w in base_ctx.state["trend_report_data"]["weeks"]}
+    base_complete = {w["week"]: w["complete"] for w in base_ctx.report("trend_report_data")["weeks"]}
     run_ids = [
         wid for wid, r in runner.training_records.items()
         if str(r.get("sport") or "").lower() == "run"
@@ -132,7 +133,7 @@ def test_trend_analysis_running_dynamics_backfill_does_not_mark_weeks_incomplete
 
     ctx = runner.ctx()
     asyncio.run(fetch_trend_data(ctx, weeks=6))
-    after_complete = {w["week"]: w["complete"] for w in ctx.state["trend_report_data"]["weeks"]}
+    after_complete = {w["week"]: w["complete"] for w in ctx.report("trend_report_data")["weeks"]}
     assert after_complete == base_complete
     # Other stale runs were upgraded to dynamics_version == 1.
     upgraded = [
@@ -168,10 +169,10 @@ def test_trend_analysis_running_dynamics_backfill_does_not_mark_weeks_incomplete
     assert "Running mechanics by pace band" in out2
     for verdict in ("🟢", "🟡", "🔴", "proven ", "on target"):
         assert verdict not in out2, verdict
-    dyn = ctx2.state["trend_report_data"]["dynamics"]
+    dyn = ctx2.report("trend_report_data")["dynamics"]
     assert dyn is not None and dyn["ref_pace_s"] is not None
     assert dyn["bands"] and dyn["late_fade"]["checked"] >= 1
-    assert any(w["rd_gct_ms"] is not None for w in ctx2.state["trend_report_data"]["weeks"])
+    assert any(w["rd_gct_ms"] is not None for w in ctx2.report("trend_report_data")["weeks"])
 
 
 def _lap(dur_s: float, speed_ms: float, hr: float, cadence: float = 172.0) -> dict:
@@ -322,7 +323,7 @@ def test_progress_summary_scopes_post_layoff_keeps_full_best_and_uses_neutral_ar
     assert by_key["km"]["arrow"] == "↑" and "verdict" not in by_key["km"]
 
 
-def test_load_capacity_goal_targets_statuses_confounded_ef_and_complete_load_ratio():
+def test_load_capacity_goal_targets_statuses_and_confounded_ef():
     profile = {
         "goal_type": "plan",
         "north_star": {"goal": "Sub-3:20 Marathon", "race_date": "2027-04-18"},
@@ -339,13 +340,38 @@ def test_load_capacity_goal_targets_statuses_confounded_ef_and_complete_load_rat
         {"complete": True, "km": 50.0, "tss": 200.0},
         {"complete": True, "km": 70.0, "tss": 250.0},
     ]
-    add_load_ratio(rows)
-    assert rows[4]["load_ratio"] is None
-    assert rows[5]["load_ratio"] == 1.25
-
     outlook = capacity_outlook(rows, [{"level": 50, "proven": True}], targets=[50, 65, 85])
     assert [t["status"] for t in outlook["targets"]] == ["proven", "run, not sustained", "untested"]
 
     assert week_tolerated({"easy_ef": 1.30}, {"easy_ef": 1.20, "ef_confounded": True}) is True
     assert week_tolerated({"easy_ef": 1.30}, {"easy_ef": 1.20, "ef_confounded": False}) is False
 
+
+
+def test_trend_gapfill_is_capped_per_call_newest_first_and_does_not_write_projection_cache(runner):
+    from running_coach.features.trend_analysis.fetch_trend_data_tool import GAPFILL_MAX_PER_CALL
+
+    assert GAPFILL_MAX_PER_CALL == 20
+    out = asyncio.run(fetch_trend_data(runner.ctx(), weeks=12))
+    detail_ids = [kw["workout_id"] for n, kw in runner.tp_calls if n == "tp_get_workout"]
+    assert len(set(detail_ids)) == GAPFILL_MAX_PER_CALL
+    newest = max(runner.training_records.values(), key=lambda r: r["date"])["date"]
+    assert newest == "2026-10-27" or newest >= "2026-10-25"
+    assert "still waiting (gap-fill is capped at 20 per call" in out
+    # The trend's short-window estimate never overwrites the shared race-projection cache.
+    assert runner.race_projection_cache == {}
+
+    # The next call fills the remaining (older) workouts.
+    runner.tp_calls.clear()
+    before = len(runner.training_records)
+    asyncio.run(fetch_trend_data(runner.ctx(), weeks=12))
+    assert len(runner.training_records) > before
+
+
+def test_trend_load_capacity_uses_tp_volume_when_workouts_are_unrecorded(runner):
+    # Every analysis is rate-limited: no run reaches the training log, but TP still lists the volume.
+    runner.rate_limited_workout_ids.update(w["id"] for w in runner.workouts)
+    out = asyncio.run(fetch_trend_data(runner.ctx(), weeks=6))
+    cap = out.split("### Load capacity", 1)[1]
+    assert "highest week 0 km" not in cap
+    assert int(re.search(r"Load capacity: highest week (\d+) km", cap).group(1)) >= 50

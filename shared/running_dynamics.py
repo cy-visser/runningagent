@@ -154,9 +154,9 @@ def has_running_dynamics(dyn: Optional[dict]) -> bool:
 
 
 def _lap_speed_kph(lap: dict) -> Optional[float]:
-    spd = as_float(lap.get("AverageSpeed"))
+    spd = as_float(lap.get("AverageSpeed"))  # TrainingPeaks lap speed is m/s
     if spd is not None and spd > 0:
-        return spd if spd > 5.0 else spd * 3.6
+        return spd * 3.6
     pace = pace_seconds(lap.get("AveragePace"))
     if pace and pace > 0:
         return 3600.0 / pace
@@ -252,6 +252,16 @@ def _mean_metric(items: list[dict[str, float]], key: str) -> Optional[float]:
     return sum(vals) / len(vals) if vals else None
 
 
+_DYNAMICS_DIGITS = (("cadence", 1), ("gct_ms", 1), ("stride_m", 3), ("vert_osc_cm", 2), ("vert_ratio_pct", 2),
+                    ("gct_balance", 1))
+
+
+def _dynamics_dict(*values: Optional[float]) -> Optional[dict[str, float]]:
+    """Rounded {metric: value} for the present values (order of `_DYNAMICS_DIGITS`), or None when empty."""
+    out = {k: round(v, d) for (k, d), v in zip(_DYNAMICS_DIGITS, values) if v is not None}
+    return out or None
+
+
 def _weighted_dynamics(laps: list[dict]) -> Optional[dict[str, float]]:
     """Duration-weighted running dynamics across running laps."""
     weights: dict[str, list[tuple[float, float]]] = {
@@ -274,20 +284,7 @@ def _weighted_dynamics(laps: list[dict]) -> Optional[dict[str, float]]:
 
     cad, gct, stride, vo, bal = (wavg(k) for k in ("cadence", "gct_ms", "stride_m", "vert_osc_cm", "gct_balance"))
     vr = derive_vert_ratio(vo, stride, wavg("vert_ratio_pct"))
-    out: dict[str, float] = {}
-    if cad is not None:
-        out["cadence"] = round(cad, 1)
-    if gct is not None:
-        out["gct_ms"] = round(gct, 1)
-    if stride is not None:
-        out["stride_m"] = round(stride, 3)
-    if vo is not None:
-        out["vert_osc_cm"] = round(vo, 2)
-    if vr is not None:
-        out["vert_ratio_pct"] = round(vr, 2)
-    if bal is not None:
-        out["gct_balance"] = round(bal, 1)
-    return out or None
+    return _dynamics_dict(cad, gct, stride, vo, vr, bal)
 
 
 def _channels_dynamics(channels: Optional[list[dict]]) -> Optional[dict[str, float]]:
@@ -317,20 +314,7 @@ def _channels_dynamics(channels: Optional[list[dict]]) -> Optional[dict[str, flo
     vo = normalize_vert_osc(clean_avg(("VerticalOscillation", "VertOsc")))
     vr = derive_vert_ratio(vo, stride, clean_avg(("VerticalRatio",)))
     bal = normalize_balance(clean_avg(("GroundContactTimeBalance", "StanceTimeBalance", "GCTBalance")))
-    out: dict[str, float] = {}
-    if cad is not None:
-        out["cadence"] = round(cad, 1)
-    if gct is not None:
-        out["gct_ms"] = round(gct, 1)
-    if stride is not None:
-        out["stride_m"] = round(stride, 3)
-    if vo is not None:
-        out["vert_osc_cm"] = round(vo, 2)
-    if vr is not None:
-        out["vert_ratio_pct"] = round(vr, 2)
-    if bal is not None:
-        out["gct_balance"] = round(bal, 1)
-    return out or None
+    return _dynamics_dict(cad, gct, stride, vo, vr, bal)
 
 
 def extract_session_dynamics(
@@ -347,19 +331,7 @@ def extract_session_dynamics(
         vo = _mean_metric(pts, "vert_osc_cm")
         vr = derive_vert_ratio(vo, stride, _mean_metric(pts, "vert_ratio_pct"))
         bal = _mean_metric(pts, "gct_balance")
-        out: dict[str, float] = {}
-        if cad is not None:
-            out["cadence"] = round(cad, 1)
-        if gct is not None:
-            out["gct_ms"] = round(gct, 1)
-        if stride is not None:
-            out["stride_m"] = round(stride, 3)
-        if vo is not None:
-            out["vert_osc_cm"] = round(vo, 2)
-        if vr is not None:
-            out["vert_ratio_pct"] = round(vr, 2)
-        if bal is not None:
-            out["gct_balance"] = round(bal, 1)
+        out = _dynamics_dict(cad, gct, stride, vo, vr, bal)
         if has_running_dynamics(out):
             return out
     lap_dyn = _weighted_dynamics(raw_laps or [])

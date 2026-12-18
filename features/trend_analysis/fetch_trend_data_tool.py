@@ -1,20 +1,19 @@
 import asyncio
 import logging
-import os
 from datetime import timedelta
 from typing import Optional
 
 from google.adk.tools import FunctionTool, ToolContext
 
-from ...integrations import firestore, package_paths
+from ...integrations import firestore
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.athlete_settings import extract_hr_zones, extract_thresholds
 from ...shared.dates import get_today_date, iso_date, parse_date
 from ...shared.goal_distance import resolve_goal_distance
 from ...shared.goal_plan import current_goal
 from ...shared.goal_projection.goal_trajectory import summarize_fitness
-from ...shared.goal_projection.projection_cache import save_projection_to_cache
 from ...shared.goal_projection.predictor import build_goal_prediction, effective_window_start
+from ...shared import ui_channel
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.skill_protocol import TREND_ANALYSIS, with_protocol
@@ -34,18 +33,15 @@ from ...shared.long_run_facts import LONG_RUN_HISTORY_WEEKS, format_history
 from ...shared.workout_status import is_workout_completed
 from .helpers.goal_progress import format_goal_context, goal_progress
 from .helpers.load_capacity import (
-    add_load_ratio,
     capacity_outlook,
     format_levels_table,
     format_outlook,
     goal_volume_targets,
-    ratio_vs_next_hrv,
     volume_levels,
 )
 from .helpers.pacing import analyse_pacing, format_pacing_details, format_pacing_tables
 from .helpers.progress import format_progress_table, progress_summary
-from .helpers.training_log_gapfill import GAPFILL_CONCURRENCY, gapfill_one
-from .helpers.training_patterns import format_patterns, training_patterns
+from .helpers.training_log_gapfill import GAPFILL_CONCURRENCY, GAPFILL_MAX_PER_CALL, gapfill_one
 from .helpers.web_report import TREND_REPORT_STATE_KEY, trend_report_data
 from .helpers.weekly_rows import (
     LLM_RECENT_WEEKS,
@@ -92,16 +88,6 @@ def _format_dynamics_section(
     return "\n\n".join(parts)
 
 
-def _load_trend_synthesis_prompt() -> str:
-    """Loads the UI-only Trend Analysis synthesis instructions co-located in PROMPT.md."""
-    path = os.path.join(package_paths.PACKAGE_DIR, "features", "trend_analysis", "PROMPT.md")
-    with open(path, encoding="utf-8") as f:
-        return f.read().strip()
-
-
-TREND_SYNTHESIS_PROMPT = _load_trend_synthesis_prompt()
-
-
 async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     """Long-horizon training trend report (`weeks`: 6-52, default 26)."""
     profile = tool_context.state.get("user_profile")
@@ -138,15 +124,17 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
         if is_workout_completed(w) and (w.get("sport") or "") not in NON_TRAINING_SPORTS
         and str(w.get("id")) not in known
     ), key=lambda w: str(w.get("date") or ""), reverse=True)    # newest first: recent weeks matter most
+    batch, deferred = missing[:GAPFILL_MAX_PER_CALL], missing[GAPFILL_MAX_PER_CALL:]
     sem = asyncio.Semaphore(GAPFILL_CONCURRENCY)
     filled = await asyncio.gather(*(
         gapfill_one(tool_context, sem, profile, w, thresholds=thresholds,
                     daily_pmc=daily_pmc, dated_metrics=dated_metrics)
-        for w in missing
+        for w in batch
     ))
     new = [r for r in filled if r]
     records = sorted(records + new, key=lambda r: (r.get("date") or "", r.get("workout_id") or ""))
-    unrecorded = [str(w.get("date") or "") for w, r in zip(missing, filled) if not r]
+    failed = [str(w.get("date") or "") for w, r in zip(batch, filled) if not r]
+    unrecorded = failed + [str(w.get("date") or "") for w in deferred]
 
     # Opportunistically upgrade up to MAX_DYNAMICS_BACKFILL newest stale run records missing running dynamics.
     by_id = {str(w.get("id")): w for w in (raw["workouts"] or []) if w.get("id") is not None}
@@ -180,9 +168,9 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     threshold_speed = thresholds.get("threshold_speed")
     lt1_hr = zones[1]["max"] if len(zones) >= 2 else None          # LT1 = top of TP HR zone 2
     ref_speed = reference_easy_speed(records)
-    rows = add_load_ratio(weekly_rows(records, daily_pmc, dated_metrics, start, today, unrecorded,
-                                      goal_label=goal_label, lthr=lthr, lt1_hr=lt1_hr,
-                                      ref_speed_ms=ref_speed, threshold_speed=threshold_speed))
+    rows = weekly_rows(records, daily_pmc, dated_metrics, start, today, unrecorded,
+                       workouts=raw["workouts"], goal_label=goal_label, lthr=lthr, lt1_hr=lt1_hr,
+                       ref_speed_ms=ref_speed, threshold_speed=threshold_speed)
     run_dates = [
         d for r in records
         if str(r.get("sport") or "").lower() in RUN_SPORTS and (d := parse_date(r.get("date"))) is not None
@@ -193,9 +181,7 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     proven_km = max((lv["level"] for lv in levels if lv["proven"]), default=None)
     targets_km = goal_volume_targets(profile, today, proven_km, median_speed_ms=ref_speed)
     outlook = capacity_outlook(rows, levels, targets=targets_km)
-    rho, n_pairs = ratio_vs_next_hrv(rows)
     pacing = analyse_pacing(records, thresholds, zones, today)
-    patterns = training_patterns(rows)
     band_info = dynamics_by_band(records, thresholds.get("threshold_speed"), today)
     fade_info = late_fade_summary(records)
     dynamics_summary = (
@@ -208,25 +194,25 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
         if (ref_speed or band_info or fade_info) else None
     )
 
-    # Goal / north-star progress: the same evidence-based projection as the check-in (cache-first).
+    # Goal / north-star progress: the evidence-based projection (cache-first analyses). Never saved to the
+    # shared projection cache: its inputs are windowed to the trend (check-in / analysis own that cache).
     fitness = summarize_fitness(raw["fitness PMC"], profile, today)
     try:
         race_projection = await build_goal_prediction(
             tool_context, goal_label, profile, raw["workouts"] or [], fitness,
             raw["athlete settings"], dated_metrics, today, training_records=records,
         )
-        await save_projection_to_cache(profile, race_projection, today, trigger="trend_analysis")
     except Exception:  # the projection must never break the trend report
         logger.exception("Goal projection failed in fetch_trend_data")
         race_projection = {"goal_label": goal_label, "projection": None}
     goal = goal_progress(profile, today, rows, fitness, race_projection)
 
     # The report renders charts and tables from this payload; the coach only writes recommendations.
-    tool_context.state[TREND_REPORT_STATE_KEY] = trend_report_data(
+    ui_channel.report(tool_context, TREND_REPORT_STATE_KEY, trend_report_data(
         start, today, rows, progress, levels, outlook, key_run_label=key_run_label(goal_label),
         goal_progress=goal, paces=pacing.get("paces"), paces_note=pacing.get("paces_note"),
         progress_basis=progress_basis, dynamics=dynamics_summary,
-    )
+    ))
 
     progress_table = format_progress_table(progress, progress_basis)
     if progress_table and pacing.get("lthr_check"):
@@ -240,28 +226,30 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     with_laps = sum(1 for r in records if r.get("laps"))
     comments = llm_comments(rows)
     long_run_line = format_long_run_history(rows)
-    capacity = format_outlook(outlook, rho, n_pairs) + (f"\n\n{long_run_line}" if long_run_line else "")
+    capacity = format_outlook(outlook) + (f"\n\n{long_run_line}" if long_run_line else "")
     recent = rows[-LLM_RECENT_WEEKS:]
     sections = [
         f"## Trend data: {iso_date(start)} to {iso_date(today)} ({weeks} weeks)",
         f"Coverage: {len(records)} workouts in the training log ({runs} runs, {with_laps} with lap data); "
-        f"{len(new)} added by gap-fill now, {len(unrecorded)} could not be recorded now (no data, still syncing, "
-        "or a TrainingPeaks error such as a rate limit; retried on the next call). Weeks with unrecorded "
-        "workouts are marked and excluded from progress, capacity and pattern conclusions.",
+        f"{len(new)} added by gap-fill now, {len(failed)} could not be recorded now (no data, still syncing, "
+        "or a TrainingPeaks error such as a rate limit; retried on the next call)"
+        + (f", {len(deferred)} older ones still waiting (gap-fill is capped at {GAPFILL_MAX_PER_CALL} per call; "
+           "filled on the next calls)" if deferred else "")
+        + ". Weeks with unrecorded workouts are marked and excluded from lap-based conclusions (EF, LT paces, "
+        "progress); weekly km/TSS come from the complete TrainingPeaks list.",
         "### Goal context\n" + format_goal_context(goal, profile),
         tables,
         f"### Weekly rows (last {len(recent)} of {len(rows)} weeks; the summaries above cover all weeks "
         "and the web charts show every week)\n" + format_weekly_table(recent),
         "### Load capacity\n" + capacity,
         "### Pacing\n" + format_pacing_details(pacing),
-        "### Training patterns\n" + format_patterns(patterns),
     ]
     dyn_section = _format_dynamics_section(dynamics_summary, band_info, pending_dynamics)
     if dyn_section:
         sections.append("### Running dynamics & form\n" + dyn_section)
     if comments:
         sections.append(
-            f"### Athlete comments (raw; last {LLM_RECENT_WEEKS} weeks plus older niggles)\n"
+            f"### Athlete comments (raw; latest of the last {LLM_RECENT_WEEKS} weeks plus all niggles; xN = repeated)\n"
             + "\n".join(f"- {c}" for c in comments)
         )
     return with_protocol("\n\n".join(sections), TREND_ANALYSIS)
@@ -269,7 +257,7 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
 
 def format_long_run_history(rows: list[dict]) -> str:
     """Long-run facts for the coach (no computed target): longest run of the last complete weeks."""
-    recent = [{"km": r.get("long_km"), "hours": None} for r in rows if r.get("complete")][-LONG_RUN_HISTORY_WEEKS:]
+    recent = [{"km": r.get("long_km"), "hours": None} for r in rows if r.get("volume_complete")][-LONG_RUN_HISTORY_WEEKS:]
     history = format_history(recent) or "no complete weeks with recorded runs"
     return (f"Long-run history (longest run of each of the last {len(recent)} complete weeks, oldest first): "
             f"{history}. There is no computed long-run target: reason any long-run advice from this history, "

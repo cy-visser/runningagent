@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Optional
 
-from ....shared.weekly_buckets import format_week_line
+from ....shared.weekly_buckets import build_week_buckets, format_week_line
 
 
 def annotate_week_progression(weeks: list[dict], window_start: date, window_end: date) -> list[dict]:
@@ -23,6 +23,17 @@ def annotate_week_progression(weeks: list[dict], window_start: date, window_end:
     return weeks
 
 
+def annotate_missed(weeks: list[dict], missed: list[dict], start: date, end: date) -> None:
+    """Adds `missed` = {count, km, tss} (planned values of past sessions never executed) to each week."""
+    buckets = {b["start_date"]: b for b in build_week_buckets(missed, start, end).values()}
+    for w in weeks:
+        b = buckets.get(w["start_date"])
+        n = len(b["session_items"]) if b else 0
+        w["missed"] = (
+            {"count": n, "km": round(b["total_distance_km"], 1), "tss": round(b["total_tss"], 1)} if n else None
+        )
+
+
 def _week_progression(w: dict) -> str:
     """Pre-computed run split and week-over-week volume growth (check-in weekly totals)."""
     out = ""
@@ -30,6 +41,8 @@ def _week_progression(w: dict) -> str:
     if runs:
         easy_pct = round(100 * w.get("easy_count", 0) / runs)
         out += f" | Split: {easy_pct}% easy / {100 - easy_pct}% quality (by runs)"
+    if m := w.get("missed"):
+        out += f" | Missed: {m['count']} planned session{'s' if m['count'] != 1 else ''} ({m['km']:.1f} km, TSS {m['tss']:g})"
     if w.get("in_progress"):
         out += " | Current week (in progress): no growth comparison"
     elif w.get("partial"):

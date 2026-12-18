@@ -4,13 +4,15 @@ from typing import Any, Optional
 from google.adk.tools import ToolContext
 
 from ....integrations.trainingpeaks import tp_calls
+from ....shared.goal_projection.projection_evidence import ANALYSIS_CONCURRENCY
 from ....shared.parallel_fetch import gather_labeled
 from ....shared.sports import RUN_SPORTS
 from ....shared.tp_payloads import coerce_mcp_payload
 from ....shared.training_log.record_writer import record_workout
 from ....shared.training_log.telemetry_file import load_analysis_file
 
-GAPFILL_CONCURRENCY = 2         # TP's analysis API rate-limits (429) bursts
+GAPFILL_CONCURRENCY = ANALYSIS_CONCURRENCY  # TP's analysis API rate-limits (429) bursts
+GAPFILL_MAX_PER_CALL = 20       # newest first; the rest are filled on later calls (bounded TP calls per report)
 
 
 async def gapfill_one(

@@ -32,11 +32,13 @@ def test_event_translator_and_connect_onboarding_chat_sse_flow():
         {
             "author": "coaching_agent",
             "actions": {
-                "stateDelta": {
-                    "user_profile": {"email": "private"},
-                    "checkin_tables": "| table |",
-                    "checkin_report_data": {"version": 1, "ctl": {"current": 62.4}},
-                }
+                "stateDelta": {"user_profile": {"email": "private"}, "checkin_tables": "| table |"},
+                # UI-only report payloads arrive as render_ui_widgets (shared/ui_channel.report), not state.
+                "renderUiWidgets": [{
+                    "id": "report:checkin_report_data:c0", "provider": "running_coach",
+                    "payload": {"kind": "report", "data": {"key": "checkin_report_data",
+                                                           "report": {"version": 1, "ctl": {"current": 62.4}}}},
+                }],
             },
             "content": {"parts": [{"functionResponse": {"name": "fetch_checkin_data", "response": {"result": "ok"}}}]},
         }
@@ -72,7 +74,10 @@ def test_event_translator_and_connect_onboarding_chat_sse_flow():
     audit_evs = tr_audit.feed(
         {
             "author": "coaching_agent",
-            "actions": {"stateDelta": {"audit_report_data": {"version": 1, "weeks": []}}},
+            "actions": {"render_ui_widgets": [{
+                "id": "report:audit_report_data:c1", "provider": "running_coach",
+                "payload": {"kind": "report", "data": {"key": "audit_report_data", "report": {"version": 1, "weeks": []}}},
+            }]},
             "content": {"parts": [{"text": "Audit summary"}]},
         }
     )

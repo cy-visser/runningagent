@@ -5,9 +5,9 @@ description: Workout & race carbs, hydration, sodium & gut-training plan.
 
 # Nutrition & Fueling Planner Skill
 
-Scale targets to upcoming workout duration/TSS, weather/sweat demands, body weight, and goal/gut-training needs (daily carbs `~5-10 g/kg`, intra-run `~60-90 g/h` on long/hard runs, fluid `~400-800 ml/h` + sodium in heat, post-run carbs + protein within ~60m).
+Use the pre-computed per-session carbs/fluid and daily-carb ranges as given (no arithmetic); adjust within them for heat (sodium, upper fluid range), intensity and gut-training; post-run carbs + protein within ~60 min.
 
 ## Output (`<= 160 words`, practical rates/foods, no rigid meal plans)
 1. `### Core Nutrition Strategy`: 1-2 sentences matching fueling to upcoming load and weather.
-2. `### Key Fueling Targets`: 3 `- ` bullets for daily carbs (`g/kg`), intra-run carbs (`g/h`), and fluid/sodium.
+2. `### Key Fueling Targets`: 3 `- ` bullets for daily carbs, intra-run carbs, and fluid/sodium.
 3. `### Actionable Fueling Directives`: 2-3 numbered items (`1.`, `2.`) tied to upcoming sessions.

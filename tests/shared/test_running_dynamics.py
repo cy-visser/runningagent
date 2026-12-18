@@ -1,5 +1,6 @@
 """Unit tests for shared running dynamics extraction, late-run drift, and pace-normalized form trends."""
 
+import pytest
 from datetime import date, timedelta
 
 from running_coach.shared.running_dynamics import (
@@ -246,3 +247,11 @@ def test_dynamics_by_band_exact_speed_modulation_and_late_fade_summary():
     assert fade["checked"] == 2 and fade["faded"] == 1
     assert len(fade["flagged_runs"]) == 1
     assert fade["flagged_runs"][0]["gct_delta_ms"] == 15.0
+
+
+def test_lap_speed_is_always_meters_per_second():
+    from running_coach.shared.running_dynamics import _lap_speed_kph
+
+    # TrainingPeaks lap AverageSpeed is m/s: a fast rep (5.5 m/s) is 19.8 km/h, never "5.5 km/h".
+    assert _lap_speed_kph({"AverageSpeed": 5.5}) == pytest.approx(19.8)
+    assert _lap_speed_kph({"AverageSpeed": 3.0}) == pytest.approx(10.8)
