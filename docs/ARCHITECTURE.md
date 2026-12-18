@@ -72,7 +72,7 @@ running_coach/
 │   ├── workout_creator/             # stage_workout_changes_tool.py, apply_staged_changes_tool.py, helpers/
 │   ├── plan_builder/                # SKILL.md, fetch_plan_context_tool.py, stage_training_plan_tool.py, apply_training_plan_tool.py, helpers/
 │   ├── year_review/                 # refresh_year_review_tool.py, helpers/
-│   ├── shoe_advisor/                # SKILL.md, lookup_shoes_tool.py, helpers/ (one grounded Gemini call per lookup, Firestore slug cache)
+│   ├── shoe_advisor/                # SKILL.md, lookup_shoes_tool.py, helpers/ (grounded Gemini spec search, Firestore slug cache)
 │   └── weather_lookup/              # get_weather_tool.py
 ├── shared/                          # domain helpers shared by features/coach
 │   ├── dates  units  sports  session_state  runner_identity  parallel_fetch  tp_payloads
