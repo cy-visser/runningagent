@@ -8,6 +8,7 @@ from typing import Any, Awaitable, Callable, Iterable, TypeVar
 from google.adk.tools import ToolContext
 
 from ..integrations.trainingpeaks import tp_calls
+from .sports import BIKE_SPORTS, RUN_SPORTS, STRENGTH_SPORTS
 from .tp_payloads import coerce_mcp_payload
 from .workout_builder import restore_geometry
 
@@ -42,6 +43,25 @@ R = TypeVar("R")
 
 def is_rate_limited_error(error: Any) -> bool:
     return bool(_RATE_LIMITED.search(str(error or "")))
+
+
+def _sport_key(sport: Any) -> str:
+    low = str(sport or "Run").strip().lower()
+    for key, names in (("run", RUN_SPORTS), ("bike", BIKE_SPORTS), ("strength", STRENGTH_SPORTS)):
+        if low in names:
+            return key
+    return low
+
+
+def already_saved(change: dict, workouts: list[dict]) -> dict | None:
+    """The calendar workout a staged create would duplicate (same day, sport and title, as the plan diff
+    matches), or None."""
+    day, sport = str(change.get("date") or "")[:10], _sport_key(change.get("sport"))
+    title = str(change.get("title") or "").strip().casefold()
+    return next((w for w in workouts
+                 if str(w.get("date") or w.get("start_time") or "")[:10] == day
+                 and _sport_key(w.get("sport")) == sport
+                 and str(w.get("title") or "").strip().casefold() == title), None)
 
 
 async def _run(tool_context: ToolContext, tool: str, verb: str, what: str, node_input: dict) -> dict[str, Any]:

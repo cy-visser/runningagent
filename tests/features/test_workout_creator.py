@@ -979,3 +979,62 @@ def test_staged_state_keeps_builders_without_derived_geometry_and_apply_restores
     for native in written:  # TrainingPeaks still gets the full builder (geometry recomputed at write time)
         assert native["polyline"] and all({"begin", "end"} <= block.keys() for block in native["structure"])
         assert native["structure"][-1]["end"] > 0
+
+
+def test_resume_after_an_ambiguous_create_timeout_never_duplicates_the_workout(runner, monkeypatch):
+    """B2: TrainingPeaks saved the create but the call errored; Resume re-reads the day and skips it."""
+    orig_run_tp = runner.run_tp_tool
+    timeouts = {"left": 1}
+
+    async def saved_then_timed_out(tool_context, name: str, **kw):
+        if name == "tp_create_workout" and timeouts["left"]:
+            timeouts["left"] -= 1
+            runner.workouts.append({"id": "w-saved", "date": kw["date"][:10], "start_time": kw["date"],
+                                    "title": kw["title"], "sport": kw["sport"], "type": "planned"})
+            raise TimeoutError("tp_create_workout timed out")
+        return await orig_run_tp(tool_context, name, **kw)
+
+    monkeypatch.setattr(tp_calls, "run_tp_tool", saved_then_timed_out)
+    ctx = runner.ctx()
+    _stage(_fresh(ctx), ["2026-11-04: E 6 +create", "2026-11-03: T 4x2k r2'"])
+    first = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx))))
+    assert first["partial"] is True and first["remaining"] == 1
+    (left,) = ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]
+    assert left["action"] == "create"
+
+    runner.tp_calls.clear()
+    resumed = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx))))
+    names = [n for n, _ in runner.tp_calls]
+    assert "tp_create_workout" not in names and names == ["tp_get_workouts"]  # one fresh (uncached) read
+    assert resumed["success"] is True and resumed["remaining"] == 0
+    assert sum(1 for w in runner.workouts if w["date"] == "2026-11-04" and w["sport"] == "Run") == 1
+    assert ctx.state[STAGED_CHANGES_STATE_KEY] is None
+    assert ctx.reply_text().startswith("✅ **TrainingPeaks updated:**")
+
+
+def test_resume_refuses_when_the_calendar_cannot_be_reread_and_concurrent_applies_are_refused(runner):
+    from running_coach.features.workout_creator import apply_staged_changes_tool
+    from running_coach.shared.workout_upsert import CALENDAR_UNAVAILABLE_TEXT
+
+    ctx = runner.ctx()
+    _stage(_fresh(ctx), ["2026-11-04: E 6 +create"])
+    runner.failing_tools = {"tp_create_workout"}
+    asyncio.run(apply_staged_changes(_fresh(ctx)))
+    assert len(ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]) == 1
+
+    runner.failing_tools = {"tp_get_workouts"}
+    runner.tp_calls.clear()
+    refused = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx))))
+    assert refused == {"success": False, "reason": "calendar_unavailable"}
+    assert ctx.reply_text() == CALENDAR_UNAVAILABLE_TEXT and _writes(runner) == []
+    assert len(ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]) == 1  # still staged for the next Resume
+
+    # A second apply of the same staged set while the first is still writing is refused (two tabs).
+    staged_id = ctx.state[STAGED_CHANGES_STATE_KEY]["staged_id"]
+    apply_staged_changes_tool._APPLYING.add(staged_id)
+    try:
+        busy = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx), staged_id=staged_id)))
+    finally:
+        apply_staged_changes_tool._APPLYING.discard(staged_id)
+    assert busy == {"success": False, "reason": "already_applying"}
+    assert ctx.reply_text() == apply_staged_changes_tool.ALREADY_APPLYING_TEXT
