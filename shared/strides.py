@@ -8,8 +8,15 @@ enforced here, in code, on the parsed native builder (exact % targets), via its 
 from typing import Any, Optional
 
 from .sports import RUN_SPORTS
-from .units import as_float
-from .workout_builder import PACE, coach_structure_from, parse_coach_structure
+from .workout_builder import (
+    PACE,
+    block_reps,
+    block_steps,
+    coach_structure_from,
+    parse_coach_structure,
+    step_length,
+    step_target,
+)
 
 # A strides rep: a short fast step (<= 30 s or <= 150 m at >= 100 % of threshold pace), repeated.
 STRIDE_MAX_S = 30
@@ -26,8 +33,6 @@ EXCLUDED_TITLE_WORDS = ("long run",)
 KEPT = "kept"
 ADDED = "added"
 
-_TIME = {"second": 1.0, "minute": 60.0, "hour": 3600.0}
-_DIST = {"meter": 1.0, "kilometer": 1000.0, "mile": 1609.344}
 
 
 def default_strides() -> dict:
@@ -61,48 +66,18 @@ def build_strides(
     return {"type": "repetition", "reps": int(reps), "steps": [work, *rests]}
 
 
-def _length(step: dict) -> tuple[Optional[float], Optional[float]]:
-    """(seconds, metres) of a native step as written (only one is set)."""
-    length = step.get("length") or {}
-    unit, value = str(length.get("unit") or "").lower(), as_float(length.get("value"))
-    if value is None:
-        return None, None
-    if unit in _TIME:
-        return value * _TIME[unit], None
-    if unit in _DIST:
-        return None, value * _DIST[unit]
-    return None, None
-
-
-def _range(step: dict) -> tuple[Optional[float], Optional[float]]:
-    first = (step.get("targets") or [{}])[0]
-    lo, hi = as_float(first.get("minValue")), as_float(first.get("maxValue"))
-    if lo is not None and hi is not None and lo > hi:
-        lo, hi = hi, lo
-    return lo, hi
-
-
-def _steps(block: dict) -> list[dict]:
-    return [s for s in (block.get("steps") or []) if isinstance(s, dict)]
-
-
-def _reps(block: dict) -> int:
-    length = block.get("length") or {}
-    return max(int(as_float(length.get("value")) or 1), 1) if length.get("unit") == "repetition" else 1
-
-
 def is_strides_block(block: dict) -> bool:
     """A native block of strides: named so, or >= STRIDE_MIN_REPS reps of a short fast active step."""
-    names = [str(block.get("name") or "")] + [str(s.get("name") or "") for s in _steps(block)]
+    names = [str(block.get("name") or "")] + [str(s.get("name") or "") for s in block_steps(block)]
     if any("stride" in n.lower() for n in names):
         return True
-    if _reps(block) < STRIDE_MIN_REPS:
+    if block_reps(block) < STRIDE_MIN_REPS:
         return False
-    for step in _steps(block):
+    for step in block_steps(block):
         if step.get("intensityClass") != "active":
             continue
-        seconds, metres = _length(step)
-        lo, _ = _range(step)
+        seconds, metres = step_length(step)
+        lo, _ = step_target(step)
         short = (seconds is not None and seconds <= STRIDE_MAX_S) or (metres is not None and metres <= STRIDE_MAX_M)
         if short and lo is not None and lo >= STRIDE_MIN_PCT:
             return True
@@ -126,17 +101,17 @@ def is_quality_run(native: dict, title: Any = None) -> bool:
     if any(word in str(title or "").lower() for word in EXCLUDED_TITLE_WORDS):
         return False
     blocks = [b for b in native.get("structure") or [] if isinstance(b, dict)]
-    classes = {s.get("intensityClass") for b in blocks for s in _steps(b)}
+    classes = {s.get("intensityClass") for b in blocks for s in block_steps(b)}
     if not classes & {"warmUp", "rest"}:
         return False  # a single steady effort (race, steady run) is not a structured quality session
     for block in blocks:
         if is_strides_block(block):
             continue
-        for step in _steps(block):
+        for step in block_steps(block):
             if step.get("intensityClass") != "active":
                 continue
-            seconds, metres = _length(step)
-            lo, hi = _range(step)
+            seconds, metres = step_length(step)
+            lo, hi = step_target(step)
             long_enough = (seconds or 0) > QUALITY_MIN_S or (metres or 0) > QUALITY_MIN_M
             if long_enough and lo is not None and hi is not None and (lo + hi) / 2 >= QUALITY_MID_PCT:
                 return True
@@ -159,7 +134,7 @@ def _before_cooldown(steps: list[dict]) -> int:
 def _was_at_end(current: dict, index: int) -> bool:
     """The current strides block closes the session (only a cool-down after it), e.g. easy run + strides."""
     rest = [b for b in (current.get("structure") or [])[index + 1:] if isinstance(b, dict)]
-    return all(s.get("intensityClass") == "coolDown" for b in rest for s in _steps(b))
+    return all(s.get("intensityClass") == "coolDown" for b in rest for s in block_steps(b))
 
 
 def ensure_strides(
