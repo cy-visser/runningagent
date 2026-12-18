@@ -1,23 +1,22 @@
 """Single-day workout detail formatter: pulls structured steps, paces, rest modes, and same-day sessions."""
 
 from datetime import date, timedelta
-from typing import Any, Optional
+from typing import Optional
 
 from google.adk.tools import ToolContext
 
 from ....integrations.trainingpeaks import tp_calls
 from ....shared.athlete_settings import sport_thresholds
 from ....shared.calendar_notes import format_day_notes
-from ....shared.dates import get_today_date, iso_date, parse_date, parse_iso_timestamp
+from ....shared.dates import get_today_date, iso_date, parse_date
 from ....shared.parallel_fetch import gather_labeled
-from ....shared.sports import BIKE_SPORTS, NON_TRAINING_SPORTS, RUN_SPORTS, STRENGTH_SPORTS, sport_tier
+from ....shared.sports import NON_TRAINING_SPORTS, select_primary_workout
 from ....shared.tp_payloads import coerce_mcp_payload
 from ....shared.units import as_float
 from ....shared.weekly_buckets import clean_description_lines, compact_prescription, start_hhmm
 from ....shared.workout_builder import builder_summary, format_builder_steps, has_builder
 from ....shared.workout_status import is_workout_completed
 
-_SPORT_FAMILIES = {"run": RUN_SPORTS, "bike": BIKE_SPORTS, "strength": STRENGTH_SPORTS}
 _NON_TRAINING = {s.lower() for s in NON_TRAINING_SPORTS}
 
 
@@ -38,52 +37,20 @@ def _sport_key(workout: dict) -> str:
     return (workout.get("sport") or "Run").strip().lower()
 
 
-def _start_ts(workout: dict) -> float:
-    ts = parse_iso_timestamp(workout.get("start_time") or workout.get("date"))
-    return ts.timestamp() if ts else 0.0
-
-
 def _workout_id_str(workout: dict) -> Optional[str]:
     wid = workout.get("id") or workout.get("workout_id")
     return str(wid) if wid is not None else None
 
 
-def _matches_sport(workout: dict, sport: str) -> bool:
-    want = sport.strip().lower()
-    s = _sport_key(workout)
-    if want in _SPORT_FAMILIES:
-        return s in _SPORT_FAMILIES[want]
-    return s == want
-
-
 def _select_workout(
     day_workouts: list[dict], sport: Optional[str], workout_id: Optional[str]
 ) -> tuple[Optional[dict], list[dict], bool]:
-    if not day_workouts:
-        return None, [], True
     if workout_id:
         want_id = str(workout_id).strip()
         matched = next((w for w in day_workouts if _workout_id_str(w) == want_id), None)
         if matched is not None:
             return matched, [w for w in day_workouts if w is not matched], True
-
-    sport_matched = True
-    pool = day_workouts
-    if sport and sport.strip():
-        filtered = [w for w in day_workouts if _matches_sport(w, sport)]
-        if filtered:
-            pool = filtered
-        else:
-            sport_matched = False
-
-    def rank_key(w: dict) -> tuple:
-        completed = is_workout_completed(w)
-        tss = as_float(w.get("tss_actual" if completed else "tss_planned")) or as_float(w.get("tss")) or 0.0
-        dur = as_float(w.get("duration_actual" if completed else "duration_planned")) or 0.0
-        return (sport_tier(w, default_sport="Run"), -tss, -dur, _start_ts(w))
-
-    primary = min(pool, key=rank_key)
-    return primary, [w for w in day_workouts if w is not primary], sport_matched
+    return select_primary_workout(day_workouts, sport)
 
 
 def _format_metrics(workout: dict, *, completed: bool) -> str:

@@ -36,10 +36,6 @@ def give_up_text(errors: list[dict]) -> str:
     return "\n".join(lines)
 
 
-CALENDAR_UNAVAILABLE_TEXT = (
-    "⚠️ **Nothing was staged:** I could not read your TrainingPeaks calendar to compare the plan with it. "
-    "Please try again in a moment."
-)
 NOTHING_STAGED_TEXT = "There is no staged training plan to apply. Ask me to build the plan first."
 REPLACED_TEXT = "This plan was replaced by a newer one. Use **Apply to TrainingPeaks** on the latest plan."
 PAST_DELETE_WINDOW_TEXT = (

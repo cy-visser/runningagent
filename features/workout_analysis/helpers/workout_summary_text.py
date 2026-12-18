@@ -7,6 +7,8 @@ from ....shared.workout_structure import MIN_WORK_BLOCK_S
 
 # Lap NGP is only shown next to raw pace when they differ by at least this much.
 NGP_MIN_DIFF_S = 3.0
+# Device laps listed one per row; the rest are summarised in one line (auto-laps of a long run add no signal).
+MAX_LAP_ROWS = 12
 
 # "No value" placeholders TrainingPeaks sends instead of a number (e.g. VAM '--').
 _PLACEHOLDERS = {"", "-", "--", "n/a", "na", "null", "none"}
@@ -324,10 +326,12 @@ def _format_laps_table(laps: list[Any], *, is_bike: bool) -> list[str]:
             "bal": bal_str,
             "has_rd": has_rd,
             "decoup": decoup_str,
+            "_raw": (lap_km or 0.0, dur_s or 0.0, as_float(avg_hr)),
         })
 
     if not rows:
         return []
+    rows, rest = rows[:MAX_LAP_ROWS], rows[MAX_LAP_ROWS:]
 
     show_rd = not is_bike and any(r["has_rd"] for r in rows)
     show_bal = show_rd and any(r["bal"] for r in rows)
@@ -366,4 +370,20 @@ def _format_laps_table(laps: list[Any], *, is_bike: bool) -> list[str]:
     ]
     for r in rows:
         out.append("| " + " | ".join(r[key] or "-" for key, _ in cols) + " |")
+    if rest:
+        out.append(_rest_of_laps_line([r["_raw"] for r in rest]))
     return out
+
+
+def _rest_of_laps_line(raw: list[tuple[float, float, Optional[float]]]) -> str:
+    """'+18 more laps: 18.0 km in 1h 30m (avg 5:00/km, avg HR 151)' for the laps beyond MAX_LAP_ROWS."""
+    km, secs = sum(r[0] for r in raw), sum(r[1] for r in raw)
+    hr_weight = sum(r[1] for r in raw if r[2])
+    avg_hr = sum(r[2] * r[1] for r in raw if r[2]) / hr_weight if hr_weight else None
+    parts = [p for p in (
+        _format_pace(secs / km) if km and secs else "",
+        f"HR {round(avg_hr)}" if avg_hr else "",
+    ) if p]
+    totals = " in ".join(p for p in (f"{km:.1f} km" if km else "", _format_duration(secs)) if p)
+    detail = f" (avg {', avg '.join(parts)})" if parts else ""
+    return f"+{len(raw)} more laps: {totals}{detail}"

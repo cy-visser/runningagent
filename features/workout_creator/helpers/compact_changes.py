@@ -16,14 +16,14 @@ Supported string forms:
   * `"[W1 ]2026-11-30 | Tue: I 6x400 @4:18 r90\"; S 45' heavy-lower | Wed/Thu: E 6 | Sun: L 14"`
 """
 
-from datetime import date, timedelta
+from datetime import timedelta
 import re
 from typing import Any, Iterable
 
 from ....shared.dates import iso_date, monday_of, parse_date
 from ....shared.session_codes.session_codes import code_sport
+from ....shared.session_codes.week_days import DAYS, day_group
 
-_WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
 _WEEKDAY_WORD_RE = (
     r"(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs(?:day)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)"
 )
@@ -35,10 +35,6 @@ _KNOWN_SPORTS = {
     "swim": "Swim", "walk": "Walk", "crosstrain": "Crosstrain", "other": "Other",
 }
 _WEEK_ANCHOR_RE = re.compile(r"^(?:w\d+\s+)?(?P<d>\d{4}-\d{2}-\d{2})$", re.IGNORECASE)
-_DAY_SPEC_RE = re.compile(
-    r"^(?P<days>(?:mon|tue|wed|thu|fri|sat|sun)(?:\s*[/,-]\s*(?:mon|tue|wed|thu|fri|sat|sun))*)\s*:\s*(?P<rhs>.+)$",
-    re.IGNORECASE,
-)
 _MOVE_LINE_RE = re.compile(
     r"^(?P<mv>move\s+)?(?P<from_d>\d{4}-\d{2}-\d{2})\s*(?P<sep>->|→|\bto\b)\s*"
     r"(?P<to_d>\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2})?)?)"
@@ -97,19 +93,6 @@ def _expand_date_lhs(lhs: str) -> tuple[list[str], bool, bool] | None:
         else:
             return None
     return (out, create, no_strides) if out else None
-
-
-def _expand_weekday_offsets(spec: str) -> list[int]:
-    offsets: list[int] = []
-    for token in re.split(r"\s*[,/]\s*", spec.strip().lower()):
-        if "-" in token:
-            a_str, b_str = (x.strip() for x in token.split("-", 1))
-            a, b = _WEEKDAYS.get(a_str), _WEEKDAYS.get(b_str)
-            if a is not None and b is not None and a <= b:
-                offsets.extend(range(a, b + 1))
-        elif token in _WEEKDAYS:
-            offsets.append(_WEEKDAYS[token])
-    return list(dict.fromkeys(offsets))
 
 
 def _parse_clause_for_date(
@@ -261,17 +244,15 @@ def _expand_week_line(line: str) -> list[dict[str, Any]] | None:
     out: list[dict[str, Any]] = []
     saw_day = False
     for seg in segments[1:]:
-        dm = _DAY_SPEC_RE.match(seg)
-        if not dm:
+        lhs, sep, rhs = seg.partition(":")
+        group = day_group(lhs) if sep and rhs.strip() else None
+        if not group:
             if not saw_day:
                 continue  # optional phase / focus metadata before the first day segment
             return None
         saw_day = True
-        offsets = _expand_weekday_offsets(dm.group("days"))
-        if not offsets:
-            return None
-        for off in offsets:
-            out.extend(_parse_rhs_for_date(iso_date(mon + timedelta(days=off)), dm.group("rhs")))
+        for label in group:
+            out.extend(_parse_rhs_for_date(iso_date(mon + timedelta(days=DAYS.index(label))), rhs))
     return out if saw_day else None
 
 

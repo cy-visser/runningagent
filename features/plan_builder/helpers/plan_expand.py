@@ -16,13 +16,8 @@ from ....shared.dates import iso_date, monday_of, parse_date
 from ....shared.goal_plan import current_goal, goal_list, race_day, snap_new_block_start
 from ....shared.race_events import derive_block_event, normalize_event_spec
 from ....shared.session_codes.session_codes import CodeError, build_session, normalize
+from ....shared.session_codes.week_days import DAYS, day_group
 
-DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-_DAY_KEYS = {d.lower(): d for d in DAYS} | {
-    "monday": "Mon", "tuesday": "Tue", "wednesday": "Wed", "thursday": "Thu", "friday": "Fri",
-    "saturday": "Sat", "sunday": "Sun", "tu": "Tue", "tues": "Tue", "weds": "Wed",
-    "th": "Thu", "thur": "Thu", "thurs": "Thu",
-}
 _SESSION_PREFIXES = frozenset({"E", "R", "L", "T", "I", "RP", "M", "P", "H", "F", "RACE", "EVENT", "B", "S", "X", "REST"})
 MODES = ("new", "overhaul")
 # Created solely by the internal zero-LLM `stage_plan_deletion` tool; intentionally excluded from `MODES`.
@@ -55,15 +50,16 @@ def _codes(value: Any) -> list[str]:
 
 
 def _add_day_codes(number: int, key: Any, value: Any, days: dict[str, list[str]], errors: list[dict]) -> None:
-    day = _DAY_KEYS.get(str(key).strip().lower())
-    if not day:
+    group = day_group(key)  # 'Wed', or a group like 'Wed/Thu' | 'Mon,Wed' | 'Mon-Wed'
+    if not group:
         errors.append(_error(number, key, None, "day must be Mon, Tue, Wed, Thu, Fri, Sat or Sun"))
         return
     codes = _codes(value)
     if any(c.upper() == REST for c in codes) and len(codes) > 1:
-        errors.append(_error(number, day, ", ".join(codes), "REST cannot share a day with sessions"))
+        errors.append(_error(number, "/".join(group), ", ".join(codes), "REST cannot share a day with sessions"))
         return
-    days.setdefault(day, []).extend(REST if c.upper() == REST else c for c in codes)
+    for day in group:
+        days.setdefault(day, []).extend(REST if c.upper() == REST else c for c in codes)
 
 
 def _parse_week_string(raw: str, errors: list[dict]) -> Optional[dict]:
@@ -86,7 +82,7 @@ def _parse_week_string(raw: str, errors: list[dict]) -> Optional[dict]:
     for seg in segs[1:]:
         lhs, sep, rhs = seg.partition(":")
         key = lhs.strip().lower()
-        if sep and key in _DAY_KEYS:
+        if sep and day_group(lhs):
             in_days = True
             _add_day_codes(number, lhs.strip(), rhs, days, errors)
         elif sep and not in_days and key in ("phase", "focus"):

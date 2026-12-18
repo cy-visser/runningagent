@@ -52,17 +52,19 @@ WEB_SERVICE_NAME="${WEB_SERVICE_NAME:-running-coach-web}"
 TRACES_BUCKET="${TRACES_BUCKET:-traces_runningagent}"
 AGENT_DISPLAY_NAME="Running Coach"
 DRY_RUN=false
+ALLOW_DIRTY=false
 DEPLOY_AGENT=true
 DEPLOY_WEB=true
 
 usage() {
     cat <<EOF
-Usage: ./deploy.sh [--dry-run] [--agent-only | --web-only]
+Usage: ./deploy.sh [--dry-run] [--allow-dirty] [--agent-only | --web-only]
 
 Deploys the Running Coach ADK agent to Vertex AI Agent Runtime and the Cloud Run Web App (IAP).
 
 Options:
   --dry-run      Validate preflight and print planned deployment actions without mutating resources
+  --allow-dirty  Deploy even with uncommitted changes (the deployed code then matches no commit)
   --agent-only   Deploy only the ADK agent to Vertex AI Agent Runtime (skip Cloud Run Web App)
   --web-only     Deploy only the Cloud Run Web App (skip Vertex AI Agent Runtime)
 EOF
@@ -72,6 +74,9 @@ while [[ "$#" -gt 0 ]]; do
     case $1 in
         --dry-run)
             DRY_RUN=true
+            ;;
+        --allow-dirty)
+            ALLOW_DIRTY=true
             ;;
         --agent-only)
             DEPLOY_WEB=false
@@ -95,6 +100,19 @@ done
 if [ "$DEPLOY_AGENT" = false ] && [ "$DEPLOY_WEB" = false ]; then
     echo "Error: --agent-only and --web-only cannot be combined." >&2
     exit 1
+fi
+
+# Preflight: refuse to deploy uncommitted changes (a dry run only warns).
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && [ -n "$(git status --porcelain -- .)" ]; then
+    if [ "$ALLOW_DIRTY" = true ]; then
+        echo "Warning: deploying uncommitted changes (--allow-dirty)." >&2
+    elif [ "$DRY_RUN" = true ]; then
+        echo "Warning: the working tree has uncommitted changes; a real deploy needs a clean tree or --allow-dirty." >&2
+    else
+        echo "Error: the working tree has uncommitted changes. Commit or stash them, or pass --allow-dirty." >&2
+        git status --short -- . >&2
+        exit 1
+    fi
 fi
 
 # Preflight: ensure the pre-built tp_mcp wheel matches trainingpeaks-mcp/src and requirements.txt.

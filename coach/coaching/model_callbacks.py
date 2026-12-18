@@ -58,7 +58,6 @@ _PLAN_TURN_RE = re.compile(r"\b(plans?|block|build|restage|staged?|week\s*\d+)\b
 
 # Python-only parameters used by direct callers / quick actions / tests, omitted from LLM JSON schemas.
 _HIDDEN_PARAMS: dict[str, frozenset[str]] = {
-    "analyze_workout": frozenset({"include_weather", "include_recovery"}),
     "fetch_checkin_data": frozenset({"refresh_analysis_cache"}),
     "fetch_plan_audit_data": frozenset({"weeks_forward", "weeks_back"}),
     "apply_staged_changes": frozenset({"staged_id"}),
@@ -85,7 +84,8 @@ def _clean_json_schema(node: Any) -> Any:
     """Drops Pydantic noise: `title`, empty defaults and `Optional`'s `| null` branch.
 
     Optional parameters are already expressed by being absent from `required`, so `anyOf: [X, null]`
-    collapses to `X` (~30 chars per optional parameter on every call).
+    collapses to `X` and the Vertex AI form `nullable: true` is dropped (~18-30 chars per optional
+    parameter on every call).
     """
     if isinstance(node, list):
         return [_clean_json_schema(item) for item in node]
@@ -99,7 +99,7 @@ def _clean_json_schema(node: Any) -> Any:
             return _clean_json_schema(merged)
     cleaned: dict[str, Any] = {}
     for k, v in node.items():
-        if k == "title" or (k == "default" and v in (None, "")):
+        if k == "title" or (k == "default" and v in (None, "")) or (k == "nullable" and v is True):
             continue
         if k in _SCHEMA_MAP_KEYS and isinstance(v, dict):
             cleaned[k] = {prop: _clean_json_schema(sub) for prop, sub in v.items()}

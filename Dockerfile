@@ -18,7 +18,9 @@ EXPOSE 8080
 
 # Note: in ADK 2.x --gemini_enterprise_app_name mounts /api/reasoning_engine and
 # /api/stream_reasoning_engine required by Vertex AI Agent Runtime (it does not register with GE).
+# --auto_create_session: a run for an unknown/expired (TTL-deleted) session id creates it instead of 404.
 CMD exec adk api_server --port=8080 --host=0.0.0.0 \
     --session_service_uri="${SESSION_SERVICE_URI:?SESSION_SERVICE_URI must be set}" \
+    --auto_create_session \
     --otel_to_cloud --gemini_enterprise_app_name=running_coach /app/agents
 

@@ -8,7 +8,9 @@ from typing import Any, Awaitable, Callable, Iterable, TypeVar
 from google.adk.tools import ToolContext
 
 from ..integrations.trainingpeaks import tp_calls
+from .sports import BIKE_SPORTS, RUN_SPORTS, STRENGTH_SPORTS
 from .tp_payloads import coerce_mcp_payload
+from .workout_builder import restore_geometry
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +21,13 @@ KIND_EVENT = "event"
 ACTION_CREATE = "create"
 ACTION_UPDATE = "update"
 ACTION_DELETE = "delete"
+
+# Coded reply when a calendar read failed: staging never diffs against a calendar it could not read (a
+# date-matched update would become a create, and applying it would duplicate the workout).
+CALENDAR_UNAVAILABLE_TEXT = (
+    "⚠️ **Nothing was staged:** I could not read your TrainingPeaks calendar to compare the changes with it. "
+    "Please try again in a moment."
+)
 
 WRITE_CONCURRENCY = 3
 BACKOFF_SECONDS = (2, 4, 8)
@@ -34,6 +43,25 @@ R = TypeVar("R")
 
 def is_rate_limited_error(error: Any) -> bool:
     return bool(_RATE_LIMITED.search(str(error or "")))
+
+
+def _sport_key(sport: Any) -> str:
+    low = str(sport or "Run").strip().lower()
+    for key, names in (("run", RUN_SPORTS), ("bike", BIKE_SPORTS), ("strength", STRENGTH_SPORTS)):
+        if low in names:
+            return key
+    return low
+
+
+def already_saved(change: dict, workouts: list[dict]) -> dict | None:
+    """The calendar workout a staged create would duplicate (same day, sport and title, as the plan diff
+    matches), or None."""
+    day, sport = str(change.get("date") or "")[:10], _sport_key(change.get("sport"))
+    title = str(change.get("title") or "").strip().casefold()
+    return next((w for w in workouts
+                 if str(w.get("date") or w.get("start_time") or "")[:10] == day
+                 and _sport_key(w.get("sport")) == sport
+                 and str(w.get("title") or "").strip().casefold() == title), None)
 
 
 async def _run(tool_context: ToolContext, tool: str, verb: str, what: str, node_input: dict) -> dict[str, Any]:
@@ -78,7 +106,7 @@ async def write_workout(tool_context: ToolContext, change: dict) -> dict[str, An
     if change.get("tags"):
         node_input["tags"] = str(change["tags"])
     if change.get("structured_workout"):
-        node_input["structured_workout"] = change["structured_workout"]
+        node_input["structured_workout"] = restore_geometry(change["structured_workout"], change.get("builder_thr"))
     result = await _run(tool_context, spec["tool"], spec["verb"], "workout", node_input)
     if result["ok"] and change.get("workout_id"):
         result["id"] = change["workout_id"]
@@ -152,7 +180,7 @@ async def write_change(tool_context: ToolContext, change: dict) -> dict[str, Any
     else:
         writer = write_workout
     outcome = await writer(tool_context, change)
-    return {**{k: v for k, v in change.items() if k != "structured_workout"}, **outcome}
+    return {**{k: v for k, v in change.items() if k not in ("structured_workout", "builder_thr")}, **outcome}
 
 
 async def write_with_backoff(

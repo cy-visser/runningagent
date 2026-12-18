@@ -1107,7 +1107,7 @@ def test_prior_day_training_pmc_latest_sleep_headers_and_skill_guidance(runner):
         "### Workout Analysis [3] Morning Bike (Bike)"
     )
 
-    # End-to-end: 2-day prior training + PMC line included; prior training stays when include_recovery=False.
+    # End-to-end: 2-day prior training + PMC line included.
     expected_prior = (
         "**Prior training (2 days):**\n"
         "- 2026-10-18 (Sun): No completed sessions.\n"
@@ -1116,9 +1116,6 @@ def test_prior_day_training_pmc_latest_sleep_headers_and_skill_guidance(runner):
     out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-20"))
     assert expected_prior in out
     assert "- Load (PMC): CTL " in out and "TSB -4.0" in out
-    no_rec = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-20", include_recovery=False))
-    assert expected_prior in no_rec
-    assert "Recovery context" not in no_rec and "Load (PMC)" not in no_rec
 
     # Missing recovery metrics still surfaces standalone PMC line.
     runner.failing_tools.add("tp_get_metrics")
@@ -1393,3 +1390,29 @@ def test_analyze_workout_includes_recent_calendar_notes(runner):
 
 
 
+
+
+# ------------------------------------------------------------------------------
+# Review regressions (B9, laps cap)
+# ------------------------------------------------------------------------------
+
+def test_long_lap_lists_are_capped_with_a_summary_of_the_rest():
+    from running_coach.features.workout_analysis.helpers.workout_summary_text import (
+        MAX_LAP_ROWS,
+        format_workout_analysis,
+    )
+
+    laps = [{"TotalDistance": 1000.0, "TotalTimerTime": 300.0, "AveragePace": 300.0, "AverageHeartRate": 150 + i % 3}
+            for i in range(30)]
+    out = format_workout_analysis({"workoutId": "9", "lapData": laps}, title="Long Run", sport="Run")
+    rows = [ln for ln in out.splitlines() if ln.startswith("| ") and not ln.startswith("| Lap")]
+    assert len(rows) == MAX_LAP_ROWS == 12
+    assert "+18 more laps: 18.0 km in 1h 30m (avg 5:00/km, avg HR 151)" in out
+    short = format_workout_analysis({"workoutId": "9", "lapData": laps[:5]}, title="Easy", sport="Run")
+    assert "more laps" not in short
+
+
+def test_unreadable_date_is_an_error_not_today(runner):
+    out = asyncio.run(analyze_workout(runner.ctx(), date_str="last tuesday-ish"))
+    assert out.startswith("Error:") and "last tuesday-ish" in out
+    assert not [n for n, _ in runner.tp_calls if n == "tp_analyze_workout"]

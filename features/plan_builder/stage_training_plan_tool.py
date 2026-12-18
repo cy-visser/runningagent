@@ -14,8 +14,9 @@ from ...shared.parallel_fetch import gather_labeled
 from ...shared.session_state import count_invocation_attempts, wrote_text_this_turn
 from ...shared.training_times import default_session_times
 from ...shared.ui_channel import reply
+from ...shared.workout_upsert import ACTION_DELETE, CALENDAR_UNAVAILABLE_TEXT
 from ...shared.session_codes.pace_zones import resolve_zones
-from .helpers.plan_context_text import PLAN_CONTEXT_STATE_KEY, TEMP_PLAN_EVENTS_KEY, TEMP_PLAN_WORKOUTS_KEY
+from .helpers.plan_context_text import PLAN_CONTEXT_STATE_KEY
 from .helpers.plan_diff import diff_events, diff_week
 from .helpers.plan_expand import (
     MODE_DELETE,
@@ -28,7 +29,6 @@ from .helpers.plan_expand import (
     resolve_plan_events,
 )
 from .helpers.plan_summary_text import (
-    CALENDAR_UNAVAILABLE_TEXT,
     ERRORS_MESSAGE,
     give_up_text,
     staged_reply,
@@ -51,6 +51,13 @@ def _rejected(tool_context: ToolContext, errors: list[dict]) -> str:
         result["give_up"] = True
         reply(tool_context, give_up_text(errors))  # stops the retries
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+
+
+def _calendar_unavailable(tool_context: ToolContext) -> str:
+    """Never diff against a calendar we could not read: that would create duplicates."""
+    reply(tool_context, CALENDAR_UNAVAILABLE_TEXT)
+    return json.dumps({"staged": 0, "message": "The calendar could not be read; the runner was told to retry."},
+                      ensure_ascii=False, separators=(",", ":"))
 
 
 def _title(spec: dict, profile: dict, weeks: int) -> str:
@@ -117,41 +124,17 @@ async def stage_training_plan(
         and (not cached_end or cached_end == iso_date(target_end))
         else None
     )
-    cached_w = state.get(TEMP_PLAN_WORKOUTS_KEY)
-    reuse_workouts = (
-        cached_w["workouts"]
-        if isinstance(cached_w, dict)
-        and isinstance(cached_w.get("workouts"), list)
-        and str(cached_w.get("start") or "") <= start_s
-        and str(cached_w.get("end") or "") >= end_s
-        else None
-    )
-    cached_e = state.get(TEMP_PLAN_EVENTS_KEY)
-    reuse_events = (
-        cached_e["events"]
-        if isinstance(cached_e, dict)
-        and isinstance(cached_e.get("events"), list)
-        and str(cached_e.get("start") or "") <= start_s
-        and str(cached_e.get("end") or "") >= end_s
-        else None
-    )
-    fetches: dict[str, Any] = {}
-    if reuse_workouts is None:
-        fetches["workouts"] = tp_calls.fetch_workouts(tool_context, start_s, end_s)
-    if reuse_events is None:
-        fetches["events"] = tp_calls.fetch_events(tool_context, start_s, end_s)
+    # Calendar reads hit tp_calls' session cache, so staging right after fetch_plan_context reads nothing twice.
+    fetches: dict[str, Any] = {
+        "workouts": tp_calls.fetch_workouts(tool_context, start_s, end_s),
+        "events": tp_calls.fetch_events(tool_context, start_s, end_s),
+    }
     if not base and cached_zones is None:
         fetches["settings"] = tp_calls.fetch_athlete_settings(tool_context)
-    raw = await gather_labeled(fetches) if fetches else {}
-    workouts = reuse_workouts if reuse_workouts is not None else raw.get("workouts")
-    existing_events = reuse_events if reuse_events is not None else (raw.get("events") or [])
+    raw = await gather_labeled(fetches)
+    workouts, existing_events = raw.get("workouts"), raw.get("events")
     if workouts is None:
-        # Never diff against a calendar we could not read: that would create duplicates.
-        reply(tool_context, CALENDAR_UNAVAILABLE_TEXT)
-        return json.dumps(
-            {"staged": 0, "message": "The calendar could not be read; the runner was told to retry."},
-            ensure_ascii=False, separators=(",", ":"),
-        )
+        return _calendar_unavailable(tool_context)
     # A plan edit keeps the zones it was staged with, so unchanged weeks expand identically.
     zones = (
         base["zones"]
@@ -164,9 +147,15 @@ async def stage_training_plan(
     errors.extend(event_errors)
     if errors:
         return _rejected(tool_context, errors)
+    if existing_events is None and resolved_events:
+        return _calendar_unavailable(tool_context)  # an existing race event would be created twice
     spec["events"] = resolved_events
 
-    payload_weeks = [week_payload(w, diff_week(w, workouts, spec["mode"])) for w in weeks]
+    diffs = [diff_week(w, workouts, spec["mode"]) for w in weeks]
+    # Apply deletes only these previewed workouts (as the deletion preview does).
+    spec["delete_workout_ids"] = sorted(
+        {d["workout_id"] for week_diffs in diffs for d in week_diffs if d["action"] == ACTION_DELETE and d.get("workout_id")})
+    payload_weeks = [week_payload(w, d) for w, d in zip(weeks, diffs)]
     payload_events = diff_events(resolved_events, existing_events)
     staged_id = str(uuid.uuid4())
     staged = staged_plan_payload(

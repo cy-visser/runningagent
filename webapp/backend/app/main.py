@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from .agent_client import AgentRuntimeClient
 from .auth import AuthenticatedUser, current_user, derive_initials
-from .events import TurnEventTranslator, format_sse
+from .events import GENERIC_AGENT_ERROR, TurnEventTranslator, format_sse
 from .plan_defaults import build_plan_defaults, defaults_window
 from .profile_model import (
     ProfileUpdatePayload,
@@ -291,7 +291,7 @@ def create_app(
             logger.exception("Failed to compute race prediction via Agent Runtime")
             raise HTTPException(
                 status_code=502,
-                detail=f"Could not compute race prediction right now: {exc}",
+                detail="Could not compute race prediction right now. Please try again later.",
             ) from None
 
         fresh = await store.get_race_projection_cache(runner_id)
@@ -444,7 +444,7 @@ def create_app(
             logger.exception("Failed to compute %d annual review via Agent Runtime", target_year)
             raise HTTPException(
                 status_code=502,
-                detail=f"Could not compile your {target_year} annual review right now: {exc}",
+                detail=f"Could not compile your {target_year} annual review right now. Please try again later.",
             ) from None
 
         fresh = await store.get_year_review_cache(runner_id, target_year)
@@ -528,7 +528,7 @@ def create_app(
                             await queue.put(format_sse(ev_name, payload))
                 except Exception as exc:
                     logger.exception("Error streaming from Agent Runtime")
-                    await queue.put(format_sse("error", {"message": str(exc)}))
+                    await queue.put(format_sse("error", {"message": GENERIC_AGENT_ERROR}))
                 finally:
                     await queue.put(format_sse("done", {"session_id": session_id}))
                     await queue.put(None)

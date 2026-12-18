@@ -20,8 +20,6 @@ from ....shared.session_codes.pace_zones import zone_table_text
 from .plan_diff import MANAGED_SPORTS, sport_name
 from .plan_expand import MAX_WEEKS, block_goal_for_plan
 
-TEMP_PLAN_WORKOUTS_KEY = "temp:plan_workouts"
-TEMP_PLAN_EVENTS_KEY = "temp:plan_events"
 FREQUENCY_WEEKS = 8
 PRECEDING_RACE_LOOKBACK_DAYS = 42
 NOTE_CHARS = 60
@@ -127,7 +125,7 @@ def _recent_lines(history_entries: list[dict], fitness: Optional[dict]) -> list[
     return lines
 
 
-def _session_text(w: dict, with_ids: bool) -> str:
+def _session_text(w: dict) -> str:
     day = parse_date(w.get("date") or w.get("start_time"))
     sport = sport_name(w.get("sport"))
     km = w.get("distance_planned_km")
@@ -136,8 +134,6 @@ def _session_text(w: dict, with_ids: bool) -> str:
         text += f" {float(km):g} km"
     elif w.get("duration_planned"):
         text += f" {round(float(w['duration_planned']) * 60)}'"
-    if with_ids and w.get("id"):
-        text += f" [{w['id']}]"
     return text
 
 
@@ -180,7 +176,7 @@ def _calendar_lines(
             key=lambda w: str(w.get("start_time") or w.get("date")))
         done: list[dict] = []
         if overhaul:
-            body = " · ".join(_session_text(w, True) for w in planned) or "nothing planned"
+            body = " · ".join(_session_text(w) for w in planned) or "nothing planned"
             done = sorted(
                 (w for w in workouts if is_workout_completed(w)
                  and (d := parse_date(w.get("date") or w.get("start_time"))) and eff_start <= d <= eff_end),
@@ -328,8 +324,7 @@ def plan_context_text(
     if workouts is None:
         sections.append("CALENDAR IN WINDOW: unavailable (TrainingPeaks error); staging reads it again.")
     else:
-        label = "planned, per ISO week" + (", with [workout_id]" if mode == "overhaul" else "")
-        sections.append(f"CALENDAR IN WINDOW ({label}):\n" + "\n".join(
+        sections.append("CALENDAR IN WINDOW (planned, per ISO week):\n" + "\n".join(
             _calendar_lines(workouts, notes or [], start, end, n_weeks, mode == "overhaul")))
     return "\n\n".join(s for s in sections if s)
 
