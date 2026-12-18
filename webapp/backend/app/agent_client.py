@@ -110,7 +110,8 @@ class AgentRuntimeClient:
             "Accept": "text/event-stream",
         }
         state_delta: dict[str, Any] = {AUTH_EMAIL_STATE_KEY: auth_email}
-        parts: list[dict[str, Any]] = [{"text": message}]
+        # Typed text must never carry the quick-action marker (only real dashboard actions do, below).
+        parts: list[dict[str, Any]] = [{"text": message.replace(QUICK_ACTION_PART_PREFIX, "")}]
         if quick_action:
             # Agent Runtime's /api/run_sse drops `state_delta`, so the action travels as an extra message
             # part; the agent's QuickActionPlugin strips it before persisting and moves it to per-turn

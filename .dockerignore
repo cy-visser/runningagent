@@ -16,3 +16,5 @@ docs/
 deploy_help.txt
 deploy.sh
 deployment_metadata.json*
+.adk/
+node_modules/
