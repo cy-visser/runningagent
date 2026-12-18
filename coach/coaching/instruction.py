@@ -220,6 +220,15 @@ def build_profile_context(profile: dict, today: Optional[date] = None) -> str:
     return f"{PROFILE_CONTEXT_START}\n" + "\n".join(sections) + f"\n{PROFILE_CONTEXT_END}"
 
 
+COACH_INSTRUCTION_HEAD = "\n\n".join((_COACH_ROLE, _ROUTING_RULES, _CONTRACT_RULES))
+
+
 def build_coach_instruction(ctx: ReadonlyContext) -> str:
-    """100% static instruction head across all turns and quick actions."""
-    return "\n\n".join((_COACH_ROLE, _ROUTING_RULES, _CONTRACT_RULES))
+    """InstructionProvider: 100% static head + the per-call `<runner_profile>` block (never in history).
+
+    A callable instruction bypasses ADK `{state}` templating, so profile text is passed verbatim.
+    """
+    profile = ctx.state.get("user_profile")
+    if not profile:
+        return COACH_INSTRUCTION_HEAD
+    return f"{COACH_INSTRUCTION_HEAD}\n\n{build_profile_context(profile, get_today_date())}"

@@ -21,11 +21,14 @@ from running_coach.features.trend_analysis.helpers.pacing import (
 from running_coach.features.trend_analysis.helpers.progress import progress_summary
 from running_coach.features.trend_analysis.helpers.weekly_rows import weekly_rows
 from running_coach.shared.hr_pace_fit import lt_paces, steady_lap_points
+from running_coach.shared.skill_protocol import strip_protocol
 
 
 def test_trend_analysis_gap_fills_flags_rate_limited_runs_and_builds_web_payload(runner):
     ctx = runner.ctx()
     out = asyncio.run(fetch_trend_data(ctx, weeks=6))
+    assert '<skill_protocol name="trend-analysis"' in out  # rubric returned with the data
+    out = strip_protocol(out)
 
     assert "## Trend data: 2026-09-14 to 2026-10-27 (6 weeks)" in out
     assert "added by gap-fill now" in out
@@ -53,7 +56,7 @@ def test_trend_analysis_gap_fills_flags_rate_limited_runs_and_builds_web_payload
 
     # 26 weeks: the coach gets the last 8 weekly rows; the web payload keeps every week.
     ctx26 = runner.ctx()
-    out26 = asyncio.run(fetch_trend_data(ctx26, weeks=26))
+    out26 = strip_protocol(asyncio.run(fetch_trend_data(ctx26, weeks=26)))
     for verdict in ("room to go faster", "proven ", "INSUFFICIENT", "🟢", "🟡", "🔴"):
         assert verdict not in out26, verdict
     assert "| Marker | First | Latest | Best | Change | Higher is better |" in out26
@@ -161,7 +164,7 @@ def test_trend_analysis_running_dynamics_backfill_does_not_mark_weeks_incomplete
         }
 
     ctx2 = runner.ctx()
-    out2 = asyncio.run(fetch_trend_data(ctx2, weeks=6))
+    out2 = strip_protocol(asyncio.run(fetch_trend_data(ctx2, weeks=6)))
     assert "### Running dynamics & form" in out2
     assert "Running mechanics by pace band" in out2
     for verdict in ("🟢", "🟡", "🔴", "proven ", "on target"):

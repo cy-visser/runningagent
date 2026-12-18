@@ -9,6 +9,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from running_coach.coach.report_memory import MAX_SUMMARY_OUTPUT_TOKENS, ReportMemorySummarizer
+from running_coach.shared.skill_protocol import with_protocol
 
 AUDIT = (
     "### Training Plan Audit\n* Nov 09 - Nov 15: 0 km run\n"
@@ -48,7 +49,7 @@ def test_compacted_history_preserves_latest_reports_verbatim_and_caps_output_tok
     events = [
         _event("user", 1.0, "i1", types.Part(text="Audit my schedule")),
         _event("coaching_agent", 2.0, "i1", _call("fetch_plan_audit_data", "c2", start_date="2026-11-02", end_date="2026-11-29")),
-        _event("coaching_agent", 3.0, "i1", _resp("fetch_plan_audit_data", "c2", {"result": AUDIT})),
+        _event("coaching_agent", 3.0, "i1", _resp("fetch_plan_audit_data", "c2", {"result": with_protocol(AUDIT, "plan-audit")})),
         _event("coaching_agent", 4.0, "i1", types.Part(text="thinking...", thought=True), types.Part(text="### Assessment")),
         _event("user", 5.0, "i2", types.Part(text="Analyze Thursday")),
         _event("coaching_agent", 6.0, "i2", _call("analyze_workout", "c3", date_str="2026-11-05")),
@@ -70,6 +71,7 @@ def test_compacted_history_preserves_latest_reports_verbatim_and_caps_output_tok
     assert any("[3937622001]" in t for t in texts)
     assert any("Threshold 2026-11-06" in t for t in texts)
     assert not any("Easy Run 2026-11-05" in t for t in texts)
+    assert not any("<skill_protocol" in t for t in texts)  # archived report text drops the rubric
 
 
 def test_compaction_skips_incomplete_mid_plan_apply_slice():

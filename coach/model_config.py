@@ -11,6 +11,7 @@ from google.genai.errors import ClientError
 from opentelemetry import trace
 
 from ..integrations import config
+from ..shared.skill_protocol import SKILL_PROTOCOL_START
 
 logger = logging.getLogger(__name__)
 
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 COACH_MODEL = config.coach_model()
 COACH_THINKING_LEVEL = os.getenv("COACH_THINKING_LEVEL", "MEDIUM").upper()
 COACH_FALLBACK_MODEL = config.coach_fallback_model()
-COACH_FALLBACK_THINKING_LEVEL = os.getenv("COACH_FALLBACK_THINKING_LEVEL", "MEDIUM").upper()
+COACH_FALLBACK_THINKING_LEVEL = os.getenv("COACH_FALLBACK_THINKING_LEVEL", "LOW").upper()
 ONBOARDING_MODEL = config.onboarding_model()
 
 # Pre-first-chunk (TTFC) hedge delays guard against Vertex AI capacity queue stalls (55s-218s) without
@@ -33,11 +34,10 @@ MODEL_RETRY_OPTIONS = types.HttpRetryOptions(
 )
 # Documented Gemini escape hatch: cross-model history cannot validate another model's signatures.
 SKIP_SIGNATURE = b"skip_thought_signature_validator"
-# Shared prefix for transient skill rubrics attached after tool responses (`coach/coaching/model_callbacks.py`).
-SKILL_PROTOCOL_START = "<skill_protocol"
 
 
-def _is_transient_skill_message(content: types.Content) -> bool:
+def is_skill_protocol_message(content: types.Content) -> bool:
+    """A transient `<skill_protocol>` user message (never a runner message or tool result)."""
     parts = content.parts or []
     return (
         content.role == "user"
@@ -53,7 +53,7 @@ def _is_synthesis_request(llm_request: LlmRequest) -> bool:
     if not contents:
         return False
     last = contents[-1]
-    return _is_transient_skill_message(last) or any(
+    return is_skill_protocol_message(last) or any(
         p.function_response is not None for p in (last.parts or [])
     )
 
@@ -126,6 +126,14 @@ async def _drain(
             raise cast(BaseException, payload)
 
 
+async def _first_item(runner: _StreamRunner) -> LlmResponse | None:
+    """The runner's first response (None for an empty stream); re-raises its error."""
+    kind, val = await runner.first
+    if kind == _ERR:
+        raise cast(BaseException, val)
+    return cast(LlmResponse, val) if kind == _ITEM else None
+
+
 class FallbackGemini(Gemini):
     """Gemini that hedges with `fallback_model` on TTFC queue stalls and fails over on HTTP 429."""
 
@@ -155,36 +163,18 @@ class FallbackGemini(Gemini):
             )
             return _StreamRunner(super(FallbackGemini, self).generate_content_async(req, stream))
 
+        def fail_over(reason: str, *, hedged: bool) -> None:
+            if hedged:
+                span.set_attribute("coach.hedge_winner", "fallback")
+            span.set_attribute("coach.fallback", self.fallback_model)
+            span.set_attribute("coach.fallback_reason", reason)
+
         primary = _StreamRunner(super().generate_content_async(llm_request, stream))
         fallback: _StreamRunner | None = None
         try:
             await asyncio.wait({primary.first}, timeout=timeout_s)
-
-            if primary.first.done():
-                p_kind, p_val = primary.first.result()
-                if p_kind == _ITEM:
-                    winner, first_item, use_fallback = primary, p_val, False
-                elif p_kind == _DONE:
-                    return
-                elif _is_429(p_val) and not same_model:
-                    await primary.cancel()
-                    logger.warning(
-                        "Primary model %s returned 429; failing over to %s",
-                        self.model,
-                        self.fallback_model,
-                    )
-                    span.set_attribute("coach.fallback", self.fallback_model)
-                    span.set_attribute("coach.fallback_reason", "http_429")
-                    fallback = start_fallback()
-                    f_kind, f_val = await fallback.first
-                    if f_kind == _ERR:
-                        raise cast(BaseException, f_val)
-                    if f_kind == _DONE:
-                        return
-                    winner, first_item, use_fallback = fallback, f_val, True
-                else:
-                    raise cast(BaseException, p_val)
-            else:
+            hedged = not primary.first.done()
+            if hedged:
                 span.set_attribute("coach.hedged", True)
                 logger.warning(
                     "Primary model %s exceeded TTFC hedge delay (%.1fs); hedging with %s",
@@ -193,69 +183,55 @@ class FallbackGemini(Gemini):
                     self.fallback_model,
                 )
                 fallback = start_fallback()
-                await asyncio.wait(
-                    {primary.first, fallback.first},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                if primary.first.done():
-                    p_kind, p_val = primary.first.result()
-                    if p_kind == _ITEM:
+                await asyncio.wait({primary.first, fallback.first}, return_when=asyncio.FIRST_COMPLETED)
+
+            if primary.first.done():
+                p_kind, p_val = primary.first.result()
+                if p_kind != _ERR or not (_is_429(p_val) and not same_model):
+                    if fallback is not None:
                         await fallback.cancel()
-                        span.set_attribute("coach.hedge_winner", "primary")
-                        winner, first_item, use_fallback = primary, p_val, False
-                    elif p_kind == _DONE:
-                        await fallback.cancel()
-                        span.set_attribute("coach.hedge_winner", "primary")
-                        return
-                    elif _is_429(p_val) and not same_model:
-                        await primary.cancel()
-                        logger.warning(
-                            "Primary model %s returned 429 during hedge; awaiting %s",
-                            self.model,
-                            self.fallback_model,
-                        )
-                        span.set_attribute("coach.hedge_winner", "fallback")
-                        span.set_attribute("coach.fallback", self.fallback_model)
-                        span.set_attribute("coach.fallback_reason", "http_429")
-                        f_kind, f_val = await fallback.first
-                        if f_kind == _ERR:
-                            raise cast(BaseException, f_val)
-                        if f_kind == _DONE:
-                            return
-                        winner, first_item, use_fallback = fallback, f_val, True
-                    else:
-                        await fallback.cancel()
+                        if p_kind != _ERR:
+                            span.set_attribute("coach.hedge_winner", "primary")
+                    if p_kind == _ERR:
                         raise cast(BaseException, p_val)
+                    if p_kind == _DONE:
+                        return
+                    winner, first_item, use_fallback = primary, p_val, False
+                else:  # HTTP 429 on the primary (before or during the hedge): the fallback answers.
+                    await primary.cancel()
+                    logger.warning(
+                        "Primary model %s returned 429%s; %s %s",
+                        self.model,
+                        " during hedge" if hedged else "",
+                        "awaiting" if hedged else "failing over to",
+                        self.fallback_model,
+                    )
+                    fail_over("http_429", hedged=hedged)
+                    fallback = fallback or start_fallback()
+                    item = await _first_item(fallback)
+                    if item is None:
+                        return
+                    winner, first_item, use_fallback = fallback, item, True
+            else:
+                assert fallback is not None
+                f_kind, f_val = fallback.first.result()
+                if f_kind == _ITEM:
+                    await primary.cancel()
+                    fail_over("ttfc_timeout", hedged=True)
+                    winner, first_item, use_fallback = fallback, f_val, True
                 else:
-                    f_kind, f_val = fallback.first.result()
-                    if f_kind == _ITEM:
-                        await primary.cancel()
-                        span.set_attribute("coach.hedge_winner", "fallback")
-                        span.set_attribute("coach.fallback", self.fallback_model)
-                        span.set_attribute("coach.fallback_reason", "ttfc_timeout")
-                        winner, first_item, use_fallback = fallback, f_val, True
-                    else:
-                        await fallback.cancel()
-                        if f_kind == _ERR:
-                            logger.warning(
-                                "Hedged fallback model %s failed (%s); waiting for primary %s",
-                                self.fallback_model,
-                                f_val,
-                                self.model,
-                            )
-                        else:
-                            logger.warning(
-                                "Hedged fallback model %s returned empty stream; waiting for primary %s",
-                                self.fallback_model,
-                                self.model,
-                            )
-                        p_kind, p_val = await primary.first
-                        if p_kind == _ERR:
-                            raise cast(BaseException, p_val)
-                        span.set_attribute("coach.hedge_winner", "primary")
-                        if p_kind == _DONE:
-                            return
-                        winner, first_item, use_fallback = primary, p_val, False
+                    await fallback.cancel()
+                    logger.warning(
+                        "Hedged fallback model %s %s; waiting for primary %s",
+                        self.fallback_model,
+                        f"failed ({f_val})" if f_kind == _ERR else "returned empty stream",
+                        self.model,
+                    )
+                    item = await _first_item(primary)  # re-raises before the winner is recorded
+                    span.set_attribute("coach.hedge_winner", "primary")
+                    if item is None:
+                        return
+                    winner, first_item, use_fallback = primary, item, False
 
             normalize = use_fallback and not same_model
             async for response in _drain(winner, cast(LlmResponse, first_item), normalize=normalize):

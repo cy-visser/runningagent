@@ -34,20 +34,26 @@ def needs_onboarding(profile: Optional[dict]) -> bool:
 
 
 async def _ensure_cached_coordinates(user_id: str, profile: dict) -> None:
-    """Geocodes and caches the runner's coordinates in Firestore when missing."""
-    if "latitude" in profile and "longitude" in profile:
+    """Geocodes and caches the runner's coordinates and IANA timezone in Firestore when missing."""
+    has_coords = "latitude" in profile and "longitude" in profile
+    if has_coords and profile.get("timezone"):
         return
     location = profile.get("location", "")
     if not location:
         return
 
-    coords = await asyncio.to_thread(open_meteo.geocode_location, location)
-    if not coords:
+    place = await asyncio.to_thread(open_meteo.geocode_place, location)
+    if not place:
         return
 
-    profile["latitude"], profile["longitude"] = coords
-    await firestore.update_user_profile(user_id, {"latitude": coords[0], "longitude": coords[1]})
-    logger.info("Cached coordinates %s for %s", coords, user_id)
+    updates = {} if has_coords else {"latitude": place["latitude"], "longitude": place["longitude"]}
+    if place.get("timezone"):
+        updates["timezone"] = place["timezone"]
+    if not updates:
+        return
+    profile.update(updates)
+    await firestore.update_user_profile(user_id, updates)
+    logger.info("Cached %s for %s", sorted(updates), user_id)
 
 
 async def find_profile_by_email(email: str) -> Optional[tuple[str, dict]]:

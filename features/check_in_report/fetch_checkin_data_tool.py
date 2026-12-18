@@ -15,6 +15,7 @@ from ...shared.health_metrics import HEALTH_BASELINE_DAYS, extract_health_metric
 from ...shared.hr_pace_fit import LT_FIT_WEEKS, is_run, week_aerobic_ef
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
+from ...shared.skill_protocol import CHECK_IN_SKILL, with_protocol
 from ...shared.running_dynamics import (
     FORM_FIT_WEEKS,
     form_at_speed,
@@ -215,7 +216,7 @@ async def fetch_checkin_data(
         layoff_info=layoff_info,
     )
     ns_progress = north_star_progress(profile, race_projection, today_date)
-    return f"{summary}\n\n{ns_progress}" if ns_progress else summary
+    return with_protocol(f"{summary}\n\n{ns_progress}" if ns_progress else summary, CHECK_IN_SKILL)
 
 
 fetch_checkin_data_tool = FunctionTool(fetch_checkin_data)

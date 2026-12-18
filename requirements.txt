@@ -1,6 +1,7 @@
 google-adk[extensions,mcp,otel-gcp,gcp]==2.17.0
 google-cloud-firestore
 python-dotenv
+tzdata  # zoneinfo data for runner-local dates (python:slim has no /usr/share/zoneinfo)
 ./agents/running_coach/tp_mcp-2.3.0-py3-none-any.whl
 mcp>=2.3,<3
 google-cloud-kms
