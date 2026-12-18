@@ -20,6 +20,8 @@ from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_request import LlmRequest
 from google.genai import types
 
+from ..shared.skill_protocol import strip_protocol
+
 REPORT_LABELS = {
     "fetch_plan_audit_data": "Plan audit",
     "get_schedule": "Schedule",
@@ -134,7 +136,7 @@ def latest_report_blocks(events: list[Event]) -> list[str]:
             response = part.function_response
             if not response or response.name not in REPORT_LABELS:
                 continue
-            text = result_text(response)
+            text = strip_protocol(result_text(response))  # the rubric is not report data
             if _is_usable(text):
                 latest[response.name] = report_block(
                     response.name,

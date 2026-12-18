@@ -11,6 +11,7 @@ from google.genai.errors import ClientError
 from opentelemetry import trace
 
 from ..integrations import config
+from ..shared.skill_protocol import SKILL_PROTOCOL_START
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +34,10 @@ MODEL_RETRY_OPTIONS = types.HttpRetryOptions(
 )
 # Documented Gemini escape hatch: cross-model history cannot validate another model's signatures.
 SKIP_SIGNATURE = b"skip_thought_signature_validator"
-# Shared prefix for transient skill rubrics attached after tool responses (`coach/coaching/model_callbacks.py`).
-SKILL_PROTOCOL_START = "<skill_protocol"
 
 
 def is_skill_protocol_message(content: types.Content) -> bool:
+    """A transient `<skill_protocol>` user message (never a runner message or tool result)."""
     parts = content.parts or []
     return (
         content.role == "user"
