@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Literal, Optional
+
+logger = logging.getLogger(__name__)
+
+# The browser never sees raw agent/server error text (details are logged server-side).
+GENERIC_AGENT_ERROR = "The coach ran into a problem. Please try again in a moment."
 
 MessageKind = Literal["checkin", "trend", "workout", "audit", "nutrition", "chat"]
 
@@ -174,7 +180,8 @@ class TurnEventTranslator:
 
         err = adk_event.get("errorMessage") or adk_event.get("error_message")
         if err:
-            out.append(("error", {"message": str(err)}))
+            logger.warning("Agent turn failed: %s", str(err)[:500])
+            out.append(("error", {"message": GENERIC_AGENT_ERROR}))
             return out
 
         state_delta = _extract_state_delta(adk_event)

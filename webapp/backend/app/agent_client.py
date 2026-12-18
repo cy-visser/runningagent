@@ -13,6 +13,8 @@ import google.auth
 from google.auth.transport import requests as google_requests
 import httpx
 
+from running_coach.shared.session_state import AUTH_EMAIL_STATE_KEY
+
 from .quick_actions import QUICK_ACTION_PART_PREFIX, QUICK_ACTION_STATE_KEY
 from .settings import Settings
 
@@ -21,7 +23,6 @@ logger = logging.getLogger(__name__)
 _RESOURCE_RE = re.compile(
     r"^projects/(?P<project>[^/]+)/locations/(?P<location>[^/]+)/reasoningEngines/(?P<engine>[^/]+)$"
 )
-AUTH_EMAIL_STATE_KEY = "user:auth_email"
 
 
 def resolve_agent_api_base(settings: Settings) -> tuple[str, bool]:
@@ -110,7 +111,8 @@ class AgentRuntimeClient:
             "Accept": "text/event-stream",
         }
         state_delta: dict[str, Any] = {AUTH_EMAIL_STATE_KEY: auth_email}
-        parts: list[dict[str, Any]] = [{"text": message}]
+        # Typed text must never carry the quick-action marker (only real dashboard actions do, below).
+        parts: list[dict[str, Any]] = [{"text": message.replace(QUICK_ACTION_PART_PREFIX, "")}]
         if quick_action:
             # Agent Runtime's /api/run_sse drops `state_delta`, so the action travels as an extra message
             # part; the agent's QuickActionPlugin strips it before persisting and moves it to per-turn

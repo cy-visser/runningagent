@@ -1,0 +1,2 @@
+# Dev/test-only tools (not installed in the container).
+import-linter>=2.0

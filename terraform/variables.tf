@@ -45,4 +45,8 @@ variable "traces_bucket_name" {
   default     = "traces_runningagent"
 }
 
-
+variable "traces_retention_days" {
+  description = "Days to keep prompt/response completion objects in the traces bucket before deletion"
+  type        = number
+  default     = 30
+}

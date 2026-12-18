@@ -48,6 +48,12 @@ cp .env.example .env
   ```bash
   DEV_RUNNER_EMAIL=you@yourdomain.com adk web
   ```
+  This uses ADK's local session store. To use Firestore sessions (like production), run from the parent
+  directory with the same `services.py` the container uses (one-time symlink), then pass the URI:
+  ```bash
+  ln -s running_coach/agents_dir_services.py services.py   # registers the firestore:// scheme
+  DEV_RUNNER_EMAIL=you@yourdomain.com adk web --session_service_uri=firestore:// .
+  ```
 - **Cloud Run Web App UI** (demo mode or full local stack): see [`webapp/README.md`](webapp/README.md).
 
 ---
@@ -57,6 +63,9 @@ cp .env.example .env
 Behavioural feature tests and architectural structure checks cover the agent (`tests/`), the web backend (`webapp/backend/tests/`), and the React frontend (`webapp/frontend/src/`), requiring no live network access:
 
 ```bash
+# Dev tools (import-linter enforces the import boundaries in .importlinter)
+pip install -r requirements-dev.txt
+
 # Agent behavioural + structure tests (10 tests)
 python -m pytest tests/ -q
 

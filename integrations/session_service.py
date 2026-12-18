@@ -1,9 +1,14 @@
+"""`firestore://` session service: ADK's FirestoreSessionService plus a 4 h context window and a 7-day TTL.
+
+Registered with ADK's service registry on import (see agents_dir_services.py for why the container imports it
+before server start). Unknown session ids are not created here: the server runs with `--auto_create_session`.
+"""
+
 import os
-import sys
-import time
 import logging
+import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -14,12 +19,12 @@ if os.path.exists(DOTENV_PATH):
     load_dotenv(DOTENV_PATH)
 
 from google.adk.cli.service_registry import get_service_registry
-from google.adk.integrations.firestore.firestore_session_service import FirestoreSessionService
-from google.adk.sessions.session import Session
-from google.adk.sessions.base_session_service import GetSessionConfig, ListSessionsResponse
 from google.adk.events.event import Event
+from google.adk.integrations.firestore.firestore_session_service import FirestoreSessionService
+from google.adk.plugins.base_plugin import BasePlugin
+from google.adk.sessions.base_session_service import GetSessionConfig
+from google.adk.sessions.session import Session
 from google.cloud import firestore
-import google.adk.cli.utils.service_factory as service_factory
 
 from .config import firestore_database, gcp_project_id
 from .firestore import make_async_client
@@ -31,29 +36,8 @@ logger = logging.getLogger("google_adk.running_coach.services")
 CONTEXT_WINDOW = timedelta(hours=4)
 STORAGE_TTL = timedelta(days=7)
 EXPIRE_AT_FIELD = "expire_at"
+_MAX_BATCH_WRITES = 500  # Firestore batch limit
 
-# Escapes state keys starting with __ (reserved in Firestore).
-def sanitize_state(state: Any) -> Any:
-    if isinstance(state, dict):
-        new_dict = {}
-        for k, v in state.items():
-            new_key = f"_safe_reserved_{k}" if k.startswith("__") else k
-            new_dict[new_key] = sanitize_state(v)
-        return new_dict
-    elif isinstance(state, list):
-        return [sanitize_state(item) for item in state]
-    return state
-
-def desanitize_state(state: Any) -> Any:
-    if isinstance(state, dict):
-        new_dict = {}
-        for k, v in state.items():
-            new_key = k[15:] if k.startswith("_safe_reserved_") else k
-            new_dict[new_key] = desanitize_state(v)
-        return new_dict
-    elif isinstance(state, list):
-        return [desanitize_state(item) for item in state]
-    return state
 
 def _root_collection_from_uri(uri: Optional[str]) -> Optional[str]:
     """`firestore://<name>` -> '<name>' (used as the root collection), or None."""
@@ -70,121 +54,69 @@ class CoachFirestoreSessionService(FirestoreSessionService):
         if (client is None
             or not hasattr(client, "_database")
             or client._database != database):
-            logger.info(f"Initializing custom Firestore AsyncClient for database '{database}' (project: '{project}')")
+            logger.info("Initializing Firestore AsyncClient for database '%s' (project: '%s')", database, project)
             client = make_async_client(project)
         super().__init__(client=client, root_collection=root_collection)
 
-    async def create_session(
-        self,
-        *,
-        app_name: str,
-        user_id: str,
-        state: Optional[dict[str, Any]] = None,
-        session_id: Optional[str] = None,
-    ) -> Session:
-        logger.info("Creating a new session in Firestore...")
-        sanitized_state = sanitize_state(state) if state else None
-        session = await super().create_session(
-            app_name=app_name,
-            user_id=user_id,
-            state=sanitized_state,
-            session_id=session_id
-        )
-        
-        await self._stamp_session_expiry(session)
-        session.state = desanitize_state(session.state)
+    async def create_session(self, **kwargs: Any) -> Session:
+        session = await super().create_session(**kwargs)
+        await self.refresh_expiry(session, ())  # a session that never gets a turn still expires
         return session
 
     async def get_session(self, *args, **kwargs) -> Optional[Session]:
         if not kwargs.get("config"):
             kwargs["config"] = GetSessionConfig(after_timestamp=time.time() - CONTEXT_WINDOW.total_seconds())
-        session = await super().get_session(*args, **kwargs)
-        if session:
-            session.state = desanitize_state(session.state)
-        else:
-            app_name = kwargs.get("app_name")
-            user_id = kwargs.get("user_id")
-            session_id = kwargs.get("session_id")
-            logger.info(f"Session '{session_id}' not found. Auto-creating session for app '{app_name}', user '{user_id}'...")
-            session = await self.create_session(
-                app_name=app_name,
-                user_id=user_id,
-                session_id=session_id
-            )
-        return session
-
-    async def list_sessions(self, *args, **kwargs) -> ListSessionsResponse:
-        response = await super().list_sessions(*args, **kwargs)
-        for session in response.sessions:
-            session.state = desanitize_state(session.state)
-        return response
+        return await super().get_session(*args, **kwargs)
 
     async def append_event(self, session: Session, event: Event) -> Event:
-        orig_session_state = session.state
-        session.state = sanitize_state(orig_session_state)
-        
-        orig_state_delta = None
-        if event.actions and event.actions.state_delta:
-            orig_state_delta = event.actions.state_delta
-            event.actions.state_delta = sanitize_state(orig_state_delta)
-            
-        try:
-            await super().append_event(session, event)
-        finally:
-            session.state = orig_session_state
-            if orig_state_delta is not None:
-                event.actions.state_delta = orig_state_delta
-                
-        if not event.partial:
-            await self._refresh_expiry(session, event)
+        event = await super().append_event(session, event)
+        if not event.partial and event.actions and event.actions.compaction:
+            # Compaction is appended after `after_run_callback`, so SessionTtlPlugin never sees it.
+            await self.refresh_expiry(session, (event.id,))
         return event
 
-    async def _stamp_session_expiry(self, session: Session) -> None:
-        """Stamps initial Firestore TTL on a newly created session document."""
-        if getattr(self, "client", None) is None:
-            return
+    async def refresh_expiry(self, session: Session, event_ids: Iterable[str]) -> None:
+        """Pushes the session doc's TTL forward and stamps `event_ids` (TTL never cascades to events)."""
         expire_at = datetime.now(timezone.utc) + STORAGE_TTL
-        session_ref = self._get_sessions_ref(session.app_name, session.user_id).document(session.id)
         try:
-            await session_ref.update({EXPIRE_AT_FIELD: expire_at})
+            session_ref = self._get_sessions_ref(session.app_name, session.user_id).document(session.id)
+            refs = [session_ref, *(session_ref.collection(self.events_collection).document(eid) for eid in event_ids)]
+            for start in range(0, len(refs), _MAX_BATCH_WRITES):
+                batch = self.client.batch()
+                for ref in refs[start:start + _MAX_BATCH_WRITES]:
+                    batch.update(ref, {EXPIRE_AT_FIELD: expire_at})
+                await batch.commit()
         except Exception as e:
-            logger.warning(f"Failed to set initial expire_at for session '{session.id}': {e}")
+            logger.warning("Failed to refresh expire_at for session '%s': %s", session.id, e)
 
-    async def _refresh_expiry(self, session: Session, event: Event) -> None:
-        """Pushes the session's Firestore TTL forward and stamps the new event (TTL never cascades)."""
-        expire_at = datetime.now(timezone.utc) + STORAGE_TTL
-        session_ref = self._get_sessions_ref(session.app_name, session.user_id).document(session.id)
-        batch = self.client.batch()
-        batch.update(session_ref, {EXPIRE_AT_FIELD: expire_at})
-        batch.update(session_ref.collection(self.events_collection).document(event.id), {EXPIRE_AT_FIELD: expire_at})
-        try:
-            await batch.commit()
-        except Exception as e:
-            logger.warning(f"Failed to refresh expire_at for session '{session.id}': {e}")
+
+class SessionTtlPlugin(BasePlugin):
+    """Refreshes the Firestore TTL once per turn: the session doc plus the events this turn persisted."""
+
+    def __init__(self) -> None:
+        super().__init__(name="session_ttl")
+
+    async def after_run_callback(self, *, invocation_context: Any) -> None:
+        await _refresh_turn_expiry(invocation_context)
+
+    async def on_run_error_callback(self, *, invocation_context: Any, error: Exception) -> None:
+        await _refresh_turn_expiry(invocation_context)
+
+
+async def _refresh_turn_expiry(invocation_context: Any) -> None:
+    service = getattr(invocation_context, "session_service", None)
+    if not isinstance(service, CoachFirestoreSessionService):
+        return
+    session = invocation_context.session
+    event_ids = [
+        e.id for e in session.events
+        if e.invocation_id == invocation_context.invocation_id and not e.partial
+    ]
+    await service.refresh_expiry(session, event_ids)
+
 
 def firestore_session_factory(uri: str, **kwargs):
     return CoachFirestoreSessionService(root_collection=_root_collection_from_uri(uri))
 
+
 get_service_registry().register_session_service("firestore", firestore_session_factory)
-logger.info("Registered 'firestore' session service scheme with state sanitization.")
-
-# Make firestore:// the default session service.
-original_create_session_service = service_factory.create_session_service_from_options
-
-def my_create_session_service(*args, **kwargs):
-    if not kwargs.get("session_service_uri"):
-        logger.info("No session_service_uri specified. Defaulting to 'firestore://'")
-        kwargs["session_service_uri"] = "firestore://"
-    return original_create_session_service(*args, **kwargs)
-
-service_factory.create_session_service_from_options = my_create_session_service
-
-if "google.adk.cli.cli" in sys.modules:
-    sys.modules["google.adk.cli.cli"].create_session_service_from_options = my_create_session_service
-    logger.info("Applied monkeypatch to google.adk.cli.cli")
-
-if "google.adk.cli.fast_api" in sys.modules:
-    sys.modules["google.adk.cli.fast_api"].create_session_service_from_options = my_create_session_service
-    logger.info("Applied monkeypatch to google.adk.cli.fast_api")
-
-logger.info("Monkeypatched create_session_service_from_options to default to 'firestore://'.")

@@ -53,7 +53,7 @@ async def _ensure_cached_coordinates(user_id: str, profile: dict) -> None:
         return
     profile.update(updates)
     await firestore.update_user_profile(user_id, updates)
-    logger.info("Cached %s for %s", sorted(updates), user_id)
+    logger.debug("Cached %s for %s", sorted(updates), user_id)
 
 
 async def find_profile_by_email(email: str) -> Optional[tuple[str, dict]]:
@@ -62,7 +62,7 @@ async def find_profile_by_email(email: str) -> Optional[tuple[str, dict]]:
     Raises on Firestore errors or duplicate mappings so callers can fail closed.
     """
     found = await firestore.find_user_profile_by_email(email)
-    logger.info("Firestore email lookup for %r: exists=%s", email, found is not None)
+    logger.debug("Firestore email lookup for %r: exists=%s", email, found is not None)
     return found
 
 

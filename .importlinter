@@ -1,0 +1,46 @@
+# Architecture contracts, checked by `lint-imports` (tests/test_structure.py runs it).
+# Run from the parent directory of running_coach/ (or with it on PYTHONPATH).
+[importlinter]
+root_package = running_coach
+
+[importlinter:contract:features-independent]
+name = Features never import each other
+type = independence
+modules =
+    running_coach.features.*
+
+[importlinter:contract:features-no-coach]
+name = Features never import coach
+type = forbidden
+source_modules =
+    running_coach.features
+forbidden_modules =
+    running_coach.coach
+
+[importlinter:contract:base-layers]
+name = shared/ and integrations/ never import features/ or coach/
+type = forbidden
+source_modules =
+    running_coach.shared
+    running_coach.integrations
+forbidden_modules =
+    running_coach.features
+    running_coach.coach
+
+[importlinter:contract:coach-no-feature-helpers]
+name = coach uses feature tools and callbacks, never feature helpers
+type = forbidden
+source_modules =
+    running_coach.coach
+forbidden_modules =
+    running_coach.features.*.helpers
+allow_indirect_imports = True
+
+[importlinter:contract:acyclic]
+name = No import cycles between sibling packages and modules
+type = acyclic_siblings
+ancestors =
+    running_coach
+# integrations/ and shared/ are both leaf layers that use each other (e.g. tp_calls <-> tp_payloads).
+ignore_imports =
+    running_coach.integrations.** -> running_coach.shared.**
