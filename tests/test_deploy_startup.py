@@ -164,3 +164,36 @@ def test_container_agents_dir_registers_firestore_sessions_at_startup(tmp_path):
     out = subprocess.run([sys.executable, "-c", _CHECK, str(agents)], cwd=tmp_path, capture_output=True,
                          text=True, timeout=120)
     assert out.stdout.strip().splitlines()[-1] == "True", out.stderr[-2000:]
+
+
+def _run_deploy_in_repo(tmp_path, *args, dirty: bool):
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    (repo / "deploy.sh").write_text((PACKAGE_ROOT / "deploy.sh").read_text(encoding="utf-8"))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True)
+    for tool in ("agents-cli", "gcloud", "jq", "curl"):  # stubs: the guard runs before any real call
+        (bin_dir / tool).write_text("#!/bin/sh\nexit 0\n")
+        (bin_dir / tool).chmod(0o755)
+    git = ["git", "-c", "user.email=t@example.com", "-c", "user.name=t"]
+    subprocess.run([*git, "init", "-q"], cwd=repo, check=True)
+    subprocess.run([*git, "add", "-A"], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], cwd=repo, check=True)
+    if dirty:
+        (repo / "uncommitted.py").write_text("x = 1\n")
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path), "GOOGLE_CLOUD_PROJECT": "p",
+           "GOOGLE_CLOUD_LOCATION": "europe-west4"}
+    return subprocess.run(["bash", "deploy.sh", *args], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_deploy_refuses_a_dirty_tree_unless_allowed(tmp_path):
+    refused = _run_deploy_in_repo(tmp_path / "a", dirty=True)
+    assert refused.returncode == 1 and "uncommitted changes" in refused.stderr and "--allow-dirty" in refused.stderr
+
+    for args in (("--allow-dirty",), ("--dry-run",)):
+        out = _run_deploy_in_repo(tmp_path / args[0].strip("-"), *args, dirty=True)
+        assert "Warning:" in out.stderr and "Error: the working tree" not in out.stderr
+        assert "trainingpeaks-mcp" in out.stderr  # got past the guard to the tp_mcp wheel preflight
+
+    clean = _run_deploy_in_repo(tmp_path / "clean", dirty=False)
+    assert "uncommitted" not in clean.stderr
