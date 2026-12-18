@@ -349,10 +349,8 @@ def test_refresh_year_review_computes_calendar_year_payload_and_caches_in_firest
     ]
     assert future_cells and all(c["level"] == -2 for c in future_cells)
 
-    # Prior year workout (2025-12-20) must be excluded from 2026 raw cache
-    raw_ids = {w["id"] for w in runner.year_review_raw_cache[("alex_runner", 2026)]["workouts"]}
-    assert "w_jan_2026" in raw_ids
-    assert "w_prior_year_dec" not in raw_ids
+    # Only the computed payload is cached: no raw TrainingPeaks snapshot is written.
+    assert runner.year_review_raw_cache == {}
 
     monthly_km = round(sum(m["km"] for m in cached["monthly"]), 1)
     assert abs(monthly_km - cached["kpis"]["total_run_km"]) <= 0.5
@@ -410,11 +408,10 @@ def test_year_review_quick_action_runs_with_zero_llm_calls(runner, monkeypatch):
     assert llm.requests == []
     assert events[-1].actions.skip_summarization is True
     assert ("alex_runner", 2026) in runner.year_review_cache
-    assert ("alex_runner", 2026) in runner.year_review_raw_cache
     assert runner.year_review_index["alex_runner"]["years"][0]["year"] == 2026
 
 
-def test_refresh_year_review_incremental_only_pulls_new_dates_and_caches_finished_years(runner):
+def test_refresh_year_review_recomputes_current_year_and_caches_finished_years(runner):
     runner.workouts.extend([
         {
             "id": "w_2025_winter",
@@ -449,9 +446,8 @@ def test_refresh_year_review_incremental_only_pulls_new_dates_and_caches_finishe
     assert first["mode"] == "full"
     assert sum(1 for n, _ in runner.tp_calls if n == "tp_get_workouts") >= 4
     assert any(n == "tp_get_workout" and kw.get("workout_id") == "w_spring_race" for n, kw in runner.tp_calls)
-    assert runner.year_review_raw_cache[("alex_runner", 2026)]["last_computed_date"] == "2026-10-27"
 
-    # 2. Advance 14 days -> incremental pull strictly from last_computed_date (2026-10-27) to today (2026-11-10)
+    # 2. Advance 14 days -> the current year is recomputed in full (Jan 1..today), picking up the new run
     runner.now = datetime(2026, 11, 10, 9, 0, 0)
     runner.today = runner.now.date()
     runner.workouts.append({
@@ -468,23 +464,12 @@ def test_refresh_year_review_incremental_only_pulls_new_dates_and_caches_finishe
     runner.tp_calls.clear()
 
     second = json.loads(asyncio.run(refresh_year_review(runner.ctx(), year=2026, force_full=False)))
-    assert second["mode"] == "incremental"
-
+    assert second["mode"] == "full" and second["workouts"] == first["workouts"] + 1
     wk_calls = [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"]
-    ev_calls = [kw for n, kw in runner.tp_calls if n == "tp_get_events"]
-    mt_calls = [kw for n, kw in runner.tp_calls if n == "tp_get_metrics"]
-    fit_calls = [kw for n, kw in runner.tp_calls if n == "tp_get_fitness"]
-    assert len(wk_calls) == 1 and wk_calls[0]["start_date"] == "2026-10-27" and wk_calls[0]["end_date"] == "2026-11-10"
-    assert len(ev_calls) == 1 and ev_calls[0]["start_date"] == "2026-10-27"
-    assert len(mt_calls) == 1 and mt_calls[0]["start_date"] == "2026-10-27"
-    assert len(fit_calls) == 1 and fit_calls[0]["start_date"] == "2026-10-27" and fit_calls[0]["end_date"] == "2026-11-10"
-    # Existing workouts (< 2026-10-27) and already-cached race details are NEVER re-pulled
-    assert not any(n == "tp_get_workout" and kw.get("workout_id") == "w_spring_race" for n, kw in runner.tp_calls)
-
-    raw_ids = {w["id"] for w in runner.year_review_raw_cache[("alex_runner", 2026)]["workouts"]}
-    assert "w_new_nov_run" in raw_ids
-    assert "w_spring_race" in raw_ids
-    assert "w_2025_winter" not in raw_ids
+    assert wk_calls[0]["start_date"][:10] == "2026-01-01" and wk_calls[-1]["end_date"][:10] == "2026-11-10"
+    assert len(wk_calls) <= 5  # 89-day chunks
+    assert runner.year_review_cache[("alex_runner", 2026)]["as_of_date"] == "2026-11-10"
+    assert runner.year_review_raw_cache == {}
 
     # 3. Explicit force_full=True re-pulls Jan 1..today
     runner.tp_calls.clear()
@@ -611,3 +596,23 @@ def test_compute_fitness_shift_guards_early_calendar_year_rhr_and_hrv_overlap():
     assert by_key["hrv"]["latest"] == "60 ms"
     assert by_key["hrv"]["verdict"] == "improving"
 
+
+
+def test_failed_year_refresh_keeps_the_cached_year_and_replies_try_again(runner):
+    from running_coach.integrations.trainingpeaks import tp_calls
+
+    good = json.loads(asyncio.run(refresh_year_review(runner.ctx(), year=2026)))
+    assert good["status"] == "ready"
+    saved = json.loads(json.dumps(runner.year_review_cache[("alex_runner", 2026)]))
+    index = json.loads(json.dumps(runner.year_review_index["alex_runner"]))
+
+    for failing in ("tp_get_workouts", "tp_get_fitness"):
+        runner.failing_tools = {failing}
+        tp_calls.clear_session_tp_cache()
+        for force_full in (False, True):
+            ctx = runner.ctx()
+            bad = json.loads(asyncio.run(refresh_year_review(ctx, year=2026, force_full=force_full)))
+            assert bad["status"] == "fetch_failed", (failing, bad)
+            assert "try again" in (ctx.reply_text() or "").lower()
+            assert runner.year_review_cache[("alex_runner", 2026)]["kpis"] == saved["kpis"]
+            assert runner.year_review_index["alex_runner"] == index
