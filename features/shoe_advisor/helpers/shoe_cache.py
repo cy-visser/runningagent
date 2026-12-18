@@ -1,4 +1,4 @@
-"""Firestore read-through cache (v3, grounded-only with generation freshness) for running shoe specs."""
+"""Firestore read-through cache (grounded-only, status/completeness-based TTL) for running shoe specs."""
 
 from __future__ import annotations
 
@@ -8,12 +8,12 @@ import logging
 import re
 from typing import Any, Optional
 
-from ....integrations import firestore, shoe_search
+from ....integrations import firestore
 
 logger = logging.getLogger(__name__)
 
-# v4 stores objective (<=36w) grounded specs with two-step successor checks, lab metrics, and filtered sources.
-SHOE_CACHE_SCHEMA_VERSION = 4
+# v5 stores records built from one structured (JSON) grounded call: rendered summary + validated numeric specs.
+SHOE_CACHE_SCHEMA_VERSION = 5
 RELEASED_TTL_DAYS = 30
 SHORT_TTL_DAYS = 7
 
@@ -46,7 +46,7 @@ def ttl_days_for(record: dict[str, Any]) -> int:
     if (
         record.get("release_status") == "upcoming"
         or not record.get("sources")
-        or not shoe_search.has_core_specs(str(record.get("summary") or ""))
+        or not record.get("core_specs")
     ):
         return SHORT_TTL_DAYS
     return RELEASED_TTL_DAYS
@@ -138,6 +138,8 @@ async def persist_specs(records: list[dict[str, Any]], now_utc: datetime) -> Non
             "canonical_name": str(rec.get("canonical_name") or "").strip(),
             "release_status": str(rec.get("release_status") or "current"),
             "summary": str(rec.get("summary") or "").strip(),
+            "specs": dict(rec.get("specs") or {}),
+            "core_specs": bool(rec.get("core_specs")),
             "sources": sources,
             "fetched_at": fetched_at,
         }
