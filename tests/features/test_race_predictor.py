@@ -36,20 +36,20 @@ def _profile(
 ) -> dict:
     if kind == "single":
         return {
-            "firstname": "Cyrille",
-            "lastname": "Visser",
+            "firstname": "Alex",
+            "lastname": "Runner",
             "training_goal": goal,
             "goal_set_date": start_date,
             "timeline": race_date,
         }
     return {
-        "firstname": "Cyrille",
-        "lastname": "Visser",
+        "firstname": "Alex",
+        "lastname": "Runner",
         "goal_type": "plan",
         "north_star": {
             "goal": "Sub-3:20 Marathon",
-            "race_name": "London Marathon",
-            "race_date": "2028-04-23",
+            "race_name": "Spring City Marathon",
+            "race_date": "2028-04-16",
         },
         "sub_goals": [
             {
@@ -423,7 +423,7 @@ def test_refresh_race_projection_tool_writes_v3_doc(runner):
     raw = asyncio.run(refresh_race_projection(ctx))
     parsed = json.loads(raw)
     assert parsed["status"] in ("ready", "insufficient_data")
-    cached = runner.race_projection_cache.get("cyrille_visser")
+    cached = runner.race_projection_cache.get("alex_runner")
     assert cached is not None
     assert cached["version"] == 3
     assert "equivalent_s" not in (cached.get("north_star") or {})

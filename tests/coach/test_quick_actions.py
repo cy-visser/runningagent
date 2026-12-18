@@ -165,7 +165,9 @@ def test_update_trainingpeaks_button_applies_staged_changes_without_any_llm_call
     assert s.state["applied_workout_changes"]["staged_id"] == staged_id
 
 
-def test_build_plan_intake_stage_and_revision_share_identical_static_prefix_at_medium_thinking(runner, monkeypatch):
+def test_build_plan_stages_in_one_turn_reuses_temp_cache_and_keeps_static_prefix(runner, monkeypatch):
+    tp_calls_before_stage: list[int] = []
+
     class StagingAndRevisingLlm(BaseLlm):
         requests: list = []
 
@@ -174,11 +176,7 @@ def test_build_plan_intake_stage_and_revision_share_identical_static_prefix_at_m
         ) -> AsyncGenerator[LlmResponse, None]:
             self.requests.append(llm_request.model_copy(deep=True))
             if len(self.requests) == 1:
-                yield LlmResponse(
-                    content=types.Content(role="model", parts=[types.Part(text="Proposed block — how many days?")])
-                )
-                return
-            if len(self.requests) == 2:
+                tp_calls_before_stage.append(len(runner.tp_calls))
                 yield LlmResponse(
                     content=types.Content(
                         role="model",
@@ -188,7 +186,7 @@ def test_build_plan_intake_stage_and_revision_share_identical_static_prefix_at_m
                                     id="stage-1",
                                     name="stage_training_plan",
                                     args={
-                                        "plan": {"weeks": ["W1 | base | Aerobic base | Tue: E 8 | Thu: T 2x15' r2' | Sun: L 18"]},
+                                        "plan": {"weeks": ["W1 | base | Aerobic base | Tue: E 8 | Fri: T 2x15' r2' | Sun: L 18"]},
                                         "message": "### Block Strategy\n\n1. **Volume & Long Runs:** Base progression.",
                                     },
                                 )
@@ -206,7 +204,7 @@ def test_build_plan_intake_stage_and_revision_share_identical_static_prefix_at_m
                                 id="stage-2",
                                 name="stage_training_plan",
                                 args={
-                                    "plan": {"weeks": ["W1 | build | More quality | Tue: I 6x1k r2' | Thu: T 3x10' r2' | Sun: L 22 +6@M"]},
+                                    "plan": {"weeks": ["W1 | build | More quality | Tue: I 6x1k r2' | Fri: T 3x10' r2' | Sun: L 22 +6@M"]},
                                     "message": "### Plan Update\n\n1. **Intensity & Rhythm:** Added VO2max + MP finish.",
                                 },
                             )
@@ -218,39 +216,101 @@ def test_build_plan_intake_stage_and_revision_share_identical_static_prefix_at_m
     llm = StagingAndRevisingLlm(model="fake")
     llm.requests = []
     monkeypatch.setattr(coaching_agent, "model", llm)
-    runner.profiles["cyrille_visser"]["sub_goals"][1]["planned"] = True
+    runner.profiles["alex_runner"]["sub_goals"][1]["planned"] = True
 
     async def scenario():
         r = InMemoryRunner(app=app)
         session = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
-        e1 = await _turn(r, session.id, "I'd like to build a new training plan", {"skill": "plan-builder:intake"})
+        brief = (
+            "Build plan · Sub-3:15 Marathon\n"
+            "Run: 5/wk (Tue, Wed, Thu, Fri, Sun) · LR: Sun\n"
+            "Quality: Tue, Fri · min 2 easy days between\n"
+            "Strength: 1/wk · Bike: 0/wk"
+        )
+        e1 = await _turn(r, session.id, brief, {"skill": "plan-builder:intake"})
+        tp_during_stage = list(runner.tp_calls[tp_calls_before_stage[0]:])
+        s1 = await r.session_service.get_session(app_name="running_coach", user_id="web_runner", session_id=session.id)
+        first_id = s1.state["staged_training_plan"]["staged_id"]
         runner.tp_calls.clear()
-        e2 = await _turn(r, session.id, "6 days a week, long run on Sunday — build it!")
+        e2 = await _turn(r, session.id, "Add more quality in Week 1")
         s2 = await r.session_service.get_session(app_name="running_coach", user_id="web_runner", session_id=session.id)
-        first_id = s2.state["staged_training_plan"]["staged_id"]
-        runner.tp_calls.clear()
-        e3 = await _turn(r, session.id, "Add more quality in Week 1")
-        s3 = await r.session_service.get_session(app_name="running_coach", user_id="web_runner", session_id=session.id)
-        return e1, e2, e3, first_id, s3
+        return e1, tp_during_stage, e2, first_id, s2
 
-    e1, e2, e3, first_id, s = asyncio.run(scenario())
-    assert _calls(e1) == [("fetch_plan_context", {})]
-    assert len(llm.requests) == 3
+    e1, tp_during_stage, e2, first_id, s = asyncio.run(scenario())
+    assert [name for name, _ in _calls(e1)] == ["fetch_plan_context", "stage_training_plan"]
+    # Same-turn stage_training_plan reuses temp:plan_workouts, temp:plan_events, and cached zones (0 extra TP calls).
+    assert tp_during_stage == []
+    assert len(llm.requests) == 2
 
-    r1, r2, r3 = llm.requests
-    # All 3 turns share uniform MEDIUM thinking, byte-identical system_instruction, and byte-identical tools!
-    for req in (r1, r2, r3):
+    r1, r2 = llm.requests
+    for req in (r1, r2):
         assert req.config.thinking_config.thinking_level == types.ThinkingLevel.MEDIUM
-    assert _system_text(r1) == _system_text(r2) == _system_text(r3)
-    assert r1.config.tools == r2.config.tools == r3.config.tools
-    assert '<skill_protocol name="plan-intake">' in (r1.contents[-1].parts[0].text or "")
+    assert _system_text(r1) == _system_text(r2)
+    assert r1.config.tools == r2.config.tools
+    assert '<skill_protocol name="plan-builder">' in (r1.contents[-1].parts[0].text or "")
     assert '<skill_protocol name="plan-builder">' in (r2.contents[-1].parts[0].text or "")
-    assert '<skill_protocol name="plan-builder">' in (r3.contents[-1].parts[0].text or "")
     assert [name for name, _ in _calls(e2)] == ["stage_training_plan"]
-    assert [name for name, _ in _calls(e3)] == ["stage_training_plan"]
     assert "tp_get_athlete_settings" not in {n for n, _ in runner.tp_calls}
     assert s.state["staged_training_plan"]["staged_id"] != first_id
     assert s.state["staged_training_plan"]["weeks"][0]["phase"] == "build"
+
+
+def test_custom_and_overhaul_intake_forward_allowed_args_and_delete_runs_with_zero_llm_calls(runner, monkeypatch):
+    llm = RecordingLlm(model="fake")
+    llm.requests = []
+    monkeypatch.setattr(coaching_agent, "model", llm)
+    runner.profiles["alex_runner"]["sub_goals"] = [
+        {"goal": "Sub-1:35 Half Marathon", "race_name": "Summer HM", "start_date": "2027-03-29", "race_date": "2027-06-12", "planned": True},
+        {"goal": "Sub-1:34 Half Marathon", "race_name": "Autumn HM", "start_date": "2027-08-02", "race_date": "2027-10-31", "planned": False},
+    ]
+
+    async def scenario():
+        r = InMemoryRunner(app=app)
+        s_overhaul = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
+        e_overhaul = await _turn(
+            r,
+            s_overhaul.id,
+            "Update plan (overhaul) · 2027-03-29 to 2027-06-12",
+            {
+                "skill": "plan-builder:intake",
+                "args": {"start_date": "2027-03-29", "end_date": "2027-06-12", "mode": "overhaul", "bogus": 1},
+            },
+        )
+        s_goal = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
+        e_goal = await _turn(r, s_goal.id, "Build plan · Sub-1:34 Half Marathon", {"skill": "plan-builder:intake"})
+        calls_before_delete = len(llm.requests)
+        s_del = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
+        e_del = await _turn(
+            r,
+            s_del.id,
+            "Delete plan · 2026-11-02 to 2026-11-15\nRace events: keep",
+            {
+                "skill": "plan-builder:delete",
+                "args": {"start_date": "2026-11-02", "end_date": "2026-11-15", "delete_events": False, "bogus": 1},
+            },
+        )
+        s_del_after = await r.session_service.get_session(app_name="running_coach", user_id="web_runner", session_id=s_del.id)
+        return e_overhaul, e_goal, e_del, calls_before_delete, s_del_after
+
+    e_overhaul, e_goal, e_del, calls_before_delete, s_del_after = asyncio.run(scenario())
+    assert _calls(e_overhaul) == [
+        ("fetch_plan_context", {"start_date": "2027-03-29", "end_date": "2027-06-12", "mode": "overhaul"})
+    ]
+    assert _calls(e_goal) == [("fetch_plan_context", {})]
+    assert _calls(e_del) == [
+        ("stage_plan_deletion", {"start_date": "2026-11-02", "end_date": "2026-11-15", "delete_events": False})
+    ]
+    assert len(llm.requests) == calls_before_delete == 2
+    assert e_del[-1].actions.skip_summarization
+    assert s_del_after.state["staged_training_plan"]["mode"] == "delete"
+    req_overhaul, req_goal = llm.requests
+    assert _system_text(req_overhaul) == _system_text(req_goal)
+    assert req_overhaul.config.tools == req_goal.config.tools
+    declared = {d.name for t in req_overhaul.config.tools for d in getattr(t, "function_declarations", None) or []}
+    assert "fetch_plan_context" not in declared
+    assert "stage_plan_deletion" not in declared
+    assert '<skill_protocol name="plan-builder">' in (req_overhaul.contents[-1].parts[0].text or "")
+    assert '<skill_protocol name="plan-builder">' in (req_goal.contents[-1].parts[0].text or "")
 
 
 def test_apply_plan_button_writes_one_week_without_any_llm_call(runner, monkeypatch):

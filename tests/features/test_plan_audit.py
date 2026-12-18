@@ -64,7 +64,7 @@ def test_plan_audit_surfaces_goal_context_long_run_facts_and_web_payload(runner)
 def test_plan_audit_caches_12_week_volume_history_in_firestore_for_28_days(runner):
     # 1. Cold cache: pulls 12-week history from TrainingPeaks and stores weekly totals + fetched_at in Firestore.
     asyncio.run(fetch_plan_audit_data(runner.ctx(), start_date="2026-11-16", end_date="2026-12-13"))
-    cached = runner.volume_history_cache.get("cyrille_visser")
+    cached = runner.volume_history_cache.get("alex_runner")
     assert cached and cached.get("fetched_at") and len(cached.get("weeks") or []) == 12
     first_ts = cached["fetched_at"]
     workout_ranges_cold = [
@@ -85,7 +85,7 @@ def test_plan_audit_caches_12_week_volume_history_in_firestore_for_28_days(runne
         if name == "tp_get_workouts"
     ]
     assert workout_ranges_warm == [("2026-11-09", "2026-12-13")]
-    assert runner.volume_history_cache["cyrille_visser"]["fetched_at"] == first_ts
+    assert runner.volume_history_cache["alex_runner"]["fetched_at"] == first_ts
 
     # 3. Older than 28 days (e.g. +29 days total): cache expired -> repulls from TrainingPeaks and updates timestamp.
     runner.tp_calls.clear()
@@ -98,7 +98,7 @@ def test_plan_audit_caches_12_week_volume_history_in_firestore_for_28_days(runne
         if name == "tp_get_workouts"
     ]
     assert len(workout_ranges_stale) == 2
-    assert runner.volume_history_cache["cyrille_visser"]["fetched_at"] > first_ts
+    assert runner.volume_history_cache["alex_runner"]["fetched_at"] > first_ts
 
 
 def _span_days(kw: dict) -> int:
@@ -209,7 +209,7 @@ def test_plan_audit_surfaces_workout_prescriptions_for_single_pass_evaluation(ru
             "type": "planned",
             "duration_planned": 0.75,
             "tss_planned": 25.0,
-            "description": "Basic Fit Heavy Machine & Unilateral S&C Protocol",
+            "description": "Gym Heavy Machine & Unilateral S&C Protocol",
         },
     ])
     ctx = runner.ctx()
@@ -217,7 +217,7 @@ def test_plan_audit_surfaces_workout_prescriptions_for_single_pass_evaluation(ru
     assert "'Intervals 6x800m' 10.9km (WU+4str · 6× (800 m @ 3:56–3:59/km / 2' jog))" in out
     assert "'Tempo 15 mins @4:25/km' 9.4km (" not in out and "'Tempo 15 mins @4:25/km' 9.4km" in out
     assert "Str 'Moderate S&C' 30' (Goblet squat 3x12 · Single-leg RDL 3x10/leg · Plank 3x40\" (2-3 RIR))" in out
-    assert "Basic Fit Heavy Machine & Unilateral S&C Protocol" not in out
+    assert "Gym Heavy Machine & Unilateral S&C Protocol" not in out
 
     # Web payload sessions carry the full cleaned description (Plan code stripped) for hover breakdowns.
     web_sessions = {s["title"]: s for s in ctx.state["audit_report_data"]["weeks"][0]["sessions"]}
@@ -229,7 +229,7 @@ def test_plan_audit_surfaces_workout_prescriptions_for_single_pass_evaluation(ru
         'Main: Goblet squat 3x12 · Single-leg RDL 3x10/leg · Plank 3x40" (2-3 RIR)'
     )
     assert web_sessions["Heavy Machine & Unilateral S&C"]["description"] == (
-        "Basic Fit Heavy Machine & Unilateral S&C Protocol"
+        "Gym Heavy Machine & Unilateral S&C Protocol"
     )
 
 

@@ -2,13 +2,27 @@ from datetime import date, timedelta
 import re
 from typing import Optional
 
+from ....shared.calendar_notes import format_day_notes
 from ....shared.dates import monday_of, parse_date, parse_iso_timestamp
-from ....shared.sports import BIKE_SPORTS, NON_TRAINING_SPORTS, RUN_SPORTS, sport_tier
+from ....shared.sports import (
+    BIKE_SPORTS,
+    NON_TRAINING_SPORTS,
+    RUN_SPORTS,
+    STRENGTH_SPORTS,
+    is_quality_title,
+    sport_tier,
+)
 from ....shared.units import as_float
 from ....shared.workout_status import is_workout_completed
 
 _SPORT_FAMILIES = {"run": RUN_SPORTS, "bike": BIKE_SPORTS}
 _NON_TRAINING_LOWER = frozenset(s.lower() for s in NON_TRAINING_SPORTS)
+_LONG_TITLE_RE = re.compile(r"\blong\s+(?:run|ride)\b", re.IGNORECASE)
+_LIGHT_STRENGTH_RE = re.compile(r"\b(mobility|stretch|yoga|foam|activation|light)\b", re.IGNORECASE)
+LONG_RUN_HOURS = 1.5
+LONG_BIKE_HOURS = 2.0
+MIN_STRENGTH_HOURS = 0.33
+HARD_PRIOR_TSS_X_CTL = 1.5
 MAX_QUERY_CANDIDATES = 12
 
 
@@ -119,18 +133,75 @@ def format_prior_training(workouts: Optional[list[dict]], workout_date: date, *,
     if days == 1:
         d = prior_days[0]
         return f"**Prior-day training ({d.isoformat()}, {d.strftime('%a')}):** {_format_prior_day_items(by_day.get(d, []))}"
-    lines = [f"**Prior training ({days} days before {workout_date.isoformat()}):**"]
+    lines = [f"**Prior training ({days} days):**"]
     for d in prior_days:
         lines.append(f"- {d.isoformat()} ({d.strftime('%a')}): {_format_prior_day_items(by_day.get(d, []))}")
     return "\n".join(lines)
 
 
+def _pmc_row(daily_pmc: Optional[list[dict]], workout_date: date) -> Optional[dict]:
+    if not daily_pmc:
+        return None
+    iso = workout_date.isoformat()
+    return next((r for r in daily_pmc if isinstance(r, dict) and str(r.get("date", ""))[:10] == iso), None)
+
+
+def is_hard_prior_day(
+    workouts: Optional[list[dict]],
+    workout_date: date,
+    daily_pmc: Optional[list[dict]] = None,
+) -> bool:
+    """True when completed training on `workout_date - 1 day` explains an acute single-day HRV dip."""
+    if not workouts:
+        return False
+    prior_day = workout_date - timedelta(days=1)
+    total_tss = 0.0
+    for w in workouts:
+        if not isinstance(w, dict) or not is_workout_completed(w):
+            continue
+        sport = _sport_key(w)
+        if sport in _NON_TRAINING_LOWER:
+            continue
+        if parse_date(w.get("date") or w.get("start_time")) != prior_day:
+            continue
+        title = str(w.get("title") or "").strip()
+        hours = as_float(w.get("duration_actual"))
+        tss = as_float(w.get("tss_actual"))
+        if tss is not None:
+            total_tss += tss
+        if sport in STRENGTH_SPORTS:
+            if not _LIGHT_STRENGTH_RE.search(title) and (hours is None or hours >= MIN_STRENGTH_HOURS):
+                return True
+            continue
+        if is_quality_title(title) or _LONG_TITLE_RE.search(title):
+            return True
+        if sport in RUN_SPORTS and hours is not None and hours >= LONG_RUN_HOURS:
+            return True
+        if sport in BIKE_SPORTS and hours is not None and hours >= LONG_BIKE_HOURS:
+            return True
+    row = _pmc_row(daily_pmc, workout_date)
+    ctl = as_float(row.get("ctl")) if row else None
+    return bool(ctl is not None and ctl > 0 and total_tss >= HARD_PRIOR_TSS_X_CTL * ctl)
+
+
+def format_recent_notes(notes: Optional[list[dict]], start_day: date, end_day: date) -> str:
+    """Compact bullet list of non-trivial calendar notes in `start_day..end_day`, or '' when none."""
+    if not notes or end_day < start_day:
+        return ""
+    clean = [n for n in notes if isinstance(n, dict)]
+    lines: list[str] = []
+    for offset in range((end_day - start_day).days + 1):
+        day = start_day + timedelta(days=offset)
+        for entry in format_day_notes(clean, day):
+            lines.append(f"- {day.isoformat()} ({day.strftime('%a')}): {entry}")
+    if not lines:
+        return ""
+    return "**Calendar notes:**\n" + "\n".join(lines)
+
+
 def format_pmc_line(daily_pmc: Optional[list[dict]], workout_date: date) -> str:
     """Single-line CTL/ATL/TSB summary for `workout_date`, or '' when missing."""
-    if not daily_pmc:
-        return ""
-    iso = workout_date.isoformat()
-    row = next((r for r in daily_pmc if isinstance(r, dict) and str(r.get("date", ""))[:10] == iso), None)
+    row = _pmc_row(daily_pmc, workout_date)
     if not row:
         return ""
     ctl = as_float(row.get("ctl"))

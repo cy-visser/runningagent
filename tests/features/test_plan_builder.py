@@ -15,6 +15,7 @@ from running_coach.features.plan_builder.stage_training_plan_tool import stage_t
 from running_coach.features.workout_creator.stage_workout_changes_tool import stage_workout_changes
 from running_coach.shared.session_codes.pace_zones import resolve_zones
 from running_coach.shared.session_codes.session_codes import CodeError, build_session
+from running_coach.shared.session_codes.strength_templates import phase_key
 from running_coach.shared.training_times import default_session_times
 from running_coach.tests.fakes import PLAN_PROFILE, SETTINGS, TODAY, envelope
 
@@ -90,23 +91,23 @@ def test_every_code_type_builds_the_expected_session():
     assert hills["title"] == "Hill Reps 8x1'" and (100, 110) in _targets(hills["structured_workout"])
 
     race = build_session("RACE", ZONES, day=date(2027, 2, 14))
-    assert (race["title"], race["distance_km"]) == ("Race: Schoorl 10K", 10.0)
+    assert (race["title"], race["distance_km"]) == ("Race: Winter 10K", 10.0)
 
-    tuneup = build_session("RACE 16k @HM Dam tot Damloop", ZONES, day=date(2027, 9, 19))
-    assert (tuneup["title"], tuneup["distance_km"]) == ("Race: Dam tot Damloop", 16.0)
+    tuneup = build_session("RACE 16k @HM Harbor 10-Miler", ZONES, day=date(2027, 9, 19))
+    assert (tuneup["title"], tuneup["distance_km"]) == ("Race: Harbor 10-Miler", 16.0)
     assert _block_names(tuneup["structured_workout"]) == ["Race"]
     assert _targets(tuneup["structured_workout"]) == [tuple(ZONES["goal"]["HM"]["pct"])]
     assert "strides_added" not in tuneup
 
-    controlled = build_session("EVENT 10mi @M Tilburg 10 Miles", ZONES, day=date(2027, 9, 26))
-    assert (controlled["title"], controlled["distance_km"]) == ("Event: Tilburg 10 Miles (@M)", 16.09)
+    controlled = build_session("EVENT 10mi @M Riverfront 10 Miles", ZONES, day=date(2027, 9, 26))
+    assert (controlled["title"], controlled["distance_km"]) == ("Event: Riverfront 10 Miles (@M)", 16.09)
     assert _block_names(controlled["structured_workout"]) == ["Event"]
     assert _targets(controlled["structured_workout"]) == [tuple(ZONES["goal"]["M"]["pct"])]
     assert "Controlled event effort" in controlled["description"]
 
     # Sub-marathon RACE at @M or @E automatically becomes a controlled Event so the race predictor never treats it as an all-out race.
-    auto_event = build_session("RACE 16k @M Tilburg 10mi", ZONES, day=date(2027, 9, 26))
-    assert (auto_event["title"], auto_event["distance_km"]) == ("Event: Tilburg 10mi (@M)", 16.0)
+    auto_event = build_session("RACE 16k @M Riverfront 10mi", ZONES, day=date(2027, 9, 26))
+    assert (auto_event["title"], auto_event["distance_km"]) == ("Event: Riverfront 10mi (@M)", 16.0)
 
     unnamed_tuneup = build_session("RACE 16k", ZONES, day=date(2027, 9, 19))
     assert (unnamed_tuneup["title"], unnamed_tuneup["distance_km"]) == ("Race 16 km", 16.0)
@@ -204,13 +205,13 @@ def test_clock_pace_range_on_steady_runs_uses_nearest_rounding():
     p_buffered = build_session('P 5x1k @4:08-4:10 r90"', ZONES)
     assert p_buffered["title"] == "Race Pace 5x1km" and set(_work_targets(p_buffered["structured_workout"])) == {(114, 115)}
 
-    # RACE and EVENT accept explicit clock paces (e.g. Trace 77a64e2a03d71299: Nescioloop 15K @4:35).
-    race_clock = build_session("RACE 15k @4:35 Nescioloop 15k", ZONES)
+    # RACE and EVENT accept explicit clock paces (e.g. Trace 77a64e2a03d71299: Bridge 15K @4:35).
+    race_clock = build_session("RACE 15k @4:35 Bridge 15k", ZONES)
     assert _work_targets(race_clock["structured_workout"]) == [(103, 105)]
-    assert race_clock["title"] == "Race: Nescioloop 15k" and race_clock["distance_km"] == 15.0
-    event_clock = build_session("EVENT 15k @4:35 Nescioloop 15k", ZONES)
+    assert race_clock["title"] == "Race: Bridge 15k" and race_clock["distance_km"] == 15.0
+    event_clock = build_session("EVENT 15k @4:35 Bridge 15k", ZONES)
     assert _work_targets(event_clock["structured_workout"]) == [(103, 105)]
-    assert event_clock["title"] == "Event: Nescioloop 15k (@4:35)"
+    assert event_clock["title"] == "Event: Bridge 15k (@4:35)"
 
 
 @pytest.mark.parametrize("code", ["L 16 @M", "RACE 5k @4:99", "B 60' @4:10", "E 8 @4:99", "E 10 @Z9"])
@@ -485,27 +486,27 @@ def test_resolve_zones_uses_target_block_goal_when_multiple_sub_goals_share_dist
     multi_hm_profile = {
         **PLAN_PROFILE,
         "sub_goals": [
-            {"goal": "Sub-21 5K", "race_name": "Twiske 5K", "start_date": "2026-11-30", "race_date": "2027-02-07", "planned": True},
-            {"goal": "Sub-1:35 Half Marathon", "race_name": "Helsinki HM", "start_date": "2027-03-29", "race_date": "2027-06-12", "planned": True},
-            {"goal": "Sub-1:34 Half Marathon", "race_name": "Amsterdam HM", "start_date": "2027-08-02", "race_date": "2027-10-31", "planned": False},
+            {"goal": "Sub-21 5K", "race_name": "Winter 5K", "start_date": "2026-11-30", "race_date": "2027-02-07", "planned": True},
+            {"goal": "Sub-1:35 Half Marathon", "race_name": "Summer HM", "start_date": "2027-03-29", "race_date": "2027-06-12", "planned": True},
+            {"goal": "Sub-1:34 Half Marathon", "race_name": "Autumn HM", "start_date": "2027-08-02", "race_date": "2027-10-31", "planned": False},
         ],
     }
-    helsinki_zones = resolve_zones(envelope(SETTINGS), multi_hm_profile, TODAY, target_date=date(2027, 6, 12))
-    amsterdam_zones = resolve_zones(envelope(SETTINGS), multi_hm_profile, TODAY, target_date=date(2027, 10, 31))
-    assert helsinki_zones["goal"]["HM"]["source"] == "unbuffered Sub-1:35 Half Marathon"
-    assert amsterdam_zones["goal"]["HM"]["source"] == "unbuffered Sub-1:34 Half Marathon"
+    summer_zones = resolve_zones(envelope(SETTINGS), multi_hm_profile, TODAY, target_date=date(2027, 6, 12))
+    autumn_zones = resolve_zones(envelope(SETTINGS), multi_hm_profile, TODAY, target_date=date(2027, 10, 31))
+    assert summer_zones["goal"]["HM"]["source"] == "unbuffered Sub-1:35 Half Marathon"
+    assert autumn_zones["goal"]["HM"]["source"] == "unbuffered Sub-1:34 Half Marathon"
 
     ctx = runner.ctx(profile=multi_hm_profile)
     plan_ctx_text = asyncio.run(fetch_plan_context(ctx))
     assert "unbuffered Sub-1:34 Half Marathon" in plan_ctx_text
     assert "race in W13" in plan_ctx_text
-    assert "(stepping-stone sub-goal -> North Star Sub-3:15 Marathon on 2028-04-23)" in plan_ctx_text
+    assert "(stepping-stone sub-goal -> North Star Sub-3:15 Marathon on 2028-04-16)" in plan_ctx_text
 
     ns_ctx_text = asyncio.run(fetch_plan_context(runner.ctx(profile={**PLAN_PROFILE, "sub_goals": []})))
     assert "(North Star destination A-race)" in ns_ctx_text
 
     single_ctx_text = asyncio.run(fetch_plan_context(
-        runner.ctx(profile={"firstname": "Cyrille", "goal_type": "single", "training_goal": "Sub-21 5K", "timeline": "2027-02-07"})
+        runner.ctx(profile={"firstname": "Alex", "goal_type": "single", "training_goal": "Sub-21 5K", "timeline": "2027-02-07"})
     ))
     assert "(main goal A-race)" in single_ctx_text
 
@@ -668,7 +669,7 @@ def test_a_24_week_plan_is_staged_compactly_with_one_line_per_week(runner):
     assert (totals["weeks"], totals["sessions"]) == (24, 24 * 8)            # 8 sessions a week
     assert ctx.actions.skip_summarization is True
     assert totals["events"] == 1
-    assert staged["events"][0]["name"] == "Schoorl 10K" and staged["events"][0]["priority"] == "A"
+    assert staged["events"][0]["name"] == "Winter 10K" and staged["events"][0]["priority"] == "A"
     assert ctx.reply_text() == (
         f"{message}\n\n- **24-week plan staged:** {totals['sessions']} sessions · 1 race event ({totals['create']} new · "
         f"{totals['update']} updated · {totals['delete']} removed). Review the weeks below and press "
@@ -680,7 +681,7 @@ def test_a_24_week_plan_is_staged_compactly_with_one_line_per_week(runner):
     # The fake calendar: Tue threshold -> update, Fri easy run on a REST day -> delete, Mon run kept (new mode).
     assert ("2026-11-03", "Run", "update") in actions and ("2026-11-06", "Run", "delete") in actions
     assert not any(r["date"] == "2026-11-02" and r["sport"] == "Run" for r in w1["rows"])
-    assert staged["version"] == 1 and staged["title"] == "Sub-3:15 Marathon · 24 weeks"
+    assert staged["version"] == 1 and staged["title"] == "Sub-43 10K · 24 weeks"
     # The runner's training times (run morning, strength evening) time the Thu run + strength double; the card
     # lists the strength exercises.
     assert staged["spec"]["times"] == {"Run": "07:00", "Strength": "18:00"}
@@ -697,7 +698,7 @@ def test_compact_week_string_dsl_parses_identically_and_flags_bad_codes(runner):
         "weeks": [
             "W1 | base | Aerobic base; 2x strength | Mon: B 45' Z2; S 40' heavy-lower | Tue: I 6x1k r2' | Thu: T 2x15' r2'; S 30' core-hips | Fri: REST | Sun: L 24 +6@M",
             "W2 | build | 3:1 cutback: adaptation | Tu: T 3x10' r2' | Weds: E 8 | Th: E 10 +strides | Sun: L 26",
-            "W3 | taper | Race week: Schoorl 10K | Tue: P 2x1k@10K r2' | Wed: E 6 | Thu: E 5 +strides | Sat: R 4 | Sun: RACE",
+            "W3 | taper | Race week: Winter 10K | Tue: P 2x1k@10K r2' | Wed: E 6 | Thu: E 5 +strides | Sat: R 4 | Sun: RACE",
         ],
     })
     assert res["total_weeks"] == 3
@@ -706,7 +707,7 @@ def test_compact_week_string_dsl_parses_identically_and_flags_bad_codes(runner):
         "base", "Aerobic base; 2x strength", 2, 45
     )
     assert (w2["phase"], w2["focus"], w2["sessions"]) == ("build", "3:1 cutback: adaptation", 4)
-    assert (w3["phase"], w3["focus"], w3["sessions"]) == ("taper", "Race week: Schoorl 10K", 5)
+    assert (w3["phase"], w3["focus"], w3["sessions"]) == ("taper", "Race week: Winter 10K", 5)
 
     bad_ctx = runner.ctx()
     bad = _stage(bad_ctx, {"start_date": "2026-11-02", "weeks": ["W1 | base | Focus | Funday: E 8"]})
@@ -756,7 +757,7 @@ def test_fetch_plan_context_is_compact_and_feeds_the_plan_window(runner):
     assert "W1 2026-11-02: Mon Run 'Easy Aerobic Run' 10 km [w" in text      # ids in overhaul mode
     assert "W5–W24 (2026-11-30 → 2027-04-12): nothing planned" in text        # consecutive empty full weeks collapsed
     assert len(text) < 8000                                                   # ~1-2k tokens for 24 weeks
-    assert "cyrille_visser" in runner.volume_history_cache
+    assert "alex_runner" in runner.volume_history_cache
     cached = ctx.state["plan_context_cache"]
     assert (cached["start_date"], cached["end_date"], cached["mode"]) == ("2026-11-02", "2027-04-18", "overhaul")
     assert isinstance(cached["zones"], dict)
@@ -809,6 +810,110 @@ def test_sunday_aug_1_new_plan_snaps_to_monday_aug_2_and_midweek_partial_weeks_c
     assert staged_mid["start_date"] == "2026-11-04" and staged_mid["end_date"] == "2026-11-13"
     assert [r["date"] for r in staged_mid["weeks"][0]["rows"] if r["action"] != "delete"] == ["2026-11-04", "2026-11-08"]
     assert [r["date"] for r in staged_mid["weeks"][1]["rows"] if r["action"] != "delete"] == ["2026-11-10", "2026-11-13"]
+    assert "W2 partial: Mon 2026-11-09 → Fri 2026-11-13; days after 2026-11-13 are skipped" in mid_text
+
+
+def test_custom_bridge_block_context_preceding_volume_staging_and_guards(runner):
+    multi_hm_profile = {
+        **PLAN_PROFILE,
+        "sub_goals": [
+            {"goal": "Sub-21 5K", "race_name": "Winter 5K", "start_date": "2026-11-30", "race_date": "2027-02-07", "planned": True},
+            {"goal": "Sub-1:35 Half Marathon", "race_name": "Summer HM", "start_date": "2027-03-29", "race_date": "2027-06-12", "planned": True},
+            {"goal": "Sub-1:34 Half Marathon", "race_name": "Autumn HM", "start_date": "2027-08-02", "race_date": "2027-10-31", "planned": False},
+        ],
+    }
+    # Planned workouts in the 4 weeks preceding 2027-06-14 (2027-05-17..2027-06-13).
+    runner.workouts.extend([
+        {"id": "p-may1", "date": "2027-05-20", "sport": "Run", "type": "planned", "title": "Easy", "distance_planned_km": 12.0},
+        {"id": "p-may2", "date": "2027-05-23", "sport": "Run", "type": "planned", "title": "Long", "distance_planned_km": 20.0},
+        {"id": "p-jun1", "date": "2027-06-12", "sport": "Run", "type": "planned", "title": "Race: Summer HM", "distance_planned_km": 21.1},
+    ])
+    ctx = runner.ctx(profile=multi_hm_profile)
+    # Sun 2027-06-13 snaps to Mon 2027-06-14; Tue 2027-07-20 makes W6 partial (Mon-Tue).
+    text = asyncio.run(fetch_plan_context(ctx, "2027-06-13", "2027-07-20", "new"))
+    assert "PLAN CONTEXT (new): 2027-06-14 → 2027-07-20 · 6 weeks" in text
+    assert "W6 partial: Mon 2027-07-19 → Tue 2027-07-20; days after 2027-07-20 are skipped" in text
+    assert "Target block: Custom block (no goal race in window; no race taper)." in text
+    assert "race in W20" not in text
+    assert "Preceding goal race: Sub-1:35 Half Marathon (Summer HM) on 2027-06-12 (2d before start" in text
+    assert "Next goal block: Sub-1:34 Half Marathon (Autumn HM) — starts 2027-08-02, race 2027-10-31" in text
+    assert "EVENTS IN WINDOW: none (no goal race in window; leave plan['events'] empty" in text
+    assert (
+        "PRECEDING PLANNED WEEKS (before W1): "
+        "2027-05-17: 32 km (LR 20) · 2027-05-24: none · 2027-05-31: none · 2027-06-07: 21 km (LR 21)"
+    ) in text
+    # Single chunked tp_get_workouts call covers 2027-05-17..2027-07-20 (65 days <= 89-day limit).
+    wk_ranges = [(kw["start_date"][:10], kw["end_date"][:10]) for n, kw in runner.tp_calls if n == "tp_get_workouts"]
+    assert ("2027-05-17", "2027-07-20") in wk_ranges
+
+    # Same-turn staging of a 6-week partial-final-week plan reuses cached workouts, events, and zones (0 TP calls).
+    runner.tp_calls.clear()
+    six_weeks = [
+        "W1 | post-race recovery | Easy bounce-back | Wed: R 5 | Thu: S 30' core-hips | Sat: E 8",
+        "W2 | base | Rebuild | Tue: E 8 | Sun: L 14",
+        "W3 | base | Aerobic | Tue: E 10 | Sun: L 16",
+        "W4 | build | Light quality | Tue: T 2x10' r2' | Sun: L 18",
+        "W5 | build | Steady | Tue: E 10 | Sun: L 18",
+        "W6 | bridge | Pre-holiday | Mon: E 8 | Tue: E 6 | Thu: E 10",
+    ]
+    staged_res = _stage(ctx, {"weeks": six_weeks}, "Post-HM recovery into a short aerobic bridge.")
+    assert runner.tp_calls == []
+    assert staged_res["total_weeks"] == 6 and staged_res["events"] == 0
+    staged = ctx.state["staged_training_plan"]
+    assert staged["title"] == "Training block · 6 weeks"
+    assert (staged["start_date"], staged["end_date"]) == ("2027-06-14", "2027-07-20")
+    # Thu 2027-07-22 is clipped because end_date is Tue 2027-07-20.
+    assert [r["date"] for r in staged["weeks"][5]["rows"]] == ["2027-07-19", "2027-07-20"]
+
+    # Explicit title is kept; W1 "post-race recovery" resolves to recovery strength (not taper activation).
+    assert phase_key("post-race recovery") == "recovery"
+    assert phase_key("post-race") == "recovery"
+    assert phase_key("race week") == "taper"
+    assert phase_key("taper") == "taper"
+    assert phase_key("bridge") == "base"
+
+    # Revision shortening end_date drops W6 and preserves/updates title.
+    shortened = _stage(
+        ctx,
+        {"title": "Post-HM Bridge · 5 weeks", "end_date": "2027-07-18", "weeks": []},
+        "Trimmed to finish Sunday before holiday.",
+        base_staged_id=staged_res["staged_id"],
+    )
+    assert shortened["total_weeks"] == 5
+    assert ctx.state["staged_training_plan"]["title"] == "Post-HM Bridge · 5 weeks"
+    assert ctx.state["staged_training_plan"]["end_date"] == "2027-07-18"
+
+    # Emitting an extra week past end_date is rejected instead of spilling into the holiday.
+    overshoot_ctx = runner.ctx(profile=multi_hm_profile)
+    overshoot = _stage(overshoot_ctx, {
+        "start_date": "2027-06-14",
+        "end_date": "2027-07-20",
+        "weeks": [*six_weeks, "W7 | base | Spillover | Tue: E 8"],
+    })
+    assert overshoot["staged"] == 0
+    assert any(e["week"] == 7 and "after end_date 2027-07-20" in e["why"] for e in overshoot["errors"])
+
+    # Switching start_date mid-chat does not leak the cached context's end_date.
+    spec, errs = normalize_plan(
+        {"start_date": "2027-06-14", "weeks": ["W1 | base | Easy | Tue: E 8"]},
+        defaults={"start_date": "2027-08-02", "end_date": "2027-10-31", "mode": "new"},
+    )
+    assert errs == [] and "end_date" not in spec
+    # Explicit invalid / inverted end_date reports a clear error.
+    _, inv_errs = normalize_plan({"start_date": "2027-06-14", "end_date": "2027-06-10", "weeks": []})
+    assert any("on or after start_date" in e["why"] for e in inv_errs)
+    _, bad_errs = normalize_plan({"start_date": "2027-06-14", "end_date": "2027-02-30", "weeks": []})
+    assert any("valid YYYY-MM-DD" in e["why"] for e in bad_errs)
+
+    # fetch_plan_context rejects inverted or malformed explicit dates without touching plan_context_cache.
+    err_ctx = runner.ctx(profile=multi_hm_profile)
+    assert asyncio.run(fetch_plan_context(err_ctx, "2027-07-20", "2027-06-14")).startswith("Error:")
+    assert asyncio.run(fetch_plan_context(err_ctx, "2027-02-30", "2027-03-10")).startswith("Error:")
+    assert "plan_context_cache" not in err_ctx.state
+
+    # Custom window sitting inside an upcoming goal block notes the enclosing block without fabricating a race.
+    inside_text = asyncio.run(fetch_plan_context(runner.ctx(profile=multi_hm_profile), "2027-08-09", "2027-09-05"))
+    assert "Target block: Custom window (no goal race in window; no race taper) — inside Sub-1:34 Half Marathon (Autumn HM) block" in inside_text
 
 
 # ------------------------------------------------------------------------------
@@ -941,9 +1046,9 @@ def test_tuneup_races_and_controlled_events_stage_at_exact_distance_and_protect_
         "start_date": "2027-09-13",
         "mode": "new",
         "weeks": [
-            "W1 | build | Dam tot Damloop race week | Tue: T 3x8' r2' | Sun: RACE 16k @HM Dam tot Damloop",
-            "W2 | recovery | Post-race & Tilburg 10mi | Wed: E 10 | Sun: EVENT 10mi @M Tilburg 10 Miles",
-            "W3 | base | Social parkrun | Sun: EVENT 5k @E Vondelpark Parkrun",
+            "W1 | build | Harbor 10-Miler race week | Tue: T 3x8' r2' | Sun: RACE 16k @HM Harbor 10-Miler",
+            "W2 | recovery | Post-race & Riverfront 10mi | Wed: E 10 | Sun: EVENT 10mi @M Riverfront 10 Miles",
+            "W3 | base | Social parkrun | Sun: EVENT 5k @E City Park Parkrun",
         ],
     })
     assert res["total_weeks"] == 3
@@ -952,26 +1057,145 @@ def test_tuneup_races_and_controlled_events_stage_at_exact_distance_and_protect_
     w2_sun = weeks[1]["rows"][-1]
     w3_sun = weeks[2]["rows"][-1]
 
-    assert (w1_sun["title"], w1_sun["distance_km"], w1_sun["category"]) == ("Race: Dam tot Damloop", 16.0, "quality")
+    assert (w1_sun["title"], w1_sun["distance_km"], w1_sun["category"]) == ("Race: Harbor 10-Miler", 16.0, "quality")
     assert is_race_title(w1_sun["title"]) is True and is_quality_title(w1_sun["title"]) is True
 
     assert (w2_sun["title"], w2_sun["distance_km"], w2_sun["category"]) == (
-        "Event: Tilburg 10 Miles (@M)", 16.09, "quality"
+        "Event: Riverfront 10 Miles (@M)", 16.09, "quality"
     )
     assert is_race_title(w2_sun["title"]) is False and is_quality_title(w2_sun["title"]) is True
 
     assert (w3_sun["title"], w3_sun["distance_km"], w3_sun["category"]) == (
-        "Event: Vondelpark Parkrun (@E)", 5.0, "easy"
+        "Event: City Park Parkrun (@E)", 5.0, "easy"
     )
     assert is_race_title(w3_sun["title"]) is False and is_quality_title(w3_sun["title"]) is False
 
     wc_ctx = runner.ctx()
     wc_res = json.loads(asyncio.run(stage_workout_changes(
         wc_ctx,
-        [{"date_str": "2027-09-19", "code": "RACE 16k @HM Dam tot Damloop", "create": True}],
-        message="Added Dam tot Damloop 16k tune-up race.",
+        [{"date_str": "2027-09-19", "code": "RACE 16k @HM Harbor 10-Miler", "create": True}],
+        message="Added Harbor 10-Miler 16k tune-up race.",
     )))
     assert wc_res["staged"] == 1
     staged_item = wc_ctx.state["staged_workout_changes"]["changes"][0]
-    assert (staged_item["title"], staged_item["distance_km"]) == ("Race: Dam tot Damloop", 16.0)
+    assert (staged_item["title"], staged_item["distance_km"]) == ("Race: Harbor 10-Miler", 16.0)
+
+
+def test_stage_plan_deletion_and_apply_respect_safety_guards_and_unmark_goal(runner, monkeypatch):
+    import copy
+    from datetime import datetime
+    from running_coach.features.plan_builder.stage_plan_deletion_tool import stage_plan_deletion
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(apply_module, "_sleep", no_sleep)
+    runner.now = datetime(2027, 1, 28, 12, 0, 0)  # Thu of W1 (2027-01-25..2027-01-31)
+    profile = copy.deepcopy(PLAN_PROFILE)
+    profile["sub_goals"][1]["planned"] = True  # Sub-43 10K racing Sun 2027-02-14 (W3)
+    runner.profiles["alex_runner"] = copy.deepcopy(profile)
+    runner.workouts = [
+        {"id": "w-past", "date": "2027-01-26", "sport": "Run", "title": "Past Easy", "distance_planned_km": 8.0},
+        {"id": "w-done", "date": "2027-01-28", "sport": "Run", "title": "Done Today", "distance_planned_km": 8.0,
+         "distance_actual_km": 8.2, "duration_actual": 0.75, "completed": True},
+        {"id": "w-fri", "date": "2027-01-29", "sport": "Run", "title": "Threshold 3x2k", "distance_planned_km": 10.0},
+        {"id": "w-str", "date": "2027-01-29", "sport": "Strength", "title": "Heavy Lower", "duration_planned": 0.67},
+        {"id": "w-swim", "date": "2027-01-30", "sport": "Swim", "title": "Easy Swim", "duration_planned": 0.5},
+        {"id": "w-w2-bike", "date": "2027-02-02", "sport": "Bike", "title": "Z2 Spin", "duration_planned": 0.75},
+        # W3 (2027-02-08..2027-02-14, race week) intentionally has 0 planned workouts!
+    ]
+    runner.notes = [{"id": "n-1", "date": "2027-01-30", "title": "Travel day"}]
+    runner.events = [
+        {"id": "ev-10k", "name": "Winter 10K", "eventDate": "2027-02-14", "eventType": "RunningRoad", "atpPriority": "A"},
+    ]
+
+    # Past-only window is rejected cleanly without staging.
+    past_ctx = runner.ctx(profile=copy.deepcopy(profile))
+    past_res = json.loads(asyncio.run(stage_plan_deletion(past_ctx, "2027-01-01", "2027-01-20")))
+    assert past_res == {"staged": 0, "reason": "past_window"}
+    assert "staged_training_plan" not in past_ctx.state
+    assert past_ctx.actions.skip_summarization is True
+
+    # Default delete_events=False: clamps start to today, skips W3 (empty), keeps event, skips past/done/swim/notes.
+    ctx = runner.ctx(profile=copy.deepcopy(profile))
+    res = json.loads(asyncio.run(stage_plan_deletion(ctx, "2027-01-25", "2027-02-14", delete_events=False)))
+    assert res["mode"] == "delete" and res["total_weeks"] == 2
+    assert res["delete_workouts"] == 3 and res["delete_events"] == 0 and res["kept_events"] == 1
+    assert ctx.actions.skip_summarization is True
+    assert "Deletion preview ready" in (ctx.reply_text() or "")
+    staged = ctx.state["staged_training_plan"]
+    assert staged["start_date"] == "2027-01-28" and staged["end_date"] == "2027-02-14"
+    assert [w["week"] for w in staged["weeks"]] == [1, 2]
+    assert staged["unmarks_goals"] == ["Sub-43 10K"]
+    assert staged["events"][0]["action"] == "keep"
+    assert staged["spec"]["delete_workout_ids"] == ["w-fri", "w-str", "w-w2-bike"]
+
+    # LLM cannot stage mode="delete" or revise a staged deletion via base_staged_id.
+    bad_mode = _stage(ctx, {"start_date": "2027-01-28", "mode": "delete", "weeks": ["W1 | base | x | Fri: REST"]})
+    assert bad_mode["staged"] == 0 and any("mode must be" in e["why"] for e in bad_mode["errors"])
+    bad_base = _stage(ctx, {"weeks": ["W1 | base | x | Fri: E 8"]}, base_staged_id=staged["staged_id"])
+    assert bad_base["staged"] == 0
+
+    # Between preview and confirm: w-str gets completed, and w-new is added (not in allowlist!).
+    for w in runner.workouts:
+        if w["id"] == "w-str":
+            w.update({"duration_actual": 0.67, "completed": True})
+    runner.workouts.append({"id": "w-new", "date": "2027-01-31", "sport": "Run", "title": "Added Later", "distance_planned_km": 6.0})
+
+    # Fail W1 first, then Resume W1 (idempotent) and W2.
+    runner.failing_tools = {"tp_delete_workout"}
+    fail_w1 = _apply(ctx, staged["staged_id"], 1)
+    assert fail_w1["success"] is False and ctx.state["applied_training_plan"]["failed_weeks"] == [1]
+    assert runner.profiles["alex_runner"]["sub_goals"][1]["planned"] is True
+
+    runner.failing_tools = set()
+    ok_w1 = _apply(ctx, staged["staged_id"], 1)
+    assert ok_w1["success"] is True and ok_w1["written"] == {"delete": 1}  # only w-fri; w-str done, w-new not allowlisted
+    assert _apply(ctx, staged["staged_id"], 1)["skipped"] == "already applied"
+    ok_w2 = _apply(ctx, staged["staged_id"], 2)
+    assert ok_w2["success"] is True and ctx.state["applied_training_plan"]["done"] is True
+    assert {w["id"] for w in runner.workouts} == {"w-past", "w-done", "w-str", "w-swim", "w-new"}
+    assert [n["id"] for n in runner.notes] == ["n-1"]
+    assert [e["id"] for e in runner.events] == ["ev-10k"]
+    # Goal is unmarked even though W3 (race week) had 0 workouts and was omitted from staged weeks.
+    assert runner.profiles["alex_runner"]["sub_goals"][1]["planned"] is False
+    assert ctx.state["user_profile"]["sub_goals"][1]["planned"] is False
+    assert "Plan deleted from TrainingPeaks" in (ctx.reply_text() or "")
+    assert "Marked **Sub-43 10K** as unplanned" in (ctx.reply_text() or "")
+
+    # delete_events=True deletes only allowlisted running events (even when race week has 0 workouts).
+    runner.workouts = []
+    ev_ctx = runner.ctx(profile=copy.deepcopy(runner.profiles["alex_runner"]))
+    ev_res = json.loads(asyncio.run(stage_plan_deletion(ev_ctx, "2027-01-28", "2027-02-14", delete_events=True)))
+    assert ev_res["delete_workouts"] == 0 and ev_res["delete_events"] == 1
+    ev_staged = ev_ctx.state["staged_training_plan"]
+    assert [w["week"] for w in ev_staged["weeks"]] == [3]
+    runner.events.append({"id": "ev-added", "name": "Late 5K", "eventDate": "2027-02-13", "eventType": "RunningRoad", "atpPriority": "C"})
+    ev_apply = _apply(ev_ctx, ev_staged["staged_id"], 3)
+    assert ev_apply["success"] is True
+    assert ev_ctx.state["applied_training_plan"]["deleted_events"] == 1
+    assert ev_ctx.state["applied_training_plan"]["deleted"] == 0
+    assert [e["id"] for e in runner.events] == ["ev-added"]
+    assert "1 race event removed" in (ev_ctx.reply_text() or "")
+
+    # Empty window (with delete_events=False) produces a coded reply and no staged card.
+    empty_ctx = runner.ctx(profile=copy.deepcopy(profile))
+    empty_res = json.loads(asyncio.run(stage_plan_deletion(empty_ctx, "2027-01-28", "2027-02-14", delete_events=False)))
+    assert empty_res == {"staged": 0, "reason": "empty"}
+    assert "staged_training_plan" not in empty_ctx.state
+    assert "uncheck **Planned** in your Profile" in (empty_ctx.reply_text() or "")
+
+
+def test_overhaul_plan_context_notes_already_completed_workout_on_start_day(runner):
+    from datetime import datetime
+
+    runner.now = datetime(2027, 1, 28, 12, 0, 0)
+    runner.workouts = [
+        {"id": "w-done", "date": "2027-01-28", "sport": "Run", "title": "Morning Easy",
+         "distance_actual_km": 9.5, "duration_actual": 0.9, "completed": True},
+        {"id": "w-fri", "date": "2027-01-29", "sport": "Run", "title": "Threshold 3x2k", "distance_planned_km": 10.0},
+    ]
+    text = asyncio.run(fetch_plan_context(runner.ctx(), "2027-01-28", "2027-02-07", "overhaul"))
+    assert "already done: Thu Run 9.5 km" in text
+
 

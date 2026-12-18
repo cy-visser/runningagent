@@ -10,7 +10,14 @@ from ..running_dynamics import (
     compute_late_run_drift,
     extract_session_dynamics,
 )
-from ..sports import RUN_SPORTS, is_quality_title, is_race_title
+from ..sports import (
+    QUALITY_MIN_STEP_S,
+    QUALITY_TARGET_PCT,
+    RUN_SPORTS,
+    has_quality_interval,
+    is_quality_title,
+    is_race_title,
+)
 from ..units import as_float, pace_seconds
 from ..workout_structure import (
     Alignment,
@@ -22,9 +29,6 @@ from ..workout_structure import (
 
 # Goal-independent run classification.
 LONG_RUN_KM = 20.0
-# A structured step targeting at least this % of threshold (pace or HR) for >= 60 s makes the run quality.
-QUALITY_TARGET_PCT = 87.0
-QUALITY_MIN_STEP_S = 60.0
 WORK_INTENSITY = "active"
 
 
@@ -111,10 +115,7 @@ def classify_kind(title: str, distance_km: Optional[float], intervals: list[dict
         return "race"
     if (distance_km or 0.0) >= LONG_RUN_KM or "long" in title.lower():
         return "long"
-    if is_quality_title(title) or any(
-        (as_float(i.get("duration_s")) or 0.0) >= QUALITY_MIN_STEP_S and (_target_pct(i) or 0.0) >= QUALITY_TARGET_PCT
-        for i in intervals
-    ):
+    if is_quality_title(title) or has_quality_interval(intervals):
         return "quality"
     return "easy"
 

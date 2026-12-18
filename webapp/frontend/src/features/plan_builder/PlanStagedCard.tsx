@@ -252,9 +252,15 @@ function StrengthExercises({ rows }: { rows: PlanSessionRow[] }) {
 }
 
 /** "W1 · 30 Nov · Base · 42 km · TSS 290" (clamped to `planStartDate` when W1 starts mid-week). */
-export function weekHeadline(week: PlanWeek, planStartDate?: string | null): string {
+export function weekHeadline(week: PlanWeek, planStartDate?: string | null, isDelete = false): string {
   const startIso = effectiveWeekStart(week, planStartDate);
-  const parts = [`W${week.week}`, dayMonth(startIso), capitalize(week.phase)];
+  const parts = [`W${week.week}`, dayMonth(startIso)];
+  if (isDelete) {
+    const delCount = week.counts?.delete ?? week.rows.filter((r) => r.action === "delete").length;
+    parts.push(`${delCount} to remove`);
+    return parts.join(" · ");
+  }
+  if (week.phase) parts.push(capitalize(week.phase));
   if (week.run_km) parts.push(`${round(week.run_km)} km`);
   if (week.bike_minutes) parts.push(`Bike ${Math.round(week.bike_minutes)} min`);
   if (week.tss != null) parts.push(`TSS ${Math.round(week.tss)}`);
@@ -282,12 +288,14 @@ function AgendaWeekRow({
   maxKm,
   planStartDate,
   planEndDate,
+  isDelete = false,
 }: {
   week: PlanWeek;
   state: WeekState;
   maxKm: number;
   planStartDate?: string | null;
   planEndDate?: string | null;
+  isDelete?: boolean;
 }) {
   const monday = weekMonday(week);
   const byDay: PlanSessionRow[][] = WEEKDAYS.map(() => []);
@@ -311,10 +319,11 @@ function AgendaWeekRow({
   const displayStart = effectiveWeekStart(week, planStartDate);
   const sRows = strengthRows(week);
   const km = week.run_km ?? 0;
+  const removeCount = week.counts?.delete ?? week.rows.filter((r) => r.action === "delete").length;
 
   return (
     <div data-testid="plan-week" className="space-y-1.5">
-      <div className={AGENDA_GRID_COLS} role="row" aria-label={weekHeadline(week, planStartDate)}>
+      <div className={AGENDA_GRID_COLS} role="row" aria-label={weekHeadline(week, planStartDate, isDelete)}>
         {/* Week header column */}
         <div
           role="rowheader"
@@ -339,7 +348,7 @@ function AgendaWeekRow({
           )}
           {state === "done" && (
             <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-emerald-700">
-              <Check className="h-3 w-3" /> Applied
+              <Check className="h-3 w-3" /> {isDelete ? "Deleted" : "Applied"}
             </span>
           )}
           {state === "failed" && (
@@ -348,8 +357,12 @@ function AgendaWeekRow({
             </span>
           )}
           {state === "applying" && (
-            <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-orange-700">
-              <Loader2 className="h-3 w-3 animate-spin" /> Applying
+            <span
+              className={`inline-flex items-center gap-0.5 text-[11px] font-semibold ${
+                isDelete ? "text-rose-700" : "text-orange-700"
+              }`}
+            >
+              <Loader2 className="h-3 w-3 animate-spin" /> {isDelete ? "Deleting" : "Applying"}
             </span>
           )}
         </div>
@@ -373,7 +386,7 @@ function AgendaWeekRow({
             >
               {sessions.length === 0 ? (
                 <span className="m-auto text-xs font-medium text-slate-300">
-                  {outOfWindow ? "–" : "Rest"}
+                  {outOfWindow || isDelete ? "–" : "Rest"}
                 </span>
               ) : (
                 sessions.map((row, sIdx) => (
@@ -390,19 +403,30 @@ function AgendaWeekRow({
 
         {/* Weekly totals column */}
         <div role="cell" className="flex flex-col justify-center gap-1 px-1">
-          <span className="font-display text-base font-bold tabular-nums text-slate-900">
-            {km.toFixed(1)} km
-          </span>
-          <VolumeBar km={km} maxKm={maxKm} />
-          {week.tss != null && (
-            <span className="text-xs tabular-nums text-slate-500">
-              TSS {Math.round(week.tss)}
-            </span>
-          )}
-          {Boolean(week.bike_minutes) && (
-            <span className="text-xs tabular-nums text-slate-500">
-              Bike {Math.round(week.bike_minutes!)} min
-            </span>
+          {isDelete ? (
+            <>
+              <span className="font-display text-base font-bold tabular-nums text-rose-700">
+                {removeCount}
+              </span>
+              <span className="text-xs text-slate-500">to remove</span>
+            </>
+          ) : (
+            <>
+              <span className="font-display text-base font-bold tabular-nums text-slate-900">
+                {km.toFixed(1)} km
+              </span>
+              <VolumeBar km={km} maxKm={maxKm} />
+              {week.tss != null && (
+                <span className="text-xs tabular-nums text-slate-500">
+                  TSS {Math.round(week.tss)}
+                </span>
+              )}
+              {Boolean(week.bike_minutes) && (
+                <span className="text-xs tabular-nums text-slate-500">
+                  Bike {Math.round(week.bike_minutes!)} min
+                </span>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -415,29 +439,70 @@ function AgendaWeekRow({
 function ApplyButton({
   status,
   busy,
+  isDelete = false,
+  confirming = false,
+  confirmLabel = "Yes, delete",
   onClick,
+  onCancelConfirm,
 }: {
   status: PlanStatus;
   busy?: boolean;
+  isDelete?: boolean;
+  confirming?: boolean;
+  confirmLabel?: string;
   onClick: () => void;
+  onCancelConfirm?: () => void;
 }) {
+  if (isDelete && status === "pending" && confirming) {
+    return (
+      <div className="inline-flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={onCancelConfirm}
+          disabled={busy}
+          className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+        >
+          Cancel
+        </button>
+        <StagedApplyButton
+          status={status}
+          busy={busy}
+          onClick={onClick}
+          tone="danger"
+          idleLabel={confirmLabel}
+          applyingLabel="Deleting…"
+          appliedLabel="Deleted from TrainingPeaks"
+          replacedLabel="Replaced by a newer preview"
+        />
+      </div>
+    );
+  }
   return (
     <StagedApplyButton
       status={status}
       busy={busy}
       onClick={onClick}
-      idleLabel="Apply to TrainingPeaks"
-      applyingLabel="Applying…"
-      replacedLabel="Replaced by a newer plan"
+      tone={isDelete ? "danger" : "default"}
+      idleLabel={isDelete ? "Delete from TrainingPeaks" : "Apply to TrainingPeaks"}
+      applyingLabel={isDelete ? "Deleting…" : "Applying…"}
+      appliedLabel={isDelete ? "Deleted from TrainingPeaks" : "Applied to TrainingPeaks"}
+      replacedLabel={isDelete ? "Replaced by a newer preview" : "Replaced by a newer plan"}
     />
   );
 }
 
 /** Staged multi-week training plan rendered in Plan Audit's 7-day Mon–Sun agenda grid. */
 export function PlanStagedCard({ plan, status, applied, applyingWeek, busy, onApply }: PlanStagedCardProps) {
+  const isDelete = plan.mode === "delete";
+  const isOverhaul = plan.mode === "overhaul";
   const weeks = plan.weeks;
   const total = weeks.length;
   const [start, setStart] = useState(0);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  useEffect(() => {
+    setConfirmingDelete(false);
+  }, [plan.staged_id, status]);
 
   // While applying, the 4-week window follows the week being written.
   useEffect(() => {
@@ -460,6 +525,9 @@ export function PlanStagedCard({ plan, status, applied, applyingWeek, busy, onAp
 
   const t = plan.totals;
   const sessions = t?.sessions ?? weeks.reduce((n, w) => n + w.rows.length, 0);
+  const deleteCount = t?.delete ?? weeks.reduce((n, w) => n + w.rows.filter((r) => r.action === "delete").length, 0);
+  const eventsToDelete = (plan.events ?? []).filter((e) => e.action === "delete").length;
+  const eventsKept = (plan.events ?? []).filter((e) => e.action === "keep").length;
   const countParts = [
     t?.create ? `${t.create} new` : null,
     t?.update ? `${t.update} updated` : null,
@@ -467,27 +535,93 @@ export function PlanStagedCard({ plan, status, applied, applyingWeek, busy, onAp
     t?.keep ? `${t.keep} kept` : null,
   ].filter(Boolean);
 
+  const confirmParts = [
+    deleteCount > 0 ? `${deleteCount} ${deleteCount === 1 ? "workout" : "workouts"}` : null,
+    eventsToDelete > 0 ? `${eventsToDelete} ${eventsToDelete === 1 ? "event" : "events"}` : null,
+  ].filter(Boolean);
+  const confirmLabel = `Yes, delete ${confirmParts.join(" & ") || "plan"}`;
+
   const doneCount = weeks.filter((w) => done.has(w.week)).length;
   const pct = total ? Math.round((doneCount / total) * 100) : 0;
   const applyingIndex = applyingWeek != null ? weeks.findIndex((w) => w.week === applyingWeek) + 1 : 0;
 
+  const heading = isDelete
+    ? "Confirm plan deletion"
+    : isOverhaul
+      ? "Proposed plan update"
+      : "Proposed training plan";
+
+  const handlePrimaryClick = () => {
+    if (isDelete && status === "pending" && !confirmingDelete) {
+      setConfirmingDelete(true);
+      return;
+    }
+    setConfirmingDelete(false);
+    onApply(plan.staged_id);
+  };
+
   return (
     <div
       data-testid="plan-staged"
-      className="rounded-2xl border border-amber-200/80 bg-white p-5 shadow-card space-y-4"
+      className={`rounded-2xl border bg-white p-5 shadow-card space-y-4 ${
+        isDelete ? "border-rose-200" : "border-amber-200/80"
+      }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="font-display text-base font-bold text-slate-900">Proposed training plan</h3>
-          <p className="text-sm text-slate-600">
-            {plan.title} · {sessions} sessions
-            {(plan.events?.length ?? 0) > 0 &&
-              ` · ${plan.events!.length} ${plan.events!.length === 1 ? "race event" : "race events"}`}
-            {countParts.length > 0 && ` (${countParts.join(" · ")})`}
+          <h3 className="font-display text-base font-bold text-slate-900">{heading}</h3>
+          {isDelete ? (
+            <p className="text-sm text-slate-600 tabular-nums">
+              {[
+                plan.title,
+                `${deleteCount} planned ${deleteCount === 1 ? "workout" : "workouts"} to remove`,
+                eventsToDelete > 0
+                  ? `${eventsToDelete} ${eventsToDelete === 1 ? "race event" : "race events"} to remove`
+                  : null,
+                eventsKept > 0
+                  ? `${eventsKept} ${eventsKept === 1 ? "race event" : "race events"} kept`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          ) : (
+            <p className="text-sm text-slate-600">
+              {plan.title} · {sessions} sessions
+              {(plan.events?.length ?? 0) > 0 &&
+                ` · ${plan.events!.length} ${plan.events!.length === 1 ? "race event" : "race events"}`}
+              {countParts.length > 0 && ` (${countParts.join(" · ")})`}
+            </p>
+          )}
+        </div>
+        <ApplyButton
+          status={status}
+          busy={busy}
+          isDelete={isDelete}
+          confirming={confirmingDelete}
+          confirmLabel={confirmLabel}
+          onClick={handlePrimaryClick}
+          onCancelConfirm={() => setConfirmingDelete(false)}
+        />
+      </div>
+
+      {isDelete && (
+        <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs leading-relaxed text-rose-900">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+          <p>
+            Only the uncompleted Run, Strength, and Bike workouts shown below will be deleted.
+            Completed workouts, past days, calendar notes, and other sports stay untouched.
+            {(plan.unmarks_goals?.length ?? 0) > 0 && (
+              <>
+                {" "}
+                Marks <strong>{plan.unmarks_goals!.join(", ")}</strong> as unplanned (the goal stays
+                in your profile).
+              </>
+            )}{" "}
+            <strong>This cannot be undone.</strong>
           </p>
         </div>
-        <ApplyButton status={status} busy={busy} onClick={() => onApply(plan.staged_id)} />
-      </div>
+      )}
 
       {(plan.events?.length ?? 0) > 0 && (
         <div
@@ -532,13 +666,13 @@ export function PlanStagedCard({ plan, status, applied, applyingWeek, busy, onAp
         <div className="space-y-1" role="status">
           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
             <div
-              className="h-full rounded-full bg-sunset transition-all"
+              className={`h-full rounded-full transition-all ${isDelete ? "bg-rose-600" : "bg-sunset"}`}
               style={{ width: `${pct}%` }}
               data-testid="plan-progress"
             />
           </div>
           <p className="text-xs font-medium text-slate-600">
-            Applying week {applyingIndex || doneCount + 1} of {total}…
+            {isDelete ? "Deleting" : "Applying"} week {applyingIndex || doneCount + 1} of {total}…
           </p>
         </div>
       )}
@@ -546,9 +680,9 @@ export function PlanStagedCard({ plan, status, applied, applyingWeek, busy, onAp
       {status === "partial" && (
         <p className="flex items-center gap-1.5 text-sm text-rose-800" role="status">
           <AlertTriangle className="h-4 w-4 text-rose-600" />
-          {doneCount} of {total} weeks applied
+          {doneCount} of {total} weeks {isDelete ? "deleted" : "applied"}
           {failed.size > 0 && ` · failed: ${[...failed].sort((a, b) => a - b).map((w) => `W${w}`).join(", ")}`}
-          . Press Resume to apply the rest.
+          . Press Resume to {isDelete ? "delete" : "apply"} the rest.
         </p>
       )}
 
@@ -562,14 +696,21 @@ export function PlanStagedCard({ plan, status, applied, applyingWeek, busy, onAp
           onNext={() => setStart(start + PLAN_WINDOW_WEEKS)}
         />
 
-        <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-600">
-          {(["easy", "quality", "bike", "strength"] as const).map((cat) => (
-            <span key={cat} className="inline-flex items-center gap-1.5">
-              <span className={`h-2.5 w-2.5 rounded-xs ${CATEGORY_META[cat].swatch}`} />
-              {CATEGORY_META[cat].label}
-            </span>
-          ))}
-        </div>
+        {isDelete ? (
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
+            <span className="h-2.5 w-2.5 rounded-xs border border-rose-200 bg-rose-100" />
+            Planned workout to remove
+          </span>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-600">
+            {(["easy", "quality", "bike", "strength"] as const).map((cat) => (
+              <span key={cat} className="inline-flex items-center gap-1.5">
+                <span className={`h-2.5 w-2.5 rounded-xs ${CATEGORY_META[cat].swatch}`} />
+                {CATEGORY_META[cat].label}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 7-column Mon–Sun Agenda Grid */}
@@ -599,7 +740,7 @@ export function PlanStagedCard({ plan, status, applied, applyingWeek, busy, onAp
               role="columnheader"
               className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-400"
             >
-              Total
+              {isDelete ? "Remove" : "Total"}
             </div>
           </div>
 
@@ -611,6 +752,7 @@ export function PlanStagedCard({ plan, status, applied, applyingWeek, busy, onAp
               maxKm={maxKm}
               planStartDate={plan.start_date}
               planEndDate={plan.end_date}
+              isDelete={isDelete}
             />
           ))}
         </div>

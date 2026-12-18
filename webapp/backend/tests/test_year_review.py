@@ -33,7 +33,7 @@ def _sample_year_review_doc(
         "as_of_date": end_iso,
         "last_computed_date": computed,
         "sync_mode": "incremental",
-        "runner_name": "Cyrille Visser",
+        "runner_name": "Alex Runner",
         "window": {"start": f"{yr}-01-01", "end": end_iso, "year_end": f"{yr}-12-31", "weeks": 47},
         "coverage": {"total_workouts": total_workouts, "total_runs": 180, "analyzed_runs": 140},
         "kpis": {
@@ -76,15 +76,15 @@ def test_same_day_current_year_and_finished_past_year_serve_from_cache_without_a
     prev_yr = cur_yr - 1
 
     app, store, agent = build_test_app()
-    store.users["cyrille_visser"] = {"firstname": "Cyrille", "lastname": "Visser", "email": EMAIL}
-    store.creds["cyrille_visser"] = {"tp_name": "Cyrille Visser", "updated_at": "2026-11-15T08:00:00Z"}
-    store.year_reviews[("cyrille_visser", cur_yr)] = _sample_year_review_doc(
+    store.users["alex_runner"] = {"firstname": "Alex", "lastname": "Runner", "email": EMAIL}
+    store.creds["alex_runner"] = {"tp_name": "Alex Runner", "updated_at": "2026-11-15T08:00:00Z"}
+    store.year_reviews[("alex_runner", cur_yr)] = _sample_year_review_doc(
         year=cur_yr, is_complete=False, last_computed_date=today.isoformat(), total_run_km=2486.0
     )
-    store.year_reviews[("cyrille_visser", prev_yr)] = _sample_year_review_doc(
+    store.year_reviews[("alex_runner", prev_yr)] = _sample_year_review_doc(
         year=prev_yr, is_complete=True, last_computed_date=f"{prev_yr}-12-31", total_run_km=2140.0
     )
-    store.year_review_indices["cyrille_visser"] = {
+    store.year_review_indices["alex_runner"] = {
         "years": [
             {"year": cur_yr - 2, "total_run_km": 1892.0, "is_complete": True, "as_of_date": f"{cur_yr - 2}-12-31"},
             {"year": prev_yr, "total_run_km": 2140.0, "is_complete": True, "as_of_date": f"{prev_yr}-12-31"},
@@ -122,13 +122,13 @@ def test_unfinished_year_auto_syncs_incrementally_and_split_refresh_modes_work()
     prev_yr = cur_yr - 1
 
     app, store, agent = build_test_app()
-    store.users["cyrille_visser"] = {"firstname": "Cyrille", "lastname": "Visser", "email": EMAIL}
-    store.creds["cyrille_visser"] = {"tp_name": "Cyrille Visser", "updated_at": "2026-11-15T08:00:00Z"}
+    store.users["alex_runner"] = {"firstname": "Alex", "lastname": "Runner", "email": EMAIL}
+    store.creds["alex_runner"] = {"tp_name": "Alex Runner", "updated_at": "2026-11-15T08:00:00Z"}
 
     def populate(call: dict) -> None:
         args = call["quick_action"]["args"]
         yr = int(args["year"])
-        store.year_reviews[("cyrille_visser", yr)] = _sample_year_review_doc(
+        store.year_reviews[("alex_runner", yr)] = _sample_year_review_doc(
             year=yr,
             is_complete=yr < cur_yr,
             last_computed_date=today.isoformat() if yr == cur_yr else f"{yr}-12-31",
@@ -149,7 +149,7 @@ def test_unfinished_year_auto_syncs_incrementally_and_split_refresh_modes_work()
 
     # 2. Yesterday's last_computed_date on unfinished current year triggers auto incremental sync
     yesterday = (today - timedelta(days=1)).isoformat()
-    store.year_reviews[("cyrille_visser", cur_yr)] = _sample_year_review_doc(
+    store.year_reviews[("alex_runner", cur_yr)] = _sample_year_review_doc(
         year=cur_yr, is_complete=False, last_computed_date=yesterday
     )
     inc = client.get("/api/year-review", headers=HEADERS)
@@ -182,7 +182,7 @@ def test_unfinished_year_auto_syncs_incrementally_and_split_refresh_modes_work()
     }
 
     # 5. Outdated schema version (v4) triggers automatic recomputation to v5
-    store.year_reviews[("cyrille_visser", cur_yr)] = _sample_year_review_doc(year=cur_yr, version=4)
+    store.year_reviews[("alex_runner", cur_yr)] = _sample_year_review_doc(year=cur_yr, version=4)
     upgraded = client.get("/api/year-review", headers=HEADERS)
     assert upgraded.status_code == 200
     assert upgraded.json()["cached"] is False
@@ -205,14 +205,14 @@ def test_year_review_handles_no_profile_tp_not_connected_and_empty_states():
     assert res_none.json()["status"] == "no_profile"
 
     # Profile exists, TP not connected, no cache
-    store.users["cyrille_visser"] = {"firstname": "Cyrille", "lastname": "Visser", "email": EMAIL}
+    store.users["alex_runner"] = {"firstname": "Alex", "lastname": "Runner", "email": EMAIL}
     res_tp = client.get("/api/year-review", headers=HEADERS)
     assert res_tp.status_code == 200
     assert res_tp.json()["status"] == "tp_not_connected"
 
     # Empty cached review (0 workouts) computed today
-    store.creds["cyrille_visser"] = {"tp_name": "Cyrille Visser", "updated_at": "2026-11-15T08:00:00Z"}
-    store.year_reviews[("cyrille_visser", today.year)] = _sample_year_review_doc(
+    store.creds["alex_runner"] = {"tp_name": "Alex Runner", "updated_at": "2026-11-15T08:00:00Z"}
+    store.year_reviews[("alex_runner", today.year)] = _sample_year_review_doc(
         year=today.year, is_complete=False, last_computed_date=today.isoformat(), total_workouts=0
     )
     res_empty = client.get("/api/year-review", headers=HEADERS)

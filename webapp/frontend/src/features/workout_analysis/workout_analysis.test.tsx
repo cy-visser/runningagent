@@ -18,7 +18,7 @@ describe("workout analysis feature", () => {
 
     const meta = screen.getByTestId("workout-meta");
     expect(meta).toHaveTextContent("Wed 4 Nov 2026 · 07:12");
-    expect(meta).toHaveTextContent("Amsterdam");
+    expect(meta).toHaveTextContent("Portland, OR");
     expect(meta).toHaveTextContent("11°C (feels 9°C)");
     expect(meta).toHaveTextContent("78%");
     expect(meta).toHaveTextContent("14 km/h");
@@ -37,6 +37,7 @@ describe("workout analysis feature", () => {
     const chips = screen.getAllByTestId("readiness-chip");
     expect(chips.map((c) => c.dataset.key)).toEqual(["hrv", "rhr", "sleep"]);
     expect(chips[0]).toHaveAccessibleName("HRV 52 ms, up");
+    expect(chips[0]).not.toHaveAttribute("title");
 
     const rdStrip = screen.getByTestId("running-dynamics-strip");
     expect(rdStrip).toHaveTextContent("178");
@@ -44,6 +45,24 @@ describe("workout analysis feature", () => {
     expect(rdStrip).toHaveTextContent("238");
     expect(rdStrip).toHaveTextContent("8.0");
     expect(rdStrip).not.toHaveTextContent("Late-run form fade");
+  });
+
+  it("renders a muted slate HRV down-arrow with tooltip and aria-label when note is set", () => {
+    const note = "Expected dip after prior-day load (vs 39 ms avg)";
+    const muted: WorkoutReportData = {
+      ...DEMO_WORKOUT_DATA,
+      readiness: [
+        { key: "hrv", label: "HRV", value: 31, unit: "ms", direction: "down", tone: "slate", note },
+        { key: "rhr", label: "RHR", value: 53, unit: "bpm", direction: "flat", tone: "slate" },
+      ],
+    };
+    render(<WorkoutReport data={muted} markdown={DEMO_WORKOUT_MARKDOWN} />);
+    const [hrvChip, rhrChip] = screen.getAllByTestId("readiness-chip");
+    expect(hrvChip).toHaveAttribute("title", note);
+    expect(hrvChip).toHaveAccessibleName(`HRV 31 ms, down (${note})`);
+    expect(hrvChip.querySelector("svg.text-slate-400")).toBeInTheDocument();
+    expect(hrvChip.querySelector("svg.text-amber-600")).not.toBeInTheDocument();
+    expect(rhrChip).not.toHaveAttribute("title");
   });
 
   it("shows amber late-run form fade badge when running dynamics flags mechanical fatigue", () => {

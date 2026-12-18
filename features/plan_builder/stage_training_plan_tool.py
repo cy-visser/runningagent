@@ -10,7 +10,6 @@ from opentelemetry import trace
 
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.dates import get_today_date, iso_date, parse_date
-from ...shared.goal_plan import current_goal
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.session_state import count_invocation_attempts, wrote_text_this_turn
 from ...shared.training_times import default_session_times
@@ -18,7 +17,16 @@ from ...shared.ui_channel import reply
 from ...shared.session_codes.pace_zones import resolve_zones
 from .helpers.plan_context_text import PLAN_CONTEXT_STATE_KEY, TEMP_PLAN_EVENTS_KEY, TEMP_PLAN_WORKOUTS_KEY
 from .helpers.plan_diff import diff_events, diff_week
-from .helpers.plan_expand import expand_plan, merge_weeks, normalize_plan, plan_window, resolve_plan_events
+from .helpers.plan_expand import (
+    MODE_DELETE,
+    block_goal_for_plan,
+    effective_plan_end,
+    expand_plan,
+    merge_weeks,
+    normalize_plan,
+    plan_window,
+    resolve_plan_events,
+)
 from .helpers.plan_summary_text import (
     CALENDAR_UNAVAILABLE_TEXT,
     ERRORS_MESSAGE,
@@ -48,8 +56,12 @@ def _rejected(tool_context: ToolContext, errors: list[dict]) -> str:
 def _title(spec: dict, profile: dict, weeks: int) -> str:
     if spec.get("title"):
         return spec["title"]
-    goal = current_goal(profile, plan_window(spec)[1]).get("training_goal")
-    return f"{goal} · {weeks} weeks" if goal else f"Training plan · {weeks} weeks"
+    start = parse_date(spec.get("start_date")) or plan_window(spec)[0]
+    goal = block_goal_for_plan(profile, start, effective_plan_end(spec))
+    unit = "week" if weeks == 1 else "weeks"
+    if goal and goal.get("training_goal"):
+        return f"{goal['training_goal']} · {weeks} {unit}"
+    return f"Training block · {weeks} {unit}"
 
 
 async def stage_training_plan(
@@ -63,8 +75,10 @@ async def stage_training_plan(
     base: Optional[dict] = None
     if base_staged_id:
         base = state.get(STAGED_PLAN_STATE_KEY)
-        if not isinstance(base, dict) or (
-            base_staged_id != "current" and base.get("staged_id") != base_staged_id
+        if (
+            not isinstance(base, dict)
+            or base.get("mode") == MODE_DELETE
+            or (base_staged_id != "current" and base.get("staged_id") != base_staged_id)
         ):
             return json.dumps({"staged": 0, "message": (
                 "base_staged_id is not the current staged plan: stage the full plan without base_staged_id.")},
@@ -91,7 +105,8 @@ async def stage_training_plan(
         # A plan edit keeps the times it was staged with (merge_weeks keeps the base spec's keys).
         spec["times"] = default_session_times(profile)
 
-    start, end = plan_window(spec)
+    start, _ = plan_window(spec)
+    end = effective_plan_end(spec)
     start_s, end_s = iso_date(start), iso_date(end)
     target_end = parse_date(spec.get("end_date")) or end
     cached_end = context.get("end_date")

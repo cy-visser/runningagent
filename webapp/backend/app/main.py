@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from .agent_client import AgentRuntimeClient
 from .auth import AuthenticatedUser, current_user, derive_initials
 from .events import TurnEventTranslator, format_sse
+from .plan_defaults import build_plan_defaults, defaults_window
 from .profile_model import (
     ProfileUpdatePayload,
     profile_state_for,
@@ -180,6 +181,24 @@ def create_app(
             "tp": tp,
             "profile": profile,
         }
+
+    @app.get("/api/plan-builder/defaults")
+    async def get_plan_builder_defaults(
+        request: Request,
+        user: AuthenticatedUser = Depends(current_user),
+    ) -> dict[str, Any]:
+        store = _store(request)
+        found = await store.get_clean_profile(user.email)
+        if not found:
+            raise HTTPException(status_code=404, detail="No runner profile is linked to this account yet.")
+        runner_id, profile = found
+        today = date.today()
+        start, end = defaults_window(today)
+        records, volume_history = await asyncio.gather(
+            store.list_training_records(runner_id, start.isoformat(), end.isoformat()),
+            store.get_volume_history_cache(runner_id),
+        )
+        return build_plan_defaults(profile, records, volume_history, today=today)
 
     @app.put("/api/profile")
     async def put_profile(

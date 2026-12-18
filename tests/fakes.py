@@ -11,36 +11,36 @@ CANOVA = json.loads((FIXTURES_DIR / "structured_workouts.json").read_text(encodi
 
 FROZEN_NOW = datetime(2026, 10, 27, 9, 0, 0)
 TODAY = FROZEN_NOW.date()
-EMAIL = "cyrille@cyvisser.altostrat.com"
+EMAIL = "alex@example.com"
 
 PLAN_PROFILE = {
-    "firstname": "Cyrille",
-    "lastname": "Visser",
+    "firstname": "Alex",
+    "lastname": "Runner",
     "email": EMAIL,
     "age": "38",
     "height": "182 cm",
     "weight": "72 kg",
-    "location": "Amsterdam",
-    "latitude": 52.37,
-    "longitude": 4.89,
+    "location": "Portland, OR",
+    "latitude": 45.52,
+    "longitude": -122.68,
     "goal_type": "plan",
     "north_star": {
         "goal": "Sub-3:15 Marathon",
-        "race_name": "London Marathon 2028",
+        "race_name": "Spring City Marathon 2028",
         "start_date": None,
-        "race_date": "2028-04-23",
+        "race_date": "2028-04-16",
     },
     "sub_goals": [
         {
             "goal": "Sub-21 5K",
-            "race_name": "Amsterdam 5K",
+            "race_name": "Autumn 5K",
             "start_date": "2026-08-01",
             "race_date": "2026-10-20",
             "result": None,
         },
         {
             "goal": "Sub-43 10K",
-            "race_name": "Schoorl 10K",
+            "race_name": "Winter 10K",
             "start_date": "2026-11-16",
             "race_date": "2027-02-14",
             "result": None,
@@ -66,15 +66,15 @@ PLAN_PROFILE = {
 }
 
 SINGLE_PROFILE = {
-    "firstname": "Cyrille",
-    "lastname": "Visser",
+    "firstname": "Alex",
+    "lastname": "Runner",
     "email": EMAIL,
     "age": "38",
     "height": "182 cm",
     "weight": "72 kg",
-    "location": "Amsterdam",
-    "latitude": 52.37,
-    "longitude": 4.89,
+    "location": "Portland, OR",
+    "latitude": 45.52,
+    "longitude": -122.68,
     "goal_type": "single",
     "training_goal": "Sub-3:30 Marathon",
     "timeline": "2026-12-06",
@@ -152,8 +152,8 @@ class FakeRunnerEnv:
         self.now = FROZEN_NOW
         self.today = TODAY
         self.data_file_path = data_file_path
-        self.profiles: dict[str, dict] = {"cyrille_visser": json.loads(json.dumps(PLAN_PROFILE))}
-        self.connected_runners: set[str] = {"cyrille_visser"}
+        self.profiles: dict[str, dict] = {"alex_runner": json.loads(json.dumps(PLAN_PROFILE))}
+        self.connected_runners: set[str] = {"alex_runner"}
         self.training_records: dict[str, dict] = {}
         self.volume_history_cache: dict[str, dict] = {}
         self.race_projection_cache: dict[str, dict] = {}
@@ -216,7 +216,7 @@ class FakeRunnerEnv:
             "id": "w_race_5k",
             "date": "2026-10-20",
             "start_time": "2026-10-20T09:00:00",
-            "title": "Amsterdam 5K Race",
+            "title": "Autumn 5K Race",
             "sport": "Run",
             "type": "completed",
             "distance_actual_km": sum(lap["TotalDistance"] for lap in CANOVA["laps"]),

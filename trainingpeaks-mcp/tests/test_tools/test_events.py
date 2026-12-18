@@ -127,7 +127,7 @@ class TestCreateEvent:
             mock_client.return_value.__aenter__.return_value = mock_instance
 
             result = await tp_create_event(
-                name="Amsterdam Half Marathon",
+                name="Autumn Half Marathon",
                 date="2026-10-31",
                 event_type="RunningRoad",
                 priority="A",

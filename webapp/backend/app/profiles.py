@@ -25,6 +25,7 @@ from .trainingpeaks import (
 
 CREDENTIAL_DOC_ID = "trainingpeaks"
 RACE_PROJECTION_DOC_ID = "race_projection"
+VOLUME_HISTORY_DOC_ID = "volume_history"
 YEAR_REVIEW_DOC_PREFIX = "year_review"
 YEAR_REVIEW_INDEX_DOC_ID = "year_review_index"
 # Geocoded coordinates cached for weather lookups; never sent to the browser.
@@ -106,6 +107,29 @@ class ProfileStore:
         if not snap.exists:
             return None
         return snap.to_dict() or None
+
+    async def get_volume_history_cache(self, runner_id: Optional[str]) -> Optional[dict[str, Any]]:
+        if not runner_id:
+            return None
+        snap = await self._db().document(f"users/{runner_id}/cache/{VOLUME_HISTORY_DOC_ID}").get()
+        if not snap.exists:
+            return None
+        return snap.to_dict() or None
+
+    async def list_training_records(
+        self, runner_id: Optional[str], start_date: str, end_date: str
+    ) -> list[dict[str, Any]]:
+        """Reads `training_log` docs in `[start_date, end_date]` without `.select()` so Firestore
+        Enterprise strictly uses the single-field `training_log_by_date` index."""
+        if not runner_id:
+            return []
+        query = (
+            self._db()
+            .collection(f"users/{runner_id}/training_log")
+            .where(filter=FieldFilter("date", ">=", start_date))
+            .where(filter=FieldFilter("date", "<=", end_date))
+        )
+        return [snap.to_dict() or {} async for snap in query.stream()]
 
     async def connect_trainingpeaks(
         self,

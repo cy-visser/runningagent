@@ -340,7 +340,7 @@ export function ProfileForm({
             type="text"
             value={location}
             onChange={(e) => setLocation(e.target.value)}
-            placeholder="Amsterdam, Netherlands"
+            placeholder="Portland, OR"
             className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-400/25"
           />
           <p className="mt-1 text-xs text-slate-500">
@@ -601,7 +601,7 @@ export function ProfileForm({
                   type="text"
                   value={nsRaceName}
                   onChange={(e) => setNsRaceName(e.target.value)}
-                  placeholder="NN Marathon Rotterdam"
+                  placeholder="Spring City Marathon"
                   className="rounded-xl border border-violet-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-violet-500 focus:outline-none"
                 />
               </div>

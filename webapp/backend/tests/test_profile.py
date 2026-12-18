@@ -11,10 +11,10 @@ from app.profile_model import ProfileUpdatePayload, apply_profile_edit
 def test_profile_single_goal_edit_plan_result_preservation_and_ordering_validation():
     # Single-goal change sets goal_set_date and clears cached coords on location change
     existing_single = {
-        "firstname": "Cyrille",
-        "lastname": "Visser",
-        "email": "cyrille@cyvisser.altostrat.com",
-        "location": "Utrecht",
+        "firstname": "Alex",
+        "lastname": "Runner",
+        "email": "alex@example.com",
+        "location": "Boulder, CO",
         "latitude": 52.09,
         "longitude": 5.12,
         "goal_type": "single",
@@ -23,7 +23,7 @@ def test_profile_single_goal_edit_plan_result_preservation_and_ordering_validati
         "goal_set_date": "2026-06-01",
     }
     single_payload = ProfileUpdatePayload(
-        location="Amsterdam",
+        location="Portland, OR",
         goal_type="single",
         training_goal="Sub-3:20 Marathon",
         timeline="2027-04-11",
@@ -37,15 +37,15 @@ def test_profile_single_goal_edit_plan_result_preservation_and_ordering_validati
     # Plan edit preserves sub-goal results and sorts sub-goals chronologically
     saved_res = {"time": "20:42", "time_s": 1242}
     existing_plan = {
-        "firstname": "Cyrille",
-        "lastname": "Visser",
-        "email": "cyrille@cyvisser.altostrat.com",
+        "firstname": "Alex",
+        "lastname": "Runner",
+        "email": "alex@example.com",
         "goal_type": "plan",
         "sub_goals": [{"goal": "Sub-21 5K", "race_date": "2027-02-07", "result": saved_res}],
     }
     plan_payload = ProfileUpdatePayload(
         goal_type="plan",
-        north_star={"goal": "Sub-3:15 Marathon", "race_name": "London", "race_date": "2028-04-23"},
+        north_star={"goal": "Sub-3:15 Marathon", "race_name": "Spring City Marathon", "race_date": "2028-04-16"},
         sub_goals=[
             {"goal": "Sub-43 10K", "start_date": "2027-02-15", "race_date": "2027-05-02"},
             {"goal": "Sub-21 5K", "start_date": "2026-11-30", "race_date": "2027-02-07"},
@@ -66,11 +66,11 @@ def test_profile_single_goal_edit_plan_result_preservation_and_ordering_validati
 
 
 def test_profile_edit_round_trips_planned_flags():
-    existing = {"goal_type": "plan", "north_star": {"goal": "Sub-3:15", "race_date": "2028-04-23"},
+    existing = {"goal_type": "plan", "north_star": {"goal": "Sub-3:15", "race_date": "2028-04-16"},
                 "sub_goals": [{"goal": "Sub-43 10K", "race_date": "2027-02-14", "result": None}], "planned": True}
     payload = ProfileUpdatePayload(
         goal_type="plan",
-        north_star={"goal": "Sub-3:15", "race_date": "2028-04-23", "planned": True},
+        north_star={"goal": "Sub-3:15", "race_date": "2028-04-16", "planned": True},
         sub_goals=[{"goal": "Sub-43 10K", "start_date": "2026-11-16", "race_date": "2027-02-14", "planned": True},
                    {"goal": "Sub-1:30 HM", "start_date": "2027-03-01", "race_date": "2027-05-02"}],
     )
@@ -101,7 +101,7 @@ def test_profile_edit_saves_training_times_and_deletes_legacy_fields():
     plan_payload = ProfileUpdatePayload.model_validate({
         "goal_type": "plan",
         "taper_weeks": 2.0,
-        "north_star": {"goal": "Sub-3:15 Marathon", "race_date": "2028-04-23", "taper_weeks": 3.0},
+        "north_star": {"goal": "Sub-3:15 Marathon", "race_date": "2028-04-16", "taper_weeks": 3.0},
         "sub_goals": [{"goal": "Sub-21 5K", "start_date": "2026-11-30", "race_date": "2027-02-07", "taper_weeks": 1.0}],
     })
     plan_updates, plan_deleted = apply_profile_edit({"goal_type": "plan", "taper_weeks": 2.0}, plan_payload, today_iso="2026-11-11")
@@ -122,19 +122,19 @@ def test_profile_store_hides_internal_coordinates():
     store = ProfileStore(settings=None, client=object())  # type: ignore[arg-type]
 
     async def find_by_email(email: str):
-        return "cyrille_visser", {
-            "firstname": "Cyrille",
-            "lastname": "Visser",
+        return "alex_runner", {
+            "firstname": "Alex",
+            "lastname": "Runner",
             "email": email,
-            "location": "Amsterdam",
-            "latitude": 52.37,
-            "longitude": 4.89,
+            "location": "Portland, OR",
+            "latitude": 45.52,
+            "longitude": -122.68,
             "goal_type": "single",
             "training_goal": "Sub-3:20 Marathon",
         }
 
     store.find_by_email = find_by_email  # type: ignore[method-assign]
-    _, clean = asyncio.run(store.get_clean_profile("cyrille@example.com"))
+    _, clean = asyncio.run(store.get_clean_profile("alex@example.com"))
     assert "latitude" not in clean and "longitude" not in clean
     assert clean["training_goal"] == "Sub-3:20 Marathon"
 
@@ -145,14 +145,14 @@ def test_summarize_profile_exposes_active_start_date_for_planned_blocks():
 
     summary = summarize_profile(
         {
-            "firstname": "Cyrille",
-            "lastname": "Visser",
+            "firstname": "Alex",
+            "lastname": "Runner",
             "goal_type": "plan",
-            "north_star": {"goal": "Sub-3:20 Marathon", "race_date": "2028-04-23", "planned": False},
+            "north_star": {"goal": "Sub-3:20 Marathon", "race_date": "2028-04-16", "planned": False},
             "sub_goals": [
                 {
                     "goal": "Sub-21 5K",
-                    "race_name": "5k Twiskemolenloop",
+                    "race_name": "Winter 5K",
                     "start_date": "2026-11-30",
                     "race_date": "2027-02-07",
                     "planned": True,

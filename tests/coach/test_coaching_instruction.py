@@ -20,7 +20,6 @@ from running_coach.coach.coaching.instruction import (
 )
 from running_coach.coach.coaching.model_callbacks import apply_thinking_policy, get_skill_instructions
 from running_coach.coach.coaching.profile_context import inject_profile_context
-from running_coach.coach.coaching.quick_actions import PLAN_INTAKE_STATE_KEY
 from running_coach.tests.fakes import FakeContext, PLAN_PROFILE, SINGLE_PROFILE
 
 STAGED = {"staged_workout_changes": {"staged_id": "s-1", "changes": [{"kind": "workout", "title": "Tempo"}]}}
@@ -68,18 +67,20 @@ def test_coaching_instruction_notices_and_uniform_medium_thinking(runner):
         ("update them", STAGED, "inv-1"),
         ("Yes, but make Saturday 18 km", STAGED, "inv-1"),
         ("what shoes should I wear?", None, "inv-1"),
-        ("Build plan", {PLAN_INTAKE_STATE_KEY: "inv-1"}, "inv-1"),
+        ("Build plan", {"plan_context_cache": {"mode": "new"}}, "inv-1"),
     ):
         assert _thinking_for(text, state, inv) == types.ThinkingLevel.MEDIUM
 
-    # Static instruction across every context (intake uses transient <skill_protocol>, never mutating SI).
+    # Static instruction across every context (plan-builder uses transient <skill_protocol>, never mutating SI).
     intake_ctx = SimpleNamespace(
-        state={"user_profile": dict(PLAN_PROFILE), PLAN_INTAKE_STATE_KEY: "inv-1"}, invocation_id="inv-1"
+        state={"user_profile": dict(PLAN_PROFILE), "plan_context_cache": {"mode": "new"}}, invocation_id="inv-1"
     )
     assert build_coach_instruction(intake_ctx) == plan_instr
     assert "SKILL ROUTING" in plan_instr
     assert "the Update TrainingPeaks button is the runner's confirmation" in plan_instr
     assert "ONE `stage_workout_changes` call" in plan_instr
+    assert 'only when asked—for "should I?"/opinion questions, reply & offer to stage' in plan_instr
+    assert "concise why + risks in `message`" in plan_instr
     assert "That one call shows your message and ends the turn" in plan_instr
     assert "never use one as a lookup or re-call in the same turn" in plan_instr
     assert "Keep non-report replies <= 160 words" in plan_instr
@@ -103,21 +104,21 @@ def test_profile_summary_shows_training_times_and_stays_compact():
     assert "Cross-Training" not in summary
 
     full_profile = {
-        "firstname": "Cyrille",
-        "lastname": "Visser",
-        "age": 49,
-        "location": "Amsterdam, Netherlands",
-        "height": "1.92m",
-        "weight": "84kg",
+        "firstname": "Alex",
+        "lastname": "Runner",
+        "age": 38,
+        "location": "Portland, OR",
+        "height": "1.80m",
+        "weight": "78kg",
         "injuries": "No injuries.",
         "run_time_of_day": "morning",
         "strength_time_of_day": "evening",
         "personal_records": {
-            "5k": {"time": "21:24", "date": "2023-04-16"},
-            "10k": {"time": "44:06", "date": "2023-04-16"},
-            "10_mile": {"time": "1:13:20", "date": "2023-10-15"},
-            "half_marathon": {"time": "1:36:57", "date": "2023-10-15"},
-            "marathon": {"time": "3:57:17", "date": "2025-10-19"},
+            "5k": {"time": "21:30", "date": "2023-04-09"},
+            "10k": {"time": "44:30", "date": "2023-04-09"},
+            "10_mile": {"time": "1:14:00", "date": "2023-10-08"},
+            "half_marathon": {"time": "1:37:30", "date": "2023-10-08"},
+            "marathon": {"time": "3:55:00", "date": "2025-10-12"},
         },
         "shoe_rotation": {
             "easy": "Nike Vomero Plus",
@@ -129,15 +130,15 @@ def test_profile_summary_shows_training_times_and_stays_compact():
         "goal_type": "plan",
         "north_star": {
             "goal": "Sub-3:20 Marathon",
-            "race_name": "London Marathon",
+            "race_name": "Spring City Marathon",
             "start_date": "2027-11-01",
-            "race_date": "2028-04-23",
+            "race_date": "2028-04-16",
             "planned": False,
         },
         "sub_goals": [
             {
                 "goal": "Sub-21 5K",
-                "race_name": "5k Twiskemolenloop",
+                "race_name": "Winter 5K",
                 "start_date": "2026-11-30",
                 "race_date": "2027-02-07",
                 "planned": True,
@@ -146,7 +147,7 @@ def test_profile_summary_shows_training_times_and_stays_compact():
             {"goal": "Sub-1:35 Half Marathon", "start_date": "2027-03-29", "race_date": "2027-06-12", "planned": True},
             {
                 "goal": "Sub-1:34 Half Marathon",
-                "race_name": "Amsterdam Half Marathon",
+                "race_name": "Autumn Half Marathon",
                 "start_date": "2027-08-01",
                 "race_date": "2027-10-31",
                 "planned": False,
@@ -233,6 +234,6 @@ def test_baseline_prompt_and_tool_schemas_stay_lean_and_static(monkeypatch):
 
     plan_si_chars = len(plan_req.config.system_instruction)
     single_si_chars = len(single_req.config.system_instruction)
-    assert plan_si_chars <= 3775
-    assert (single_si_chars + total_tool_chars) <= 7315
-    assert (plan_si_chars + total_tool_chars) <= 7840
+    assert plan_si_chars <= 3820
+    assert (single_si_chars + total_tool_chars) <= 7360
+    assert (plan_si_chars + total_tool_chars) <= 7885

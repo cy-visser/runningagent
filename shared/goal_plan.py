@@ -187,6 +187,31 @@ def next_unplanned_goal(profile: Optional[dict], today: Optional[date] = None) -
     return None
 
 
+def planned_goals(profile: Optional[dict], today: Optional[date] = None) -> list[dict]:
+    """Every planned goal (race order) racing today or later, with its remaining window
+    (`block_start`, `window_start`, `window_end` = race day, `is_active`). No weekend snap."""
+    today = today or get_today_date()
+    goals = goal_list(profile)
+    out: list[dict] = []
+    for i, goal in enumerate(goals):
+        race = race_day(goal)
+        if not race or race < today or not goal["planned"]:
+            continue
+        own = parse_date(goal.get("goal_set_date"))
+        prev_race = race_day(goals[i - 1]) if i > 0 else None
+        after_prev = prev_race + timedelta(days=1) if prev_race else None
+        block_start = own or after_prev
+        window_start = min(max(block_start, today) if block_start else today, race)
+        out.append({
+            **goal,
+            "block_start": block_start,
+            "window_start": window_start,
+            "window_end": race,
+            "is_active": block_start is None or block_start <= today,
+        })
+    return out
+
+
 def all_future_goals_planned(profile: Optional[dict], today: Optional[date] = None) -> bool:
     """True when there is at least one goal racing today or later and every such goal is planned."""
     today = today or get_today_date()
@@ -194,28 +219,31 @@ def all_future_goals_planned(profile: Optional[dict], today: Optional[date] = No
     return bool(future) and all(g["planned"] for g in future)
 
 
-def planned_update(profile: Optional[dict], start: date, end: date) -> Optional[dict]:
-    """Firestore update marking every unplanned goal whose race falls in [start, end] as planned
+def planned_update(
+    profile: Optional[dict], start: date, end: date, *, planned: bool = True
+) -> Optional[dict]:
+    """Firestore update setting `planned` on every goal whose race falls in [start, end]
     (None when nothing changes)."""
     profile = profile or {}
+    target = bool(planned)
     if is_no_goal(profile):
         return None
     if not is_plan(profile):
         race = parse_date(profile.get("timeline"))
-        if race and start <= race <= end and not profile.get("planned"):
-            return {"planned": True}
+        if race and start <= race <= end and bool(profile.get("planned")) != target:
+            return {"planned": target}
         return None
     update: dict[str, Any] = {}
     subs = [dict(s) if isinstance(s, dict) else s for s in profile.get("sub_goals") or []]
     for s in subs:
         race = parse_date(s.get("race_date")) if isinstance(s, dict) else None
-        if race and start <= race <= end and not s.get("planned"):
-            s["planned"] = True
+        if race and start <= race <= end and bool(s.get("planned")) != target:
+            s["planned"] = target
             update["sub_goals"] = subs
     ns = dict(profile.get("north_star") or {})
     race = parse_date(ns.get("race_date"))
-    if race and start <= race <= end and not ns.get("planned"):
-        update["north_star"] = {**ns, "planned": True}
+    if race and start <= race <= end and bool(ns.get("planned")) != target:
+        update["north_star"] = {**ns, "planned": target}
     return update or None
 
 

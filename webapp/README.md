@@ -33,11 +33,11 @@ Open `http://localhost:5173` (supports `?view=ready`, `?view=onboarding`, `?view
 # Terminal 1 — Backend on :8080 (loopback-only AUTH_MODE=dev)
 cd backend
 AUTH_MODE=dev \
-DEV_USER_EMAIL=cyrille@cyvisser.altostrat.com \
-GOOGLE_CLOUD_PROJECT=firestore-cyvisser \
+DEV_USER_EMAIL=you@example.com \
+GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID \
 FIRESTORE_DATABASE=running-coach \
-AGENT_RUNTIME_RESOURCE="projects/840839653849/locations/europe-west4/reasoningEngines/2937164993696628736" \
-TP_COOKIE_KMS_KEY="projects/firestore-cyvisser/locations/europe-west4/keyRings/running-coach/cryptoKeys/tp-cookie" \
+AGENT_RUNTIME_RESOURCE="projects/YOUR_PROJECT_NUMBER/locations/europe-west4/reasoningEngines/YOUR_REASONING_ENGINE_ID" \
+TP_COOKIE_KMS_KEY="projects/YOUR_PROJECT_ID/locations/europe-west4/keyRings/running-coach/cryptoKeys/tp-cookie" \
 uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
 
 # Terminal 2 — Frontend on :5173
@@ -75,10 +75,10 @@ Grant an IAM user access through Cloud Run IAP:
 
 ```bash
 gcloud iap web add-iam-policy-binding \
-  --project=firestore-cyvisser \
+  --project=YOUR_PROJECT_ID \
   --resource-type=cloud-run \
   --service=running-coach-web \
   --region=europe-west4 \
-  --member="user:cyrille@cyvisser.altostrat.com" \
+  --member="user:you@example.com" \
   --role="roles/iap.httpsResourceAccessor"
 ```

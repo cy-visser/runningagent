@@ -5,7 +5,6 @@ import { App } from "./App";
 import {
   ALL_GOALS_PLANNED_SUBTITLE,
   BUILD_PLAN_ACTION,
-  BUILD_PLAN_PROMPT,
   BUILD_PLAN_SUBTITLE,
   Dashboard,
   auditPlanAction,
@@ -14,6 +13,7 @@ import {
   DEMO_ME_ONBOARDING,
   DEMO_ME_READY,
   DEMO_PLAN,
+  DEMO_PLAN_DEFAULTS,
   DEMO_RACE_PREDICTOR_RESPONSE,
   DEMO_WORKOUT_DATA,
   DEMO_YEAR_REVIEW_RESPONSE,
@@ -144,7 +144,11 @@ describe("app shell & conversation lifecycle", () => {
     expect(screen.queryByText(/Audit Schedule/)).not.toBeInTheDocument();
     expect(grid.querySelector(".bg-sunset")).toBeNull();
 
-    // Clicking Check-In starts a new conversation (sessionId: null -> sess-1)
+    const scrollIntoViewSpy = vi.mocked(Element.prototype.scrollIntoView);
+    scrollIntoViewSpy.mockClear();
+    const feed = () => screen.getByRole("region", { name: "Coaching conversation" });
+
+    // Clicking Check-In starts a new conversation (sessionId: null -> sess-1) without a user bubble
     fireEvent.click(screen.getByText("Check-In Report"));
     await waitFor(() =>
       expect(screen.getByText("Reply sess-1")).toBeInTheDocument(),
@@ -157,8 +161,10 @@ describe("app shell & conversation lifecycle", () => {
       },
       expect.any(Object),
     );
+    expect(within(feed()).queryByText("Checking in")).not.toBeInTheDocument();
+    expect(scrollIntoViewSpy).toHaveBeenCalledTimes(1);
 
-    // Typing a follow-up in the composer reuses sess-1
+    // Typing a follow-up in the composer reuses sess-1 and renders the user bubble
     const textarea = screen.getByPlaceholderText(
       /Ask your running coach anything/i,
     );
@@ -171,8 +177,10 @@ describe("app shell & conversation lifecycle", () => {
       { message: "What about Tuesday?", sessionId: "sess-1" },
       expect.any(Object),
     );
+    expect(scrollIntoViewSpy).toHaveBeenCalledTimes(2);
 
-    // Clicking another quick-action button clears the feed, clears any typed draft, and starts a fresh session (sessionId: null -> sess-2)
+    // Clicking another quick-action button clears the feed (3 -> 1), clears any typed draft,
+    // hides the prompt bubble, scrolls to the new turn, and starts a fresh session (sess-2)
     fireEvent.change(textarea, { target: { value: "unsent draft" } });
     fireEvent.click(screen.getByText("Analyze Today's Run"));
     await waitFor(() =>
@@ -186,16 +194,36 @@ describe("app shell & conversation lifecycle", () => {
       },
       expect.any(Object),
     );
+    expect(within(feed()).queryByText("Analyze today's run")).not.toBeInTheDocument();
     expect(screen.queryByText("What about Tuesday?")).not.toBeInTheDocument();
     expect(textarea).toHaveValue("");
+    expect(scrollIntoViewSpy).toHaveBeenCalledTimes(3);
+
+    // Switching straight to another quick action (1 -> 1 message) still hides the prompt and scrolls (sess-3)
+    const audit = auditPlanAction(DEMO_ME_READY.summary);
+    fireEvent.click(within(grid).getByText(audit.title));
+    await waitFor(() =>
+      expect(screen.getByText("Reply sess-3")).toBeInTheDocument(),
+    );
+    expect(streamChatSpy).toHaveBeenLastCalledWith(
+      {
+        message: audit.prompt,
+        sessionId: null,
+        action: audit.action,
+      },
+      expect.any(Object),
+    );
+    expect(within(feed()).queryByText(audit.prompt)).not.toBeInTheDocument();
+    expect(scrollIntoViewSpy).toHaveBeenCalledTimes(4);
 
     // Clicking "New conversation" creates a new session immediately via /api/session/new (fresh-1),
     // clears the feed and the typed draft, and the button stays visible
     fireEvent.change(textarea, { target: { value: "another unsent draft" } });
     fireEvent.click(screen.getByText("New conversation"));
     await waitFor(() => expect(createNewSessionSpy).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText("Reply sess-2")).not.toBeInTheDocument();
+    expect(screen.queryByText("Reply sess-3")).not.toBeInTheDocument();
     expect(textarea).toHaveValue("");
+    expect(scrollIntoViewSpy).toHaveBeenCalledTimes(4);
     await waitFor(() =>
       expect(screen.getByText("New conversation").closest("button")).toBeEnabled(),
     );
@@ -206,7 +234,7 @@ describe("app shell & conversation lifecycle", () => {
     expect(textarea).toHaveValue("");
     expect(createNewSessionSpy).toHaveBeenCalledTimes(1);
 
-    // Clicking a quick-action button on the already-empty feed uses fresh-1 without creating a duplicate session
+    // Clicking a quick-action button on the already-empty feed uses fresh-1, hides the prompt, and scrolls
     fireEvent.click(screen.getByText("Trend Analysis"));
     await waitFor(() =>
       expect(screen.getByText("Reply fresh-1")).toBeInTheDocument(),
@@ -219,6 +247,8 @@ describe("app shell & conversation lifecycle", () => {
       },
       expect.any(Object),
     );
+    expect(within(feed()).queryByText("Trend analysis for the past 6 months")).not.toBeInTheDocument();
+    expect(scrollIntoViewSpy).toHaveBeenCalledTimes(5);
 
     // Follow-up message continues fresh-1
     fireEvent.change(textarea, { target: { value: "And my easy pace?" } });
@@ -258,6 +288,74 @@ describe("app shell & conversation lifecycle", () => {
     expect(scrollSpy).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
     expect(document.activeElement).toBe(document.getElementById("coaching-hub"));
     expect(screen.getByText("And my easy pace?")).toBeInTheDocument();
+  });
+
+  it("hides user bubbles for onboarding, Annual Review Discuss with Coach, and staged workout apply while keeping typed multi-line messages", async () => {
+    const stagedId = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const calls: Array<{ message: string; sessionId?: string | null; action?: QuickAction }> = [];
+    const fetchMeSpy = vi.spyOn(api, "fetchMe").mockResolvedValue({
+      ...DEMO_ME_ONBOARDING,
+      profile_state: "needs_onboarding",
+      tp: { connected: true },
+    });
+    vi.spyOn(api, "fetchYearReview").mockResolvedValue(DEMO_YEAR_REVIEW_RESPONSE);
+    vi.spyOn(api, "streamChat").mockImplementation(async (params, handlers) => {
+      calls.push({ message: params.message, sessionId: params.sessionId, action: params.action });
+      const sid = params.sessionId ?? `s-${calls.length}`;
+      handlers.onSession?.(sid);
+      if (params.message === "Let's set up my runner profile") {
+        handlers.onMessage?.({ text: "Welcome! Tell me about your running.", kind: "chat" });
+      } else if (params.message.startsWith("Move Friday's run")) {
+        handlers.onStaged?.({
+          staged_id: stagedId,
+          changes: [{ kind: "workout", action: "update", date: "2026-12-12", title: "Easy Run 8 km", sport: "Run", distance_km: 8 }],
+        });
+        handlers.onMessage?.({ text: "Staged the move.", kind: "chat" });
+      } else if (params.action?.skill === "workout-creator") {
+        handlers.onApplied?.({ staged_id: stagedId, applied: 1, failed: 0 });
+        handlers.onMessage?.({ text: "Updated 1 workout in TrainingPeaks.", kind: "chat" });
+      } else {
+        handlers.onMessage?.({ text: "Great year of consistency.", kind: "chat" });
+      }
+      handlers.onDone?.(sid);
+    });
+
+    // 1. Onboarding button hides its prompt while still sending it to /api/chat.
+    const { unmount } = render(<App />);
+    fireEvent.click(await screen.findByText("Start Onboarding Interview"));
+    expect(await screen.findByText("Welcome! Tell me about your running.")).toBeInTheDocument();
+    expect(calls[0]).toEqual({ message: "Let's set up my runner profile", sessionId: null, action: undefined });
+    expect(screen.queryByText("Let's set up my runner profile")).not.toBeInTheDocument();
+    unmount();
+
+    // 2. Typed multi-line message stays visible with whitespace-pre-line; staged-change Apply hides its bubble.
+    fetchMeSpy.mockResolvedValue(DEMO_ME_READY);
+    render(<App />);
+    const textarea = await screen.findByPlaceholderText(/Ask your running coach anything/i);
+    fireEvent.change(textarea, { target: { value: "Move Friday's run\nto Saturday" } });
+    fireEvent.submit(textarea.closest("form")!);
+    expect(await screen.findByText("Staged the move.")).toBeInTheDocument();
+    const typedBubble = screen.getByText("Move Friday's run to Saturday");
+    expect(typedBubble).toHaveClass("whitespace-pre-line");
+    expect(typedBubble.textContent).toBe("Move Friday's run\nto Saturday");
+
+    fireEvent.click(screen.getByRole("button", { name: /Update TrainingPeaks/ }));
+    expect(await screen.findByText("Updated 1 workout in TrainingPeaks.")).toBeInTheDocument();
+    expect(calls[2]).toEqual({
+      message: "Update TrainingPeaks",
+      sessionId: "s-2",
+      action: { skill: "workout-creator", staged_id: stagedId },
+    });
+    expect(screen.queryByText("Update TrainingPeaks")).not.toBeInTheDocument();
+
+    // 3. Annual Review -> Discuss with Coach sends the full summary prompt without showing a user bubble.
+    fireEvent.click(screen.getByRole("button", { name: "Annual Review" }));
+    const dialog = await screen.findByRole("dialog", { name: "Annual Review" });
+    fireEvent.click(await within(dialog).findByRole("button", { name: /Discuss/i }));
+    expect(await screen.findByText("Great year of consistency.")).toBeInTheDocument();
+    expect(calls[3].sessionId).toBeNull();
+    expect(calls[3].message).toContain("Reflect on my calendar year 2026 YTD annual review");
+    expect(screen.queryByText(/Reflect on my calendar year/)).not.toBeInTheDocument();
   });
 });
 
@@ -339,9 +437,9 @@ describe("auditPlanAction", () => {
 
     // Distant race > 24 weeks away still caps at 4 weeks even if marked planned
     const farPlanned = {
-      ...summary("2028-04-23", "Sub-3:20 Marathon"),
+      ...summary("2028-04-16", "Sub-3:20 Marathon"),
       active_goal_planned: true,
-      active_start_date: "2027-11-01",
+      active_start_date: "2027-10-25",
     };
     expect(auditPlanAction(farPlanned, now).title).toBe("Audit Plan – Next 4 Weeks");
   });
@@ -350,6 +448,7 @@ describe("auditPlanAction", () => {
 describe("plan builder: Build Plan card and week-by-week apply loop", () => {
   beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn();
+    vi.spyOn(api, "fetchPlanBuilderDefaults").mockResolvedValue(DEMO_PLAN_DEFAULTS);
   });
 
   afterEach(() => {
@@ -357,9 +456,10 @@ describe("plan builder: Build Plan card and week-by-week apply loop", () => {
     vi.restoreAllMocks();
   });
 
-  it("defines the block in chat first, stages it on agreement, applies it per week, stops on a failed week and resumes", async () => {
+  it("stages the block directly in one turn from the 2-step modal, applies per week, stops on a failed week and resumes", async () => {
     const plan: StagedTrainingPlan = {
       ...DEMO_PLAN,
+      mode: "new",
       title: "Sub-1:26 Half Marathon · 6 weeks",
       totals: { ...DEMO_PLAN.totals, weeks: 6 },
       weeks: DEMO_PLAN.weeks.slice(0, 6),
@@ -369,15 +469,14 @@ describe("plan builder: Build Plan card and week-by-week apply loop", () => {
     const gate: { release?: () => void } = {};
     const actions: Array<{ action?: QuickAction; sessionId?: string | null; message: string }> = [];
 
-    vi.spyOn(api, "fetchMe").mockResolvedValue(DEMO_ME_READY);
+    const fetchMeSpy = vi.spyOn(api, "fetchMe").mockResolvedValue(DEMO_ME_READY);
     vi.spyOn(api, "streamChat").mockImplementation(async (params, handlers) => {
       const sid = params.sessionId ?? "plan-sess";
       actions.push({ action: params.action, sessionId: params.sessionId, message: params.message });
       handlers.onSession?.(sid);
       const a = params.action;
       if (a?.skill === "plan-builder:intake") {
-        handlers.onMessage?.({ text: "Let's shape your next block: 16 weeks, peak 60 km. How many days can you run?", kind: "chat" });
-      } else if (!a && /build it/i.test(params.message)) {
+        handlers.onTool?.({ name: "fetch_plan_context", label: "Reading your training history", state: "done" });
         handlers.onTool?.({ name: "stage_training_plan", label: "Building your plan", state: "done" });
         handlers.onPlanStaged?.(plan);
         handlers.onMessage?.({ text: "📋 6-week plan staged", kind: "chat" });
@@ -398,29 +497,35 @@ describe("plan builder: Build Plan card and week-by-week apply loop", () => {
 
     render(<App />);
     await waitFor(() => expect(screen.getByText("Build Plan")).toBeInTheDocument());
-    // Build Plan: a plain chat turn (no quick action); the coach proposes the block, nothing is staged.
+    // Step 1 -> Step 2 (prefilled) -> Start Planning stages immediately in Turn 1.
     fireEvent.click(screen.getByText("Build Plan"));
-    await waitFor(() => expect(screen.getByText(/Let's shape your next block/)).toBeInTheDocument());
-    expect(actions[0]).toEqual({ action: BUILD_PLAN_ACTION, sessionId: null, message: BUILD_PLAN_PROMPT });
-    expect(screen.getByText(BUILD_PLAN_PROMPT)).toBeInTheDocument(); // the runner's bubble
-    expect(screen.queryByText("Proposed training plan")).not.toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "Build a Training Plan" });
+    expect(within(dialog).getByRole("radio", { name: /Next unplanned goal/i })).toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Next$/i }));
+    await waitFor(() => expect(within(dialog).getByText(/Prefilled from 10 active running weeks/)).toBeInTheDocument());
+    fireEvent.click(within(dialog).getByRole("button", { name: /Start Planning/i }));
 
-    // The runner agrees in chat (same session) -> the coach stages the plan.
-    const textarea = screen.getByPlaceholderText(/Ask your running coach anything/i);
-    fireEvent.change(textarea, { target: { value: "4 days, long run Sunday. Looks good, build it" } });
-    fireEvent.submit(textarea.closest("form")!);
     await waitFor(() => expect(screen.getByText("Proposed training plan")).toBeInTheDocument());
-    expect(actions[1]).toMatchObject({ action: undefined, sessionId: "plan-sess" });
+    expect(actions[0]).toMatchObject({ action: BUILD_PLAN_ACTION, sessionId: null });
+    expect(actions[0].message).toContain("Build plan · Sub-1:26 Half Marathon (Coastal Half Marathon)");
+    expect(actions[0].message).toContain("Quality: Tue, Fri · min 2 easy days between");
+    expect(screen.queryByText(/Build plan · Sub-1:26 Half Marathon/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Quality: Tue, Fri/)).not.toBeInTheDocument();
     expect(screen.getByText("Weeks 1–4 of 6")).toBeInTheDocument();
+    // No spurious /api/me refresh on staging (brief avoids "goal"/"profile" boilerplate).
+    expect(fetchMeSpy).toHaveBeenCalledTimes(1);
     // "AI Running Coach" labels = top bar + one per assistant bubble.
     const coachBubbles = () => screen.getAllByText("AI Running Coach").length;
     const oneBubble = coachBubbles();
+    const scrollIntoViewSpy = vi.mocked(Element.prototype.scrollIntoView);
+    scrollIntoViewSpy.mockClear();
 
-    // Apply: one user bubble, then silent per-week turns with live progress.
+    // Apply: no user bubble (stays on the card's live progress bar), silent per-week turns.
     fireEvent.click(screen.getByRole("button", { name: /Apply to TrainingPeaks/ }));
     await waitFor(() => expect(gate.release).toBeDefined());
     expect(screen.getByText("Applying week 1 of 6…")).toBeInTheDocument();
-    expect(screen.getAllByText("Apply plan to TrainingPeaks")).toHaveLength(1);
+    expect(screen.queryByText("Apply plan to TrainingPeaks")).not.toBeInTheDocument();
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
     expect(coachBubbles()).toBe(oneBubble); // no empty assistant bubble for silent turns
     // The hub stays locked for the whole loop.
     expect(screen.getByText("Check-In Report").closest("button")).toBeDisabled();
@@ -428,7 +533,7 @@ describe("plan builder: Build Plan card and week-by-week apply loop", () => {
 
     // Week 3 fails -> the loop stops and the card offers Resume.
     await waitFor(() => expect(screen.getByRole("button", { name: /Resume/ })).toBeInTheDocument());
-    expect(actions.slice(2).map((c) => c.action)).toEqual([1, 2, 3].map((week) => ({
+    expect(actions.slice(1).map((c) => c.action)).toEqual([1, 2, 3].map((week) => ({
       skill: "plan-builder:apply", staged_id: plan.staged_id, week,
     })));
     expect(actions.slice(1).every((c) => c.sessionId === "plan-sess")).toBe(true);
@@ -440,16 +545,158 @@ describe("plan builder: Build Plan card and week-by-week apply loop", () => {
     // Resume re-runs the loop for the remaining weeks (3..6); the last week's reply is the only new bubble.
     fireEvent.click(screen.getByRole("button", { name: /Resume/ }));
     await waitFor(() => expect(screen.getByText("Applied to TrainingPeaks")).toBeInTheDocument());
-    expect(actions.slice(5).map((c) => (c.action as { week: number }).week)).toEqual([3, 4, 5, 6]);
-    expect(screen.getByText("Resume applying plan to TrainingPeaks")).toBeInTheDocument();
+    expect(actions.slice(4).map((c) => (c.action as { week: number }).week)).toEqual([3, 4, 5, 6]);
+    expect(screen.queryByText("Resume applying plan to TrainingPeaks")).not.toBeInTheDocument();
     expect(screen.getByText(/TrainingPeaks updated: 6 weeks/)).toBeInTheDocument();
     expect(coachBubbles()).toBe(oneBubble + 1);
+    expect(scrollIntoViewSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(fetchMeSpy).toHaveBeenCalledTimes(2));
   });
 
-  it("Build Plan starts a new conversation with the intake action, with or without a goal", () => {
-    for (const summary of [DEMO_ME_READY.summary, { ...DEMO_ME_READY.summary!, active_goal: null, active_date: null }]) {
+  it("submits a custom block from the 2-step Build Plan dialog (with weekend snap and focus) and keeps chat on Cancel/Escape", async () => {
+    const actions: Array<{ action?: QuickAction; sessionId?: string | null; message: string }> = [];
+    vi.spyOn(api, "fetchMe").mockResolvedValue(DEMO_ME_READY);
+    vi.spyOn(api, "streamChat").mockImplementation(async (params, handlers) => {
+      actions.push({ action: params.action, sessionId: params.sessionId, message: params.message });
+      handlers.onSession?.("custom-sess");
+      handlers.onMessage?.({ text: "Custom bridge staged.", kind: "chat" });
+      handlers.onDone?.("custom-sess");
+    });
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("Build Plan")).toBeInTheDocument());
+
+    // Open and cancel via Escape -> no chat request sent.
+    fireEvent.click(screen.getByText("Build Plan"));
+    expect(screen.getByRole("dialog", { name: "Build a Training Plan" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Build a Training Plan" })).not.toBeInTheDocument();
+    expect(actions).toHaveLength(0);
+
+    // Reopen, choose Something else, enter Sun 2027-06-13 -> Tue 2027-07-20 + focus, Next -> Start Planning.
+    fireEvent.click(screen.getByText("Build Plan"));
+    const dialog = screen.getByRole("dialog", { name: "Build a Training Plan" });
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Something else/i }));
+    fireEvent.change(within(dialog).getByLabelText(/^Start date/i), { target: { value: "2027-06-13" } });
+    fireEvent.change(within(dialog).getByLabelText(/^End date/i), { target: { value: "2027-07-20" } });
+    fireEvent.change(within(dialog).getByLabelText(/^Block focus/i), {
+      target: { value: "Post-HM recovery and aerobic bridge before holiday" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Next$/i }));
+    await waitFor(() => expect(within(dialog).getByText(/Prefilled from 10 active running weeks/)).toBeInTheDocument());
+    fireEvent.click(within(dialog).getByRole("button", { name: /Start Planning/i }));
+
+    await waitFor(() => expect(screen.getByText("Custom bridge staged.")).toBeInTheDocument());
+    expect(screen.queryByRole("dialog", { name: "Build a Training Plan" })).not.toBeInTheDocument();
+    expect(actions[0].action).toEqual({
+      skill: "plan-builder:intake",
+      start_date: "2027-06-14",
+      end_date: "2027-07-20",
+    });
+    expect(actions[0].sessionId).toBeNull();
+    expect(actions[0].message).toContain("Build custom block · 2027-06-14 to 2027-07-20");
+    expect(actions[0].message).toContain("Focus: Post-HM recovery and aerobic bridge before holiday");
+    expect(screen.queryByText(/Build custom block · 2027-06-14/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Focus: Post-HM recovery/)).not.toBeInTheDocument();
+
+    // Opening and clicking Cancel preserves the existing conversation.
+    fireEvent.click(screen.getByText("Build Plan"));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Custom bridge staged.")).toBeInTheDocument();
+    expect(actions).toHaveLength(1);
+  });
+
+  it("previews and deletes an active plan with 2-click confirm and refreshes /api/me", async () => {
+    const meWithPlanned = {
+      ...DEMO_ME_READY,
+      summary: {
+        ...DEMO_ME_READY.summary!,
+        planned_goals: [
+          {
+            goal: "Sub-1:35 Half Marathon",
+            race_name: "Summer HM",
+            kind: "sub_goal" as const,
+            block_start: "2027-03-29",
+            window_start: "2027-03-29",
+            window_end: "2027-06-12",
+            is_active: false,
+          },
+        ],
+      },
+    };
+    const deletePlan: StagedTrainingPlan = {
+      version: 1,
+      staged_id: "11111111-2222-3333-4444-555555555555",
+      title: "Sub-1:35 Half Marathon",
+      mode: "delete",
+      start_date: "2027-03-29",
+      end_date: "2027-06-12",
+      unmarks_goals: ["Sub-1:35 Half Marathon"],
+      totals: { weeks: 1, sessions: 0, events: 0, create: 0, update: 0, delete: 1, keep: 0 },
+      weeks: [
+        {
+          week: 1,
+          start: "2027-03-29",
+          phase: "",
+          run_km: 0,
+          tss: 0,
+          counts: { create: 0, update: 0, delete: 1, keep: 0 },
+          rows: [{ date: "2027-03-30", day: "Tue", sport: "Run", category: "easy", action: "delete", title: "Easy 8 km", distance_km: 8 }],
+        },
+      ],
+    };
+    const actions: Array<{ action?: QuickAction; message: string }> = [];
+    const fetchMeSpy = vi.spyOn(api, "fetchMe").mockResolvedValue(meWithPlanned);
+    vi.spyOn(api, "streamChat").mockImplementation(async (params, handlers) => {
+      actions.push({ action: params.action, message: params.message });
+      handlers.onSession?.("del-sess");
+      if (params.action?.skill === "plan-builder:delete") {
+        handlers.onPlanStaged?.(deletePlan);
+        handlers.onMessage?.({ text: "Deletion preview ready.", kind: "chat" });
+      } else if (params.action?.skill === "plan-builder:apply") {
+        handlers.onPlanApplied?.({
+          staged_id: deletePlan.staged_id, total_weeks: 1, weeks_done: [1],
+          created: 0, updated: 0, deleted: 1, deleted_events: 0, failed: 0, failed_weeks: [], done: true,
+        });
+        handlers.onMessage?.({ text: "✅ Plan deleted from TrainingPeaks: 1 week · 1 workout removed.", kind: "chat" });
+      }
+      handlers.onDone?.("del-sess");
+    });
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("Build Plan")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Build Plan"));
+    const dialog = screen.getByRole("dialog", { name: "Build a Training Plan" });
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Delete an active plan/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Preview Deletion/i }));
+
+    await waitFor(() => expect(screen.getByText("Confirm plan deletion")).toBeInTheDocument());
+    expect(actions[0].action).toEqual({
+      skill: "plan-builder:delete",
+      start_date: "2027-03-29",
+      end_date: "2027-06-12",
+      delete_events: false,
+    });
+    expect(screen.queryByText(/Delete plan · Sub-1:35 Half Marathon/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Race events: keep/)).not.toBeInTheDocument();
+    expect(fetchMeSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /Delete from TrainingPeaks/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete 1 workout" }));
+    await waitFor(() => expect(screen.getByText("Deleted from TrainingPeaks")).toBeInTheDocument());
+    expect(screen.queryByText("Delete plan from TrainingPeaks")).not.toBeInTheDocument();
+    expect(screen.getByText(/Plan deleted from TrainingPeaks: 1 week · 1 workout removed/)).toBeInTheDocument();
+    await waitFor(() => expect(fetchMeSpy).toHaveBeenCalledTimes(2));
+  });
+
+  it("Build Plan opens the chooser callback, with or without a goal", () => {
+    for (const summary of [
+      DEMO_ME_READY.summary,
+      { ...DEMO_ME_READY.summary!, active_goal: null, active_date: null, next_unplanned_goal: null },
+    ]) {
       const onViewProfile = vi.fn();
       const onSendPrompt = vi.fn();
+      const onOpenBuildPlan = vi.fn();
       render(
         <Dashboard
           me={{ ...DEMO_ME_READY, summary }}
@@ -457,33 +704,41 @@ describe("plan builder: Build Plan card and week-by-week apply loop", () => {
           streaming={false}
           onSendPrompt={onSendPrompt}
           onViewProfile={onViewProfile}
+          onOpenBuildPlan={onOpenBuildPlan}
           onOpenTrainingPeaks={vi.fn()}
         />,
       );
       expect(screen.getByText(BUILD_PLAN_SUBTITLE)).toBeInTheDocument();
       fireEvent.click(screen.getByText("Build Plan"));
-      expect(onSendPrompt).toHaveBeenCalledWith(BUILD_PLAN_PROMPT, true, BUILD_PLAN_ACTION);
+      expect(onOpenBuildPlan).toHaveBeenCalledTimes(1);
+      expect(onSendPrompt).not.toHaveBeenCalled();
       expect(onViewProfile).not.toHaveBeenCalled();
       cleanup();
     }
   });
 
-  it("Build Plan is disabled with 'All goals are planned' when every upcoming goal is planned", () => {
+  it("Build Plan stays enabled for custom blocks when every upcoming goal is planned", () => {
     const onSendPrompt = vi.fn();
+    const onOpenBuildPlan = vi.fn();
     render(
       <Dashboard
-        me={{ ...DEMO_ME_READY, summary: { ...DEMO_ME_READY.summary!, all_goals_planned: true } }}
+        me={{
+          ...DEMO_ME_READY,
+          summary: { ...DEMO_ME_READY.summary!, all_goals_planned: true, next_unplanned_goal: null },
+        }}
         messages={[]}
         streaming={false}
         onSendPrompt={onSendPrompt}
         onViewProfile={vi.fn()}
+        onOpenBuildPlan={onOpenBuildPlan}
         onOpenTrainingPeaks={vi.fn()}
       />,
     );
     expect(screen.getByText(ALL_GOALS_PLANNED_SUBTITLE)).toBeInTheDocument();
     expect(screen.queryByText(BUILD_PLAN_SUBTITLE)).not.toBeInTheDocument();
-    expect(screen.getByText("Build Plan").closest("button")).toBeDisabled();
+    expect(screen.getByText("Build Plan").closest("button")).toBeEnabled();
     fireEvent.click(screen.getByText("Build Plan"));
+    expect(onOpenBuildPlan).toHaveBeenCalledTimes(1);
     expect(onSendPrompt).not.toHaveBeenCalled();
   });
 

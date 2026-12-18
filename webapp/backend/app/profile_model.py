@@ -16,8 +16,10 @@ from running_coach.shared.goal_plan import (
     blocks,
     goal_key,
     is_plan,
+    next_unplanned_goal,
     normalize_timeline,
     north_star,
+    planned_goals,
 )
 from running_coach.shared.race_time import parse_race_time
 
@@ -368,6 +370,31 @@ def summarize_profile(profile: Optional[dict[str, Any]], today: Optional[date] =
 
     resolved = resolve_active_race_goal(profile, ref)
     active = resolved["active_goal"] or {}
+    nxt = next_unplanned_goal(profile, ref)
+    next_unplanned = (
+        {
+            "goal": nxt.get("training_goal"),
+            "race_name": nxt.get("race_name"),
+            "kind": nxt.get("kind"),
+            "window_start": nxt["window_start"].isoformat(),
+            "window_end": nxt["window_end"].isoformat(),
+        }
+        if nxt
+        else None
+    )
+
+    planned = [
+        {
+            "goal": g.get("training_goal"),
+            "race_name": g.get("race_name"),
+            "kind": g.get("kind"),
+            "block_start": g["block_start"].isoformat() if g.get("block_start") else None,
+            "window_start": g["window_start"].isoformat(),
+            "window_end": g["window_end"].isoformat(),
+            "is_active": bool(g["is_active"]),
+        }
+        for g in planned_goals(profile, ref)
+    ]
 
     return {
         "firstname": fn,
@@ -384,6 +411,8 @@ def summarize_profile(profile: Optional[dict[str, Any]], today: Optional[date] =
         "active_date": active.get("race_date"),
         "weeks_remaining": active.get("weeks_remaining"),
         "north_star": resolved["north_star"],
+        "next_unplanned_goal": next_unplanned,
+        "planned_goals": planned,
         "all_goals_planned": all_goals_planned(profile, ref),
     }
 

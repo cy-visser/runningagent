@@ -35,7 +35,7 @@ for bin in agents-cli gcloud jq curl; do
     if ! command -v "$bin" >/dev/null 2>&1; then
         echo "Error: Required tool '$bin' is not installed or not on PATH." >&2
         if [ "$bin" = "agents-cli" ]; then
-            echo "Install it once with: uv tool install google-agents-cli==1.8.0" >&2
+            echo "Install it once with: uv tool install google-agents-cli==1.18.0" >&2
         fi
         exit 1
     fi
@@ -172,8 +172,8 @@ if ! gcloud kms keys describe "${KMS_KEY_NAME}" \
     fi
 fi
 
-# Preflight: agents-cli 1.8.0 has no --remove-env-vars and re-sends existing remote env vars on
-# every update, so fail closed if DEV_RUNNER_EMAIL is still set on the live Agent Runtime.
+# Preflight: agents-cli preserves existing remote env vars on every update unless explicitly
+# removed, so fail closed if DEV_RUNNER_EMAIL is still set on the live Agent Runtime.
 if [ "$DEPLOY_AGENT" = true ] && [ -f deployment_metadata.json ]; then
     REMOTE_RUNTIME_ID=$(jq -r '.remote_agent_runtime_id // empty' deployment_metadata.json)
     if [ -n "$REMOTE_RUNTIME_ID" ]; then
@@ -187,7 +187,7 @@ if [ "$DEPLOY_AGENT" = true ] && [ -f deployment_metadata.json ]; then
             if [ "$HAS_DEV_EMAIL" -gt 0 ]; then
                 echo "Error: DEV_RUNNER_EMAIL is still set on live Agent Runtime '${REMOTE_RUNTIME_ID}'." >&2
                 echo "agents-cli preserves existing env vars across deploys; remove it first via:" >&2
-                echo "  PATCH https://${REGION}-aiplatform.googleapis.com/v1/${REMOTE_RUNTIME_ID}?updateMask=spec.deployment_spec.env" >&2
+                echo "  agents-cli deploy --remove-env-vars DEV_RUNNER_EMAIL (or PATCH https://${REGION}-aiplatform.googleapis.com/v1/${REMOTE_RUNTIME_ID}?updateMask=spec.deployment_spec.env)" >&2
                 exit 1
             fi
         elif [ "$DRY_RUN" = true ]; then
@@ -219,6 +219,13 @@ RUNTIME_ENV_VARS=(
 )
 RUNTIME_ENV_CSV=$(IFS=,; echo "${RUNTIME_ENV_VARS[*]}")
 
+# Remove the deprecated GOOGLE_GENAI_USE_VERTEXAI key from the live runtime once migrated to
+# GOOGLE_GENAI_USE_ENTERPRISE (agents-cli rejects a key present in both .env and --remove-env-vars).
+REMOVE_ENV_ARGS=()
+if ! { [ -f .env ] && grep -q -E '^[[:space:]]*GOOGLE_GENAI_USE_VERTEXAI=' .env; } && [ -z "${GOOGLE_GENAI_USE_VERTEXAI:-}" ]; then
+    REMOVE_ENV_ARGS=(--remove-env-vars "GOOGLE_GENAI_USE_VERTEXAI")
+fi
+
 echo "======================================================================="
 echo " Deploying Running Coach (Agent Runtime + Cloud Run Web App)"
 echo "======================================================================="
@@ -239,6 +246,7 @@ if [ "$DRY_RUN" = true ]; then
             --service-account "${IDENTITY}" \
             --min-instances 1 \
             --update-env-vars "${RUNTIME_ENV_CSV}" \
+            ${REMOVE_ENV_ARGS[@]+"${REMOVE_ENV_ARGS[@]}"} \
             --dry-run
     fi
 
@@ -264,7 +272,8 @@ if [ "$DEPLOY_AGENT" = true ]; then
         --service-name "${AGENT_DISPLAY_NAME}" \
         --service-account "${IDENTITY}" \
         --min-instances 1 \
-        --update-env-vars "${RUNTIME_ENV_CSV}"
+        --update-env-vars "${RUNTIME_ENV_CSV}" \
+        ${REMOVE_ENV_ARGS[@]+"${REMOVE_ENV_ARGS[@]}"}
 fi
 
 if [ -f deployment_metadata.json ]; then

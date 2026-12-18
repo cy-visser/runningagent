@@ -37,7 +37,7 @@ def test_plan_builder_stages_and_applies_combined_race_workout_and_tp_events(run
         **PLAN_PROFILE,
         "goal_type": "single",
         "training_goal": "Sub-1:35 Half Marathon",
-        "race_name": "Amsterdam Half Marathon",
+        "race_name": "Autumn Half Marathon",
         "timeline": "2026-11-15",
         "north_star": None,
         "sub_goals": [],
@@ -58,7 +58,7 @@ def test_plan_builder_stages_and_applies_combined_race_workout_and_tp_events(run
         ],
         "events": [
             {"date": "2026-11-08", "name": "Local 10K", "priority": "A", "distance_km": 10.0},
-            {"date": "2026-11-15", "name": "Amsterdam Half Marathon", "priority": "A", "distance_km": 21.1},
+            {"date": "2026-11-15", "name": "Autumn Half Marathon", "priority": "A", "distance_km": 21.1},
         ],
     }
     bad_res = json.loads(asyncio.run(stage_training_plan(ctx, bad_plan, message="Block strategy")))
@@ -86,7 +86,7 @@ def test_plan_builder_stages_and_applies_combined_race_workout_and_tp_events(run
             },
             {
                 "date": "2026-11-15",
-                "name": "Amsterdam Half Marathon",
+                "name": "Autumn Half Marathon",
                 "event_type": "RunningRoad",
                 "priority": "A",
                 "distance_km": 21.1,
@@ -135,7 +135,7 @@ def test_plan_audit_flags_missing_and_misprioritized_events(runner):
         **PLAN_PROFILE,
         "goal_type": "single",
         "training_goal": "Sub-1:35 Half Marathon",
-        "race_name": "Amsterdam HM",
+        "race_name": "Autumn HM",
         "timeline": "2026-11-15",
         "north_star": None,
         "sub_goals": [],
@@ -156,7 +156,7 @@ def test_plan_audit_flags_missing_and_misprioritized_events(runner):
         {
             "id": "w_goal_hm",
             "date": "2026-11-15",
-            "title": "Race: Amsterdam HM",
+            "title": "Race: Autumn HM",
             "sport": "Run",
             "tags": "race",
             "type": "planned",
@@ -170,12 +170,12 @@ def test_plan_audit_flags_missing_and_misprioritized_events(runner):
     ctx = runner.ctx(profile=profile)
     out = asyncio.run(fetch_plan_audit_data(ctx, start_date="2026-11-02", end_date="2026-11-15"))
     assert "Race Events in Window:" in out
-    assert "Missing TrainingPeaks A-priority Event for block goal 'Amsterdam HM' on 2026-11-15" in out
+    assert "Missing TrainingPeaks A-priority Event for block goal 'Autumn HM' on 2026-11-15" in out
     assert "Missing TrainingPeaks B/C-priority Event for intermediate race 'Race: Local 10K' on 2026-11-08" in out
 
     # Now add the A event on 2026-11-15 and a wrongly prioritized A event on 2026-11-08 -> flags intermediate A!
     runner.events = [
-        {"id": "e1", "name": "Amsterdam HM", "eventDate": "2026-11-15", "eventType": "RunningRoad", "atpPriority": "A", "distance": 21100.0, "distanceUnits": "Meters"},
+        {"id": "e1", "name": "Autumn HM", "eventDate": "2026-11-15", "eventType": "RunningRoad", "atpPriority": "A", "distance": 21100.0, "distanceUnits": "Meters"},
         {"id": "e2", "name": "Local 10K", "eventDate": "2026-11-08", "eventType": "RunningRoad", "atpPriority": "A", "distance": 10000.0, "distanceUnits": "Meters"},
     ]
     out2 = asyncio.run(fetch_plan_audit_data(ctx, start_date="2026-11-02", end_date="2026-11-15"))
@@ -188,7 +188,7 @@ def test_workout_creator_stages_and_applies_tp_events_create_and_update(runner):
         **PLAN_PROFILE,
         "goal_type": "single",
         "training_goal": "Sub-1:35 Half Marathon",
-        "race_name": "Amsterdam HM",
+        "race_name": "Autumn HM",
         "timeline": "2026-11-15",
         "north_star": None,
         "sub_goals": [],
@@ -201,7 +201,7 @@ def test_workout_creator_stages_and_applies_tp_events_create_and_update(runner):
     res = json.loads(asyncio.run(stage_workout_changes(
         ctx,
         changes=[
-            "2026-11-15: event A RunningRoad 21.1k Amsterdam HM | goal=1:35:00 place=20 pr=true",
+            "2026-11-15: event A RunningRoad 21.1k Autumn HM | goal=1:35:00 place=20 pr=true",
             {
                 "kind": "event",
                 "date_str": "2026-11-08",
@@ -226,7 +226,7 @@ def test_workout_creator_stages_and_applies_tp_events_create_and_update(runner):
     # 2. Re-staging an event on 2026-11-15 resolves as UPDATE (no duplicate event!)
     res2 = json.loads(asyncio.run(stage_workout_changes(
         ctx,
-        changes=["2026-11-15: event A RunningRoad 21.1k Amsterdam HM | goal=1:34:00 place=15 pr=true"],
+        changes=["2026-11-15: event A RunningRoad 21.1k Autumn HM | goal=1:34:00 place=15 pr=true"],
         message="Updating goal time.",
     )))
     assert res2["staged"] == 1
@@ -244,14 +244,14 @@ def test_event_update_syncs_goal_distance_and_detects_stale_goal_distance(runner
         **PLAN_PROFILE,
         "goal_type": "single",
         "training_goal": "Sub-1:35 Half Marathon",
-        "race_name": "Helsinki Half Marathon",
+        "race_name": "Summer Half Marathon",
         "timeline": "2027-06-12",
         "north_star": None,
         "sub_goals": [],
         "planned": True,
     }
     planned = {
-        "name": "Freedom Run Wageningen",
+        "name": "Spring 15K",
         "date": "2027-05-23",
         "event_type": "RunningRoad",
         "priority": "B",
@@ -261,7 +261,7 @@ def test_event_update_syncs_goal_distance_and_detects_stale_goal_distance(runner
     }
     stale_goal_ev = {
         "id": "41745225",
-        "name": "Freedom Run Wageningen",
+        "name": "Spring 15K",
         "eventDate": "2027-05-23T00:00:00",
         "eventType": "RunningRoad",
         "atpPriority": "B",
@@ -294,8 +294,8 @@ def test_event_update_syncs_goal_distance_and_detects_stale_goal_distance(runner
     ctx = runner.ctx(profile=profile)
     res = json.loads(asyncio.run(stage_workout_changes(
         ctx,
-        changes=["2027-05-23: event B RunningRoad 15k Freedom Run Wageningen | goal=1:07:30"],
-        message="Restore Freedom Run Wageningen 15K event.",
+        changes=["2027-05-23: event B RunningRoad 15k Spring 15K | goal=1:07:30"],
+        message="Restore Spring 15K event.",
     )))
     assert res["staged"] == 1
     runner.tp_calls.clear()

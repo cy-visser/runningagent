@@ -21,7 +21,7 @@ describe("profile feature", () => {
       <ProfilePanel
         open={true}
         initialMode="edit"
-        email="cyrille@cyvisser.altostrat.com"
+        email="alex@example.com"
         initials="CV"
         onClose={vi.fn()}
         onOpenTrainingPeaks={vi.fn()}
@@ -30,11 +30,11 @@ describe("profile feature", () => {
     );
 
     const locationInput = await screen.findByPlaceholderText(
-      "Amsterdam, Netherlands",
+      "Portland, OR",
     );
     expect(screen.queryByText(/Taper/i)).not.toBeInTheDocument();
     fireEvent.change(locationInput, {
-      target: { value: "Utrecht, Netherlands" },
+      target: { value: "Boulder, CO" },
     });
     // Mark the first block and the north star as planned (their plans are already in TrainingPeaks).
     fireEvent.click(screen.getByLabelText("Block 1 planned"));
@@ -45,7 +45,7 @@ describe("profile feature", () => {
     await waitFor(() => expect(updateProfileSpy).toHaveBeenCalledTimes(1));
     expect(updateProfileSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        location: "Utrecht, Netherlands",
+        location: "Boulder, CO",
         goal_type: "plan",
         north_star: expect.objectContaining({ planned: true }),
       }),
@@ -76,7 +76,7 @@ describe("profile training times", () => {
       <ProfilePanel
         open={true}
         initialMode="edit"
-        email="cyrille@cyvisser.altostrat.com"
+        email="alex@example.com"
         initials="CV"
         onClose={vi.fn()}
         onOpenTrainingPeaks={vi.fn()}
@@ -109,7 +109,7 @@ describe("profile training times", () => {
       <ProfilePanel
         open={true}
         initialMode="view"
-        email="cyrille@cyvisser.altostrat.com"
+        email="alex@example.com"
         initials="CV"
         onClose={vi.fn()}
         onOpenTrainingPeaks={vi.fn()}
@@ -131,7 +131,7 @@ describe("profile training times", () => {
       <ProfilePanel
         open={true}
         initialMode="edit"
-        email="cyrille@cyvisser.altostrat.com"
+        email="alex@example.com"
         initials="CV"
         onClose={vi.fn()}
         onOpenTrainingPeaks={vi.fn()}

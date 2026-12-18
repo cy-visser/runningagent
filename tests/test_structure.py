@@ -317,7 +317,7 @@ def test_evalsets_load_cleanly_and_reference_safe_registered_tools():
     eval_files = sorted((PACKAGE_ROOT / "evals").glob("*.evalset.json"))
     assert eval_files, "Expected at least one .evalset.json file"
     registered = {t.name for t in coaching_agent_tools if isinstance(t, FunctionTool)}
-    forbidden = {"apply_staged_changes", "apply_training_plan"}
+    forbidden = {"apply_staged_changes", "apply_training_plan", "stage_plan_deletion"}
 
     for path in eval_files:
         raw = json.loads(path.read_text(encoding="utf-8"))

@@ -15,6 +15,7 @@ from ...features.plan_audit.fetch_plan_audit_data_tool import (
 )
 from ...features.plan_builder.apply_training_plan_tool import apply_training_plan_tool
 from ...features.plan_builder.fetch_plan_context_tool import fetch_plan_context_tool
+from ...features.plan_builder.stage_plan_deletion_tool import stage_plan_deletion_tool
 from ...features.plan_builder.stage_training_plan_tool import stage_training_plan_tool
 from ...features.schedule_lookup.get_schedule_tool import get_schedule_tool
 from ...features.shoe_advisor.lookup_shoes_tool import lookup_shoes_tool
@@ -44,6 +45,7 @@ coaching_agent_tools = [
     apply_staged_changes_tool,
     InternalTool(fetch_plan_context_tool.func),
     stage_training_plan_tool,
+    InternalTool(stage_plan_deletion_tool.func),
     InternalTool(apply_training_plan_tool.func),
     request_new_goal_tool,
     get_weather_tool,

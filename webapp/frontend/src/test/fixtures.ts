@@ -2,6 +2,7 @@ import type {
   AuditReportData,
   CheckinReportData,
   MeResponse,
+  PlanBuilderDefaultsResponse,
   PlanRowAction,
   PlanSessionRow,
   PlanWeek,
@@ -15,36 +16,95 @@ import type {
 } from "../shared/types";
 
 export const DEMO_ME_READY: MeResponse = {
-  email: "cyrille@cyvisser.altostrat.com",
-  runner_id: "cyrille_visser",
-  display_name: "Cyrille Visser",
+  email: "alex@example.com",
+  runner_id: "alex_runner",
+  display_name: "Alex Runner",
   initials: "CV",
   profile_state: "ready",
   tp: {
     connected: true,
     tp_athlete_id: "4819204",
-    tp_name: "Cyrille Visser",
+    tp_name: "Alex Runner",
     updated_at: "2026-11-05T08:30:00Z",
   },
   summary: {
-    firstname: "Cyrille",
-    lastname: "Visser",
-    full_name: "Cyrille Visser",
-    location: "Amsterdam, Netherlands",
+    firstname: "Alex",
+    lastname: "Runner",
+    full_name: "Alex Runner",
+    location: "Portland, OR",
     goal_type: "plan",
     active_goal: "Sub-1:26 Half Marathon",
     active_goal_kind: "sub_goal",
     active_goal_planned: false,
     has_active_race_goal: true,
-    active_race_name: "CPC Loop Den Haag",
+    active_race_name: "Coastal Half Marathon",
     active_date: "2027-03-14",
     weeks_remaining: 18.4,
     north_star: {
       goal: "Sub-2:58 Marathon",
-      race_name: "Rotterdam Marathon",
+      race_name: "Spring City Marathon",
       race_date: "2027-04-11",
     },
+    next_unplanned_goal: {
+      goal: "Sub-1:26 Half Marathon",
+      race_name: "Coastal Half Marathon",
+      kind: "sub_goal",
+      window_start: "2026-11-02",
+      window_end: "2027-03-14",
+    },
+    planned_goals: [],
   },
+};
+
+export const DEMO_PLAN_DEFAULTS: PlanBuilderDefaultsResponse = {
+  history: {
+    source: "training_log",
+    window_start: "2026-09-21",
+    window_end: "2026-12-13",
+    active_weeks: 10,
+    run_days: ["Tue", "Wed", "Thu", "Fri", "Sun"],
+    long_run_day: "Sun",
+    long_run_day_weeks: 10,
+    quality_days: ["Tue", "Fri"],
+    quality_weeks: 2,
+    quality_spacing_days: 2,
+    quality_spacing_samples: 13,
+    strength_per_week: 1,
+    strength_avg: 0.8,
+    bike_per_week: 1,
+    bike_avg: 0.6,
+    peak_week_km: 73.6,
+    strength_time_of_day: "evening",
+  },
+  goal_targets: [
+    {
+      goal: "Sub-1:26 Half Marathon",
+      race_name: "Coastal Half Marathon",
+      race_date: "2027-03-14",
+      distance_label: "HM",
+      target_time: "1:26:00",
+      pr_time: "1:28:40",
+      suggested_pr: true,
+    },
+    {
+      goal: "Sub-1:34 Half Marathon",
+      race_name: "Autumn HM",
+      race_date: "2027-10-31",
+      distance_label: "HM",
+      target_time: "1:34:00",
+      pr_time: "1:37:10",
+      suggested_pr: true,
+    },
+    {
+      goal: "Sub-21 5K",
+      race_name: "Winter 5K",
+      race_date: "2027-02-07",
+      distance_label: "5K",
+      target_time: "21:00",
+      pr_time: "20:45",
+      suggested_pr: false,
+    },
+  ],
 };
 
 export const DEMO_RACE_PREDICTOR_RESPONSE: RacePredictorResponse = {
@@ -55,7 +115,7 @@ export const DEMO_RACE_PREDICTOR_RESPONSE: RacePredictorResponse = {
   active_goal: {
     kind: "sub_goal",
     training_goal: "Sub-1:26 Half Marathon",
-    race_name: "CPC Loop Den Haag",
+    race_name: "Coastal Half Marathon",
     race_date: "2027-03-14",
     start_date: "2026-10-26",
     goal_label: "Half Marathon",
@@ -81,7 +141,7 @@ export const DEMO_RACE_PREDICTOR_RESPONSE: RacePredictorResponse = {
     active_goal: {
       kind: "sub_goal",
       training_goal: "Sub-1:26 Half Marathon",
-      race_name: "CPC Loop Den Haag",
+      race_name: "Coastal Half Marathon",
       race_date: "2027-03-14",
       start_date: "2026-10-26",
       goal_label: "Half Marathon",
@@ -94,7 +154,7 @@ export const DEMO_RACE_PREDICTOR_RESPONSE: RacePredictorResponse = {
     north_star: {
       training_goal: "Sub-2:58 Marathon",
       goal_label: "Marathon",
-      race_name: "NN Marathon Rotterdam",
+      race_name: "Spring City Marathon",
       race_date: "2027-04-11",
       target_s: 10680,
     },
@@ -182,7 +242,7 @@ export const DEMO_RACE_PREDICTOR_RESPONSE: RacePredictorResponse = {
 };
 
 export const DEMO_ME_ONBOARDING: MeResponse = {
-  email: "new.runner@cyvisser.altostrat.com",
+  email: "new.runner@example.com",
   runner_id: null,
   display_name: "Alex Vermeer",
   initials: "AV",
@@ -197,37 +257,37 @@ export const DEMO_ME_ONBOARDING: MeResponse = {
 };
 
 export const DEMO_PROFILE_RESPONSE: ProfileResponse = {
-  runner_id: "cyrille_visser",
+  runner_id: "alex_runner",
   profile_state: "ready",
   tp: DEMO_ME_READY.tp,
   summary: DEMO_ME_READY.summary,
   profile: {
-    firstname: "Cyrille",
-    lastname: "Visser",
-    email: "cyrille@cyvisser.altostrat.com",
+    firstname: "Alex",
+    lastname: "Runner",
+    email: "alex@example.com",
     age: "38",
     height: "183 cm",
     weight: "73.5 kg",
-    location: "Amsterdam, Netherlands",
+    location: "Portland, OR",
     goal_type: "plan",
     goal_set_date: "2026-09-15",
     north_star: {
       goal: "Sub-2:58 Marathon",
-      race_name: "NN Marathon Rotterdam",
+      race_name: "Spring City Marathon",
       start_date: "2027-01-04",
       race_date: "2027-04-11",
     },
     sub_goals: [
       {
         goal: "Sub-39:30 10K",
-        race_name: "Zevenheuvelenloop Warm-Up 10K",
+        race_name: "Autumn Hills 10K",
         start_date: "2026-09-15",
         race_date: "2026-10-18",
         result: "39:12 (chip) — strong negative split",
       },
       {
         goal: "Sub-1:26 Half Marathon",
-        race_name: "CPC Loop Den Haag",
+        race_name: "Coastal Half Marathon",
         start_date: "2026-10-26",
         race_date: "2027-03-14",
         result: null,
@@ -238,7 +298,7 @@ export const DEMO_PROFILE_RESPONSE: ProfileResponse = {
       "10k": { time: "39:12", time_s: 2352, date: "2026-10-04" },
       "10_mile": null,
       half_marathon: { time: "1:27:48", time_s: 5268, date: "2026-03-22" },
-      marathon: { time: "3:04:19", time_s: 11059, date: "2025-10-19" },
+      marathon: { time: "3:04:19", time_s: 11059, date: "2025-10-12" },
     },
     injuries: "Mild left Achilles tightness after steep hill repeats; managed with eccentric heel drops.",
     run_time_of_day: "morning",
@@ -511,7 +571,7 @@ export const DEMO_TREND_DATA: TrendReportData = {
   north_star: {
     training_goal: "Sub-2:58 Marathon",
     label: "Marathon",
-    race_name: "NN Marathon Rotterdam",
+    race_name: "Spring City Marathon",
     race_date: "2027-04-11",
     weeks_to_race: 22.4,
     target_s: 10680,
@@ -700,7 +760,7 @@ export const DEMO_WORKOUT_DATA: WorkoutReportData = {
   sport_family: "run",
   date: "2026-11-04",
   start_time: "07:12",
-  location: "Amsterdam",
+  location: "Portland, OR",
   structured: true,
   tiles: [
     { key: "distance", label: "Distance", value: "14.2", unit: "km" },
@@ -750,7 +810,7 @@ export const DEMO_WORKOUT_MARKDOWN = `## Tempo 3x10' @ Threshold
 * **Date & Title:** Wed 4 Nov 2026, Tempo 3x10' @ Threshold
 * **Volume:** 14.2 km | 1:08:34 | 4:49/km (NGP)
 * **Physiological Load:** HR 152 bpm (max 176) | 178 spm | Pa:Hr 3.1% | rTSS 92
-* **Environment:** Amsterdam | 11°C (feels 9°C), 78%, 14 km/h | +86 m / -84 m
+* **Environment:** Portland, OR | 11°C (feels 9°C), 78%, 14 km/h | +86 m / -84 m
 
 ---
 
@@ -815,7 +875,7 @@ function demoPlanWeek(week: number): PlanWeek {
       : []),
     { date: demoAddDays(start, 4), day: "Fri", sport: "Bike", category: "bike", action: action(5), title: "Recovery spin Z1", code: "B 45' Z1", distance_km: null, duration_minutes: 45, tss_planned: 25 },
     isRaceWeek
-      ? { date: demoAddDays(start, 6), day: "Sun", sport: "Race", category: "quality", action: "create", title: "CPC Loop Den Haag — Sub-1:26 HM", code: "RACE", distance_km: 21.1, duration_minutes: 86, tss_planned: 140 }
+      ? { date: demoAddDays(start, 6), day: "Sun", sport: "Race", category: "quality", action: "create", title: "Coastal Half Marathon — Sub-1:26 HM", code: "RACE", distance_km: 21.1, duration_minutes: 86, tss_planned: 140 }
       : { date: demoAddDays(start, 6), day: "Sun", sport: "Run", category: week >= 9 && !down ? "quality" : "easy", action: action(6), title: week >= 9 && !down ? `Long run ${longKm} km +6@HM` : `Long run ${longKm} km`, code: week >= 9 && !down ? `L ${longKm} +6@HM` : `L ${longKm}`, distance_km: longKm, duration_minutes: Math.round(longKm * 5.4), tss_planned: Math.round(longKm * 6.5) },
   ] as PlanSessionRow[];
   const counts = { create: 0, update: 0, delete: 0, keep: 0 };
@@ -861,9 +921,9 @@ export const DEMO_PLAN: StagedTrainingPlan = {
 function buildDemoYearHeatmap(): Array<{ week: string; days: YearReviewHeatmapDay[] }> {
   const raceMap: Record<string, string> = {
     "2026-01-18": "Winter 10-Mile Benchmark",
-    "2026-03-22": "CPC Loop Den Haag Half Marathon",
-    "2026-06-14": "Amsterdam Summer Track 5K",
-    "2026-10-18": "Zevenheuvelenloop Warm-Up 10K",
+    "2026-03-22": "Coastal Half Marathon",
+    "2026-06-14": "Summer Track 5K",
+    "2026-10-18": "Autumn Hills 10K",
   };
   const start = new Date(Date.UTC(2025, 11, 1)); // Monday Dec 1, 2025
   const cutoff = "2026-11-25";
@@ -926,7 +986,7 @@ export const DEMO_YEAR_REVIEW_RESPONSE: YearReviewResponse = {
     as_of_date: "2026-11-25",
     last_computed_date: "2026-11-25",
     sync_mode: "incremental",
-    runner_name: "Cyrille Visser",
+    runner_name: "Alex Runner",
     window: { start: "2026-01-01", end: "2026-11-25", year_end: "2026-12-31", weeks: 47 },
     coverage: {
       total_workouts: 298,
@@ -966,20 +1026,20 @@ export const DEMO_YEAR_REVIEW_RESPONSE: YearReviewResponse = {
       { month: "2026-02", label: "Feb", km: 246, runs: 20, hours: 25.4, tss: 1620, ctl: 56, partial: false, future: false, races: [] },
       {
         month: "2026-03", label: "Mar", km: 232, runs: 19, hours: 24.0, tss: 1560, ctl: 58, partial: false, future: false,
-        races: [{ date: "2026-03-22", name: "CPC Loop Den Haag Half Marathon", short_label: "HM", duration_s: 5268, is_pr: true, badge: "A Race" }],
+        races: [{ date: "2026-03-22", name: "Coastal Half Marathon", short_label: "HM", duration_s: 5268, is_pr: true, badge: "A Race" }],
       },
       { month: "2026-04", label: "Apr", km: 185, runs: 17, hours: 19.6, tss: 1290, ctl: 50, partial: false, future: false, races: [] },
       { month: "2026-05", label: "May", km: 204, runs: 18, hours: 21.8, tss: 1410, ctl: 55, partial: false, future: false, races: [] },
       {
         month: "2026-06", label: "Jun", km: 228, runs: 20, hours: 24.1, tss: 1580, ctl: 60, partial: false, future: false,
-        races: [{ date: "2026-06-14", name: "Amsterdam Summer Track 5K", short_label: "5K", duration_s: 1121, is_pr: true, badge: "B Race" }],
+        races: [{ date: "2026-06-14", name: "Summer Track 5K", short_label: "5K", duration_s: 1121, is_pr: true, badge: "B Race" }],
       },
       { month: "2026-07", label: "Jul", km: 212, runs: 18, hours: 22.8, tss: 1460, ctl: 58, partial: false, future: false, races: [] },
       { month: "2026-08", label: "Aug", km: 241, runs: 20, hours: 25.9, tss: 1690, ctl: 64, partial: false, future: false, races: [] },
       { month: "2026-09", label: "Sep", km: 268, runs: 21, hours: 28.4, tss: 1890, ctl: 68, partial: false, future: false, races: [] },
       {
         month: "2026-10", label: "Oct", km: 218, runs: 18, hours: 23.0, tss: 1510, ctl: 68.2, ctl_peak_date: "2026-10-11", partial: false, future: false,
-        races: [{ date: "2026-10-18", name: "Zevenheuvelenloop Warm-Up 10K", short_label: "10K", duration_s: 2352, is_pr: true, badge: "Sub-Goal" }],
+        races: [{ date: "2026-10-18", name: "Autumn Hills 10K", short_label: "10K", duration_s: 2352, is_pr: true, badge: "Sub-Goal" }],
       },
       { month: "2026-11", label: "Nov", km: 182, runs: 13, hours: 14.1, tss: 890, ctl: 61, partial: true, future: false, races: [] },
       { month: "2026-12", label: "Dec", km: 0, runs: 0, hours: 0, tss: 0, ctl: null, partial: false, future: true, races: [] },
@@ -1030,7 +1090,7 @@ export const DEMO_YEAR_REVIEW_RESPONSE: YearReviewResponse = {
       {
         date: "2026-10-18",
         workout_id: "w_race_10k",
-        name: "Zevenheuvelenloop Warm-Up 10K",
+        name: "Autumn Hills 10K",
         badge: "Sub-Goal",
         priority: null,
         short_label: "10K",
@@ -1050,7 +1110,7 @@ export const DEMO_YEAR_REVIEW_RESPONSE: YearReviewResponse = {
       {
         date: "2026-06-14",
         workout_id: "w_race_5k",
-        name: "Amsterdam Summer Track 5K",
+        name: "Summer Track 5K",
         badge: "B Race",
         priority: "B",
         short_label: "5K",
@@ -1070,7 +1130,7 @@ export const DEMO_YEAR_REVIEW_RESPONSE: YearReviewResponse = {
       {
         date: "2026-03-22",
         workout_id: "w_race_hm",
-        name: "CPC Loop Den Haag Half Marathon",
+        name: "Coastal Half Marathon",
         badge: "A Race",
         priority: "A",
         short_label: "HM",
@@ -1116,10 +1176,10 @@ export const DEMO_YEAR_REVIEW_RESPONSE: YearReviewResponse = {
       { key: "weekly_km", label: "Avg Weekly Volume", start: "39 km/wk", latest: "54 km/wk", delta: "+38%", arrow: "↑", verdict: "improving" },
     ],
     peaks: [
-      { pr_type: "speed1K", distance: "1 km", time_s: 206, time: "3:26", pace_s: 206.0, pace: "3:26/km", date: "2026-06-14", workout_id: "w_race_5k", workout_title: "Amsterdam Summer Track 5K", all_time_pr: false, profile_pr_time: null, profile_pr_date: null },
-      { pr_type: "speed5K", distance: "5 km", time_s: 1121, time: "18:41", pace_s: 224.2, pace: "3:44/km", date: "2026-06-14", workout_id: "w_race_5k", workout_title: "Amsterdam Summer Track 5K", all_time_pr: true, profile_pr_time: "18:41", profile_pr_date: "2026-06-14" },
-      { pr_type: "speed10K", distance: "10 km", time_s: 2352, time: "39:12", pace_s: 235.2, pace: "3:55/km", date: "2026-10-18", workout_id: "w_race_10k", workout_title: "Zevenheuvelenloop Warm-Up 10K", all_time_pr: true, profile_pr_time: "39:12", profile_pr_date: "2026-10-18" },
-      { pr_type: "speedHalfMarathon", distance: "Half Marathon", time_s: 5268, time: "1:27:48", pace_s: 249.7, pace: "4:10/km", date: "2026-03-22", workout_id: "w_race_hm", workout_title: "CPC Loop Den Haag Half Marathon", all_time_pr: false, profile_pr_time: "1:26:50", profile_pr_date: "2024-03-10" },
+      { pr_type: "speed1K", distance: "1 km", time_s: 206, time: "3:26", pace_s: 206.0, pace: "3:26/km", date: "2026-06-14", workout_id: "w_race_5k", workout_title: "Summer Track 5K", all_time_pr: false, profile_pr_time: null, profile_pr_date: null },
+      { pr_type: "speed5K", distance: "5 km", time_s: 1121, time: "18:41", pace_s: 224.2, pace: "3:44/km", date: "2026-06-14", workout_id: "w_race_5k", workout_title: "Summer Track 5K", all_time_pr: true, profile_pr_time: "18:41", profile_pr_date: "2026-06-14" },
+      { pr_type: "speed10K", distance: "10 km", time_s: 2352, time: "39:12", pace_s: 235.2, pace: "3:55/km", date: "2026-10-18", workout_id: "w_race_10k", workout_title: "Autumn Hills 10K", all_time_pr: true, profile_pr_time: "39:12", profile_pr_date: "2026-10-18" },
+      { pr_type: "speedHalfMarathon", distance: "Half Marathon", time_s: 5268, time: "1:27:48", pace_s: 249.7, pace: "4:10/km", date: "2026-03-22", workout_id: "w_race_hm", workout_title: "Coastal Half Marathon", all_time_pr: false, profile_pr_time: "1:26:50", profile_pr_date: "2024-03-10" },
     ],
     milestones: {
       longest_run: { km: 32.4, date: "2026-09-20", title: "Long Run 32 km" },

@@ -64,7 +64,7 @@ def test_detect_main_races_uses_only_structured_signals_and_profile_prs():
         {
             "id": "w_10k_tagged",
             "date": "2026-06-14",
-            "title": "Rotterdam Summer 10K",
+            "title": "Summer City 10K",
             "sport": "Run",
             "tags": "race, road",
             "type": "completed",
@@ -95,7 +95,7 @@ def test_detect_main_races_uses_only_structured_signals_and_profile_prs():
         {
             "id": "w_untagged_title",
             "date": "2026-09-20",
-            "title": "Rotterdam 10K Race",
+            "title": "City 10K Race",
             "sport": "Run",
             "type": "completed",
             "distance_actual_km": 10.0,
@@ -105,7 +105,7 @@ def test_detect_main_races_uses_only_structured_signals_and_profile_prs():
     events = [
         {
             "id": "ev1",
-            "name": "CPC Loop Den Haag Half Marathon",
+            "name": "Coastal Half Marathon",
             "eventDate": "2026-03-22T00:00:00",
             "eventType": "RunningRoad",
             "atpPriority": "A",
@@ -133,7 +133,7 @@ def test_detect_main_races_uses_only_structured_signals_and_profile_prs():
             "5k": {"time": "21:30", "time_s": 1290, "date": "2025-05-10"},
             "half_marathon": {"time": "1:27:48", "time_s": 5268, "date": "2026-03-22"},
             # Marathon PR on another date should NEVER affect 10K or 5K!
-            "marathon": {"time": "3:57:17", "time_s": 14237, "date": "2026-06-14"},
+            "marathon": {"time": "3:55:00", "time_s": 14100, "date": "2026-06-14"},
         },
     }
     records = [
@@ -187,7 +187,7 @@ def test_detect_main_races_uses_only_structured_signals_and_profile_prs():
     # TP A-event merged with workout + profile HM PR
     rhm = by_date["2026-03-22"]
     assert rhm["badge"] == "A Race"
-    assert rhm["name"] == "CPC Loop Den Haag Half Marathon"
+    assert rhm["name"] == "Coastal Half Marathon"
     assert rhm["is_pr"] is True
     assert rhm["short_label"] == "HM"
 
@@ -200,8 +200,8 @@ def test_format_peak_performances_fixes_zero_indexed_rank_and_uses_profile_prs()
     peaks_year = {
         "speedMarathon": {
             "records": [
-                {"rank": 0, "value": 2.6559, "workout_id": 3677949518, "workout_title": "Running", "date": "2026-04-12"},
-                {"rank": 1, "value": 2.5639, "workout_id": 3965352814, "workout_title": "NYC Marathon", "date": "2026-11-01"},
+                {"rank": 0, "value": 2.6559, "workout_id": 1001, "workout_title": "Running", "date": "2026-04-12"},
+                {"rank": 1, "value": 2.5639, "workout_id": 1002, "workout_title": "Autumn Marathon", "date": "2026-11-01"},
             ]
         },
         "speed5K": {
@@ -214,18 +214,18 @@ def test_format_peak_performances_fixes_zero_indexed_rank_and_uses_profile_prs()
     profile = {
         "personal_records": {
             "5k": {"time": "21:30", "time_s": 1290, "date": "2026-05-10"},
-            "marathon": {"time": "3:57:17", "time_s": 14237, "date": "2025-10-19"},
+            "marathon": {"time": "3:55:00", "time_s": 14100, "date": "2025-10-12"},
         }
     }
 
     peaks = format_peak_performances(peaks_year, profile, start, today)
     by_type = {p["pr_type"]: p for p in peaks}
 
-    # rank: 0 MUST beat rank: 1 (Paris Apr 12 beat NYC Nov 1)
-    assert by_type["speedMarathon"]["workout_id"] == "3677949518"
+    # rank: 0 MUST beat rank: 1 (Apr 12 beat Nov 1)
+    assert by_type["speedMarathon"]["workout_id"] == "1001"
     assert by_type["speedMarathon"]["date"] == "2026-04-12"
     assert by_type["speedMarathon"]["all_time_pr"] is False
-    assert by_type["speedMarathon"]["profile_pr_time"] == "3:57:17"
+    assert by_type["speedMarathon"]["profile_pr_time"] == "3:55:00"
 
     # 5K matches profile.personal_records.5k date -> all_time_pr=True
     assert by_type["speed5K"]["workout_id"] == "111"
@@ -321,7 +321,7 @@ def test_refresh_year_review_computes_calendar_year_payload_and_caches_in_firest
     assert res["is_complete"] is False
     assert ctx.actions.skip_summarization is True
 
-    cached = runner.year_review_cache.get(("cyrille_visser", 2026))
+    cached = runner.year_review_cache.get(("alex_runner", 2026))
     assert cached is not None
     assert cached["version"] == 5
     assert cached["year"] == 2026
@@ -350,7 +350,7 @@ def test_refresh_year_review_computes_calendar_year_payload_and_caches_in_firest
     assert future_cells and all(c["level"] == -2 for c in future_cells)
 
     # Prior year workout (2025-12-20) must be excluded from 2026 raw cache
-    raw_ids = {w["id"] for w in runner.year_review_raw_cache[("cyrille_visser", 2026)]["workouts"]}
+    raw_ids = {w["id"] for w in runner.year_review_raw_cache[("alex_runner", 2026)]["workouts"]}
     assert "w_jan_2026" in raw_ids
     assert "w_prior_year_dec" not in raw_ids
 
@@ -369,7 +369,7 @@ def test_refresh_year_review_computes_calendar_year_payload_and_caches_in_firest
     assert peaks_by_type["speedHalfMarathon"]["all_time_pr"] is False
 
     # Index updated with 2026
-    idx_years = runner.year_review_index["cyrille_visser"]["years"]
+    idx_years = runner.year_review_index["alex_runner"]["years"]
     assert [y["year"] for y in idx_years] == [2026]
 
     # Exact date-bounded tp_get_peaks used (never days=3650 or tp_analyze_workout)
@@ -409,9 +409,9 @@ def test_year_review_quick_action_runs_with_zero_llm_calls(runner, monkeypatch):
     events = asyncio.run(scenario())
     assert llm.requests == []
     assert events[-1].actions.skip_summarization is True
-    assert ("cyrille_visser", 2026) in runner.year_review_cache
-    assert ("cyrille_visser", 2026) in runner.year_review_raw_cache
-    assert runner.year_review_index["cyrille_visser"]["years"][0]["year"] == 2026
+    assert ("alex_runner", 2026) in runner.year_review_cache
+    assert ("alex_runner", 2026) in runner.year_review_raw_cache
+    assert runner.year_review_index["alex_runner"]["years"][0]["year"] == 2026
 
 
 def test_refresh_year_review_incremental_only_pulls_new_dates_and_caches_finished_years(runner):
@@ -440,7 +440,7 @@ def test_refresh_year_review_incremental_only_pulls_new_dates_and_caches_finishe
     ])
     runner.peaks = {
         "speed5K": [
-            {"rank": 0, "value": 4.016, "workout_id": "w_race_5k", "workout_title": "Amsterdam 5K", "date": "2026-05-10"}
+            {"rank": 0, "value": 4.016, "workout_id": "w_race_5k", "workout_title": "Autumn 5K", "date": "2026-05-10"}
         ],
     }
 
@@ -449,7 +449,7 @@ def test_refresh_year_review_incremental_only_pulls_new_dates_and_caches_finishe
     assert first["mode"] == "full"
     assert sum(1 for n, _ in runner.tp_calls if n == "tp_get_workouts") >= 4
     assert any(n == "tp_get_workout" and kw.get("workout_id") == "w_spring_race" for n, kw in runner.tp_calls)
-    assert runner.year_review_raw_cache[("cyrille_visser", 2026)]["last_computed_date"] == "2026-10-27"
+    assert runner.year_review_raw_cache[("alex_runner", 2026)]["last_computed_date"] == "2026-10-27"
 
     # 2. Advance 14 days -> incremental pull strictly from last_computed_date (2026-10-27) to today (2026-11-10)
     runner.now = datetime(2026, 11, 10, 9, 0, 0)
@@ -481,7 +481,7 @@ def test_refresh_year_review_incremental_only_pulls_new_dates_and_caches_finishe
     # Existing workouts (< 2026-10-27) and already-cached race details are NEVER re-pulled
     assert not any(n == "tp_get_workout" and kw.get("workout_id") == "w_spring_race" for n, kw in runner.tp_calls)
 
-    raw_ids = {w["id"] for w in runner.year_review_raw_cache[("cyrille_visser", 2026)]["workouts"]}
+    raw_ids = {w["id"] for w in runner.year_review_raw_cache[("alex_runner", 2026)]["workouts"]}
     assert "w_new_nov_run" in raw_ids
     assert "w_spring_race" in raw_ids
     assert "w_2025_winter" not in raw_ids
@@ -497,11 +497,11 @@ def test_refresh_year_review_incremental_only_pulls_new_dates_and_caches_finishe
     hist_first = json.loads(asyncio.run(refresh_year_review(runner.ctx(), year=2025)))
     assert hist_first["mode"] == "full"
     assert hist_first["is_complete"] is True
-    cached_2025 = runner.year_review_cache[("cyrille_visser", 2025)]
+    cached_2025 = runner.year_review_cache[("alex_runner", 2025)]
     assert cached_2025["window"]["start"] == "2025-01-01"
     assert cached_2025["window"]["end"] == "2025-12-31"
     assert all(m["future"] is False for m in cached_2025["monthly"])
-    assert [y["year"] for y in runner.year_review_index["cyrille_visser"]["years"]] == [2026, 2025]
+    assert [y["year"] for y in runner.year_review_index["alex_runner"]["years"]] == [2026, 2025]
 
     runner.tp_calls.clear()
     hist_cached = json.loads(asyncio.run(refresh_year_review(runner.ctx(), year=2025, force_full=False)))

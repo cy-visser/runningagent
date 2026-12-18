@@ -210,8 +210,8 @@ describe("workout creator feature", () => {
           kind: "event",
           action: "create",
           date: "2026-10-31",
-          title: "Amsterdam Half Marathon",
-          name: "Amsterdam Half Marathon",
+          title: "Autumn Half Marathon",
+          name: "Autumn Half Marathon",
           priority: "A",
           event_type: "RunningRoad",
           distance_km: 21.1,
@@ -231,7 +231,7 @@ describe("workout creator feature", () => {
     };
     render(<StagedChangesCard staged={withEvents} status="pending" onApply={vi.fn()} />);
     expect(screen.getByText("TrainingPeaks Calendar Events")).toBeInTheDocument();
-    expect(screen.getByText("Amsterdam Half Marathon")).toBeInTheDocument();
+    expect(screen.getByText("Autumn Half Marathon")).toBeInTheDocument();
     expect(screen.getByText(/Place #10 · PR/)).toBeInTheDocument();
     expect(screen.getByText("Old Test Event")).toHaveClass("line-through");
     expect(screen.getByLabelText("Delete event")).toBeInTheDocument();

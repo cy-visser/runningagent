@@ -19,17 +19,26 @@ from ...integrations import firestore
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.dates import get_today_date, iso_date, parse_date
 from ...shared.goal_plan import planned_update
+from ...shared.race_events import event_date_iso, is_running_event
 from ...shared.runner_identity import profile_user_id
 from ...shared.session_state import PLAN_CONTEXT_STATE_KEY
 from ...shared.ui_channel import reply
-from ...shared.workout_upsert import WRITE_CONCURRENCY, write_changes_throttled
+from ...shared.workout_upsert import ACTION_DELETE, KIND_EVENT, WRITE_CONCURRENCY, write_changes_throttled
 from .helpers.plan_diff import (
     diff_events,
     diff_week,
     write_change as plan_write_change,
     write_event_change,
 )
-from .helpers.plan_expand import cutoff_date, effective_plan_end, end_cutoff_date, expand_week, plan_window, week_monday
+from .helpers.plan_expand import (
+    MODE_DELETE,
+    cutoff_date,
+    effective_plan_end,
+    end_cutoff_date,
+    expand_week,
+    plan_window,
+    week_monday,
+)
 from .helpers.plan_summary_text import (
     NOTHING_STAGED_TEXT,
     REPLACED_TEXT,
@@ -48,14 +57,15 @@ _sleep = asyncio.sleep  # module-level so tests can skip the real backoff
 logger = logging.getLogger(__name__)
 
 
-async def mark_goals_planned(tool_context: ToolContext, staged: dict) -> bool:
-    """Marks every goal whose race falls inside the fully applied plan as planned (Firestore + state).
+async def mark_goals_planned(tool_context: ToolContext, staged: dict, *, planned: bool = True) -> bool:
+    """Sets `planned` on every goal whose race falls inside the fully applied/deleted plan (Firestore + state).
     Never raises: a failed save must not break the apply."""
     try:
         profile = tool_context.state.get("user_profile") or {}
-        start = plan_window(staged["spec"])[0]
-        end = effective_plan_end(staged["spec"])
-        update = planned_update(profile, start, end)
+        spec = staged["spec"]
+        start = parse_date(spec.get("start_date")) or plan_window(spec)[0]
+        end = (parse_date(spec.get("end_date")) if spec.get("mode") == MODE_DELETE else None) or effective_plan_end(spec)
+        update = planned_update(profile, start, end, planned=planned)
         user_id = profile_user_id(profile)
         if not update or not user_id:
             return False
@@ -63,7 +73,7 @@ async def mark_goals_planned(tool_context: ToolContext, staged: dict) -> bool:
         tool_context.state["user_profile"] = {**profile, **update}
         return True
     except Exception as e:
-        logger.error("Failed to mark goals planned: %s", e)
+        logger.error("Failed to update planned goal flags: %s", e)
         return False
 
 
@@ -110,20 +120,27 @@ async def apply_training_plan(tool_context: ToolContext, staged_id: str, week: i
         )
 
     spec = staged["spec"]
+    is_delete = spec.get("mode") == MODE_DELETE
     monday = week_monday(spec, week)
+    end_cut = parse_date(spec.get("end_date")) if is_delete else end_cutoff_date(spec)
     expanded = expand_week(
-        spec_week, monday, staged["zones"], cutoff_date(spec, get_today_date()), spec.get("times"), end_cutoff_date(spec)
+        spec_week, monday, staged["zones"], cutoff_date(spec, get_today_date()), spec.get("times"), end_cut
     )
     wk_start_s, wk_end_s = iso_date(monday), iso_date(monday + timedelta(days=6))
     week_events = [
         ev for ev in (spec.get("events") or [])
         if isinstance(ev, dict) and wk_start_s <= str(ev.get("date") or "")[:10] <= wk_end_s
     ]
+    allowed_event_ids = (
+        {str(eid) for eid in (spec.get("delete_event_ids") or []) if eid}
+        if is_delete and spec.get("delete_events")
+        else set()
+    )
     try:
         workouts = await tp_calls.fetch_workouts(tool_context, wk_start_s, wk_end_s, bypass_cache=True)
         existing_events = (
             await tp_calls.fetch_events(tool_context, wk_start_s, wk_end_s, bypass_cache=True)
-            if week_events
+            if (week_events or allowed_event_ids)
             else []
         )
     except Exception as e:  # never diff against a calendar we could not read (it would create duplicates)
@@ -135,24 +152,49 @@ async def apply_training_plan(tool_context: ToolContext, staged_id: str, week: i
             ensure_ascii=False, separators=(",", ":"),
         )
 
-    changes = [c for c in (plan_write_change(d) for d in diff_week(expanded, workouts, spec["mode"])) if c]
-    if week_events:
+    diffs = diff_week(expanded, workouts, spec["mode"])
+    if is_delete:
+        # Only delete exact workout IDs shown in the preview (still skipping any newly completed ones).
+        allowed_workout_ids = {str(wid) for wid in (spec.get("delete_workout_ids") or []) if wid}
+        diffs = [d for d in diffs if d["action"] == ACTION_DELETE and d.get("workout_id") in allowed_workout_ids]
+    changes = [c for c in (plan_write_change(d) for d in diffs) if c]
+    if is_delete and allowed_event_ids:
+        in_scope_days = set(expanded["days"])
+        for ev in existing_events or []:
+            if not isinstance(ev, dict) or not is_running_event(ev):
+                continue
+            ev_id = str(ev.get("id") or "").strip()
+            ev_d = event_date_iso(ev)
+            if ev_id in allowed_event_ids and ev_d in in_scope_days:
+                ev_change = write_event_change({
+                    "action": ACTION_DELETE,
+                    "event_id": ev_id,
+                    "date": ev_d,
+                    "name": str(ev.get("name") or "Race Event"),
+                })
+                if ev_change:
+                    changes.append(ev_change)
+    elif week_events:
         changes.extend(
             c for c in (write_event_change(d) for d in diff_events(week_events, existing_events)) if c
         )
     results = await write_changes_throttled(tool_context, changes, concurrency=WRITE_CONCURRENCY, sleep=_sleep)
     ok: dict[str, int] = {}
+    deleted_events = 0
     for r in results:
         if r.get("ok"):
-            ok[r["action"]] = ok.get(r["action"], 0) + 1
+            if r.get("action") == ACTION_DELETE and r.get("kind") == KIND_EVENT:
+                deleted_events += 1
+            else:
+                ok[r["action"]] = ok.get(r["action"], 0) + 1
     errors = [f"{parse_date(r['date']).strftime('%a')} {r.get('title')}: {r.get('error')}"
               for r in results if not r.get("ok")]
-    applied = applied_after_week(applied, staged, week, ok, len(errors))
+    applied = applied_after_week(applied, staged, week, ok, len(errors), deleted_events=deleted_events)
     state[APPLIED_PLAN_STATE_KEY] = applied
-    if ok or applied["done"]:
+    if ok or deleted_events or applied["done"]:
         state[PLAN_CONTEXT_STATE_KEY] = None
     if applied["done"]:
-        await mark_goals_planned(tool_context, staged)
+        await mark_goals_planned(tool_context, staged, planned=not is_delete)
     _finish(tool_context, staged, applied, week, week_failed_text(week, errors) if errors else "")
     result: dict[str, Any] = {"success": not errors, "week": week, "written": ok, "failed": len(errors),
                               APPLIED_PLAN_STATE_KEY: applied}

@@ -12,4 +12,4 @@ def test_nutrition_planner_surfaces_biometrics_upcoming_sessions_and_forecast(ru
 
     assert "Weight:" not in out and "see RUNNER PROFILE" in out  # biometrics live in the instruction
     assert "**1. Upcoming Training Sessions (Next 3 Days):**" in out
-    assert "Amsterdam" in out and "12°C" in out
+    assert "Portland, OR" in out and "12°C" in out

@@ -6,6 +6,7 @@ import type {
   ConnectTpResponse,
   MeResponse,
   MessageKind,
+  PlanBuilderDefaultsResponse,
   ProfileResponse,
   ProfileUpdatePayload,
   QuickAction,
@@ -69,7 +70,7 @@ async function handleResponse<T>(res: Response): Promise<T> {
 
 async function apiJson<T>(
   path: string,
-  options: { method?: "GET" | "POST" | "PUT"; body?: unknown } = {},
+  options: { method?: "GET" | "POST" | "PUT"; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
   const hasBody = options.body !== undefined;
   const res = await fetch(path, {
@@ -77,12 +78,17 @@ async function apiJson<T>(
     credentials: "same-origin",
     headers: buildHeaders(hasBody ? { "Content-Type": "application/json" } : undefined),
     body: hasBody ? JSON.stringify(options.body) : undefined,
+    ...(options.signal ? { signal: options.signal } : {}),
   });
   return handleResponse<T>(res);
 }
 
 export const fetchMe = (): Promise<MeResponse> => apiJson("/api/me");
 export const fetchProfile = (): Promise<ProfileResponse> => apiJson("/api/profile");
+export const fetchPlanBuilderDefaults = (
+  signal?: AbortSignal,
+): Promise<PlanBuilderDefaultsResponse> =>
+  apiJson("/api/plan-builder/defaults", signal ? { signal } : {});
 export const updateProfile = (payload: ProfileUpdatePayload): Promise<ProfileResponse> =>
   apiJson("/api/profile", { method: "PUT", body: payload });
 export const fetchRacePredictor = (): Promise<RacePredictorResponse> =>

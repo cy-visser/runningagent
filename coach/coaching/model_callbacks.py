@@ -48,7 +48,6 @@ from .quick_actions import (
     BIKE_WORKOUT_SKILL,
     RUN_WORKOUT_SKILL,
     TREND_ANALYSIS,
-    is_plan_intake,
 )
 
 # Feature folders that ship a `SKILL.md` (verified by `tests/test_structure.py`).
@@ -90,14 +89,6 @@ _PINNED_SKILLS = frozenset({
 _WORKOUT_HEADER_SPORT_RE = re.compile(r"^### Workout Analysis\b.*\(([^()]+)\)\s*$", re.MULTILINE)
 _KNOWN_WORKOUT_SPORTS = frozenset(RUN_SPORTS | BIKE_SPORTS)
 _TERMINAL_STAGE_TOOLS = frozenset({"stage_workout_changes", "stage_training_plan"})
-_PLAN_INTAKE_PROMPT = (
-    "Propose the training block for the NEXT UNPLANNED GOAL from `PLAN CONTEXT` above (<= 160 words, do NOT call "
-    "tools yet):\n"
-    "1. One personal opening line grounded in the runner's profile/PRs.\n"
-    "2. Proposed block in 3-4 bullets: dates & weeks, phases & role-scaled taper, start->peak weekly km & peak LR, complementary quality + goal-pace margin, strength.\n"
-    "3. Up to 3 concise questions only the runner can answer: available run days & LR day, travel/tune-up races, "
-    "and target place or PR goal for the race event."
-)
 
 # Python-only parameters used by direct callers / quick actions / tests, omitted from LLM JSON schemas.
 _HIDDEN_PARAMS: dict[str, frozenset[str]] = {
@@ -326,7 +317,9 @@ def unapplied_staged_plan_id(state: Any) -> Optional[str]:
     if not state:
         return None
     staged = state.get(STAGED_PLAN_STATE_KEY)
-    staged_id = staged.get("staged_id") if isinstance(staged, dict) else None
+    if not isinstance(staged, dict) or staged.get("mode") == "delete":
+        return None
+    staged_id = staged.get("staged_id")
     if not staged_id:
         return None
     applied = state.get(APPLIED_PLAN_STATE_KEY)
@@ -446,7 +439,6 @@ def inject_active_skill_protocol(
     if not contents:
         return None
     state = callback_context.state if callback_context is not None else None
-    inv_id = getattr(callback_context, "invocation_id", None) if callback_context is not None else None
     contents = _pin_skill_protocols(contents, state=state)
     llm_request.contents = contents
 
@@ -458,10 +450,6 @@ def inject_active_skill_protocol(
         if not _is_pinned_skill_protocol(c)
         for p in (c.parts or [])
     ):
-        return None
-
-    if is_plan_intake(state, inv_id):
-        _append_transient(llm_request, f'{SKILL_PROTOCOL_START} name="plan-intake">\n{_PLAN_INTAKE_PROMPT}\n{SKILL_PROTOCOL_END}')
         return None
 
     active_resps = [

@@ -25,6 +25,8 @@ _DAY_KEYS = {d.lower(): d for d in DAYS} | {
 }
 _SESSION_PREFIXES = frozenset({"E", "R", "L", "T", "I", "RP", "M", "P", "H", "F", "RACE", "EVENT", "B", "S", "X", "REST"})
 MODES = ("new", "overhaul")
+# Created solely by the internal zero-LLM `stage_plan_deletion` tool; intentionally excluded from `MODES`.
+MODE_DELETE = "delete"
 MAX_WEEKS = 52
 REST = "REST"
 _WEEK_NUM_RE = re.compile(r"^(?:w(?:eek)?\s*)?(-?\d+)$", re.IGNORECASE)
@@ -151,13 +153,36 @@ def normalize_plan(plan: Any, defaults: Optional[dict] = None) -> tuple[dict, li
             errors.append(_error(week["week"], None, None, "week number given twice"))
         elif week:
             weeks[week["week"]] = week
-    start = parse_date(plan.get("start_date") or defaults.get("start_date"))
-    end = parse_date(plan.get("end_date") or defaults.get("end_date"))
+    raw_start_val = plan.get("start_date")
+    raw_end_val = plan.get("end_date")
+    has_explicit_start = raw_start_val is not None and str(raw_start_val).strip() != ""
+    has_explicit_end = raw_end_val is not None and str(raw_end_val).strip() != ""
+    default_start = parse_date(defaults.get("start_date"))
+    default_end = parse_date(defaults.get("end_date"))
     mode = str(plan.get("mode") or defaults.get("mode") or "new").strip().lower()
     if mode not in MODES:
         errors.append(_error(None, None, None, "mode must be 'new' or 'overhaul'"))
+    start = parse_date(raw_start_val) if has_explicit_start else default_start
+    explicit_end = parse_date(raw_end_val) if has_explicit_end else None
+    if has_explicit_end and explicit_end is None:
+        errors.append(_error(None, None, str(raw_end_val), "end_date must be a valid YYYY-MM-DD date"))
+    if has_explicit_end:
+        end = explicit_end
+    elif not has_explicit_start or default_start is None:
+        end = default_end
+    elif start is not None:
+        # Only inherit a cached end_date when start_date still matches the cached window (after weekend snap).
+        candidate_start = snap_new_block_start(start, default_end) if mode == "new" else start
+        end = default_end if candidate_start == default_start else None
+    else:
+        end = None
     if not start:
         errors.append(_error(None, None, None, "start_date (YYYY-MM-DD) is missing"))
+    elif has_explicit_end and end is not None and end < start:
+        errors.append(_error(
+            None, None, iso_date(end),
+            f"end_date ({iso_date(end)}) must be on or after start_date ({iso_date(start)})",
+        ))
     elif mode == "new" and start.weekday() >= 5:
         weekend_only = (
             len(weeks) == 1 and 1 in weeks and bool(weeks[1]["days"])
@@ -178,6 +203,15 @@ def normalize_plan(plan: Any, defaults: Optional[dict] = None) -> tuple[dict, li
             errors.append(_error(None, None, "events", "events must be a list of race event objects"))
     if end and start and end >= start:
         spec["end_date"] = iso_date(end)
+        w1_mon = monday_of(start)
+        for w in spec["weeks"]:
+            w_mon = w1_mon + timedelta(weeks=w["week"] - 1)
+            if w_mon > end:
+                errors.append(_error(
+                    w["week"], None, None,
+                    f"week {w['week']} starts {iso_date(w_mon)}, after end_date {iso_date(end)} "
+                    "— remove it or pass a later end_date",
+                ))
     return spec, errors
 
 
@@ -186,12 +220,22 @@ def merge_weeks(base: dict, edit: dict) -> dict:
     weeks = {w["week"]: w for w in base.get("weeks") or []}
     weeks.update({w["week"]: w for w in edit.get("weeks") or []})
     merged = {**base, "title": edit.get("title") or base.get("title"), "weeks": [weeks[n] for n in sorted(weeks)]}
+    if "end_date" in edit:
+        merged["end_date"] = edit["end_date"]
+        new_end = parse_date(edit["end_date"])
+        base_start = parse_date(merged.get("start_date"))
+        if new_end and base_start:
+            w1_mon = monday_of(base_start)
+            merged["weeks"] = [
+                w for w in merged["weeks"]
+                if w1_mon + timedelta(weeks=w["week"] - 1) <= new_end
+            ]
     if "events" in edit:
         merged["events"] = edit["events"]
     return merged
 
 
-def _block_goal_for_plan(profile: Optional[dict], start: date, end: date) -> Optional[dict]:
+def block_goal_for_plan(profile: Optional[dict], start: date, end: date) -> Optional[dict]:
     """The active goal block whose race falls in `[start, end]`, if any."""
     in_window = [
         b for b in goal_list(profile)
@@ -216,7 +260,7 @@ def resolve_plan_events(
     start, _ = plan_window(spec)
     end = effective_plan_end(spec)
     cutoff = cutoff_date(spec, today)
-    block_goal = _block_goal_for_plan(profile, cutoff, end)
+    block_goal = block_goal_for_plan(profile, cutoff, end)
     block_race = race_day(block_goal) if block_goal else None
     block_iso = iso_date(block_race) if block_race else None
 
@@ -257,12 +301,12 @@ def plan_window(spec: dict) -> tuple[date, date]:
 
 
 def end_cutoff_date(spec: dict) -> Optional[date]:
-    """Optional last day when `spec['end_date']` falls mid-week inside the plan's final week."""
+    """Optional last day when `spec['end_date']` falls before the plan's final Sunday."""
     end = parse_date(spec.get("end_date"))
     if not end or not spec.get("start_date") or not spec.get("weeks"):
         return None
     last_mon = week_monday(spec, max(w["week"] for w in spec["weeks"]))
-    return end if last_mon <= end < last_mon + timedelta(days=6) else None
+    return end if end < last_mon + timedelta(days=6) else None
 
 
 def effective_plan_end(spec: dict) -> date:

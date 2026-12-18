@@ -124,8 +124,8 @@ def _parse_clause_for_date(
     if not raw:
         return []
 
-    # Race event creation/update: "event A RunningRoad 21.1k Amsterdam HM | goal=1:35:00 place=10 pr=true"
-    # Note: session-code "EVENT 16k @M Tilburg 10mi" carries "@<pace>" and no A/B/C priority -> stays a workout code.
+    # Race event creation/update: "event A RunningRoad 21.1k Autumn HM | goal=1:35:00 place=10 pr=true"
+    # Note: session-code "EVENT 16k @M Riverfront 10mi" carries "@<pace>" and no A/B/C priority -> stays a workout code.
     ev_m = re.match(r"^(?:tp_event|calendar_event|event)\s+(?P<body>.+)$", raw, re.IGNORECASE)
     if ev_m:
         body = ev_m.group("body").strip()

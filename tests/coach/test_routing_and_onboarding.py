@@ -37,7 +37,7 @@ def test_router_outcomes_profile_guards_and_sub_goal_result_preservation(runner)
     assert _route(FakeContext(state={AUTH_EMAIL_STATE_KEY: "jane@x.com"})) == profile_router.ROUTE_ONBOARDING
 
     # Missing TrainingPeaks credential -> TP_NOT_CONNECTED.
-    runner.connected_runners.remove("cyrille_visser")
+    runner.connected_runners.remove("alex_runner")
     assert _route(FakeContext(state={AUTH_EMAIL_STATE_KEY: EMAIL})) == profile_router.ROUTE_TP_NOT_CONNECTED
 
     # Profile creation guards: empty name and email takeover are rejected.
@@ -45,7 +45,7 @@ def test_router_outcomes_profile_guards_and_sub_goal_result_preservation(runner)
     assert asyncio.run(profile_creation.create_profile_step(no_name)) == profile_creation.PROFILE_NO_NAME
 
     conflict = FakeContext(state={
-        "temp_onboarding_data": {"firstname": "Cyrille", "lastname": "Visser", "email": "attacker@x.com"},
+        "temp_onboarding_data": {"firstname": "Alex", "lastname": "Runner", "email": "attacker@x.com"},
         "onboarding_answers": {"goal_type": "single", "training_goal": "Sub-20 5K", "timeline": "2027-06-01"},
     })
     assert asyncio.run(profile_creation.create_profile_step(conflict)) == profile_creation.PROFILE_EMAIL_CONFLICT
@@ -56,15 +56,15 @@ def test_router_outcomes_profile_guards_and_sub_goal_result_preservation(runner)
         answers={
             "goal_type": "plan",
             "north_star_goal": "Sub-3:15 Marathon",
-            "north_star_race_date": "2028-04-23",
+            "north_star_race_date": "2028-04-16",
             "sub_goals": [
                 {"goal": "Sub-43 10K", "start_date": "2027-02-15", "race_date": "2027-05-02"},
                 {"goal": "Sub-21 5K", "start_date": "2026-08-01", "race_date": "2026-10-20"},
             ],
         },
         temp_data={
-            "firstname": "Cyrille",
-            "lastname": "Visser",
+            "firstname": "Alex",
+            "lastname": "Runner",
             "sub_goals": [{"goal": "sub-21 5k", "race_date": "2026-10-20", "result": saved}],
         },
     )
@@ -78,15 +78,15 @@ def test_router_outcomes_profile_guards_and_sub_goal_result_preservation(runner)
 def test_re_onboarding_drops_legacy_key_events_and_router_uses_parallel_email_cache(runner, monkeypatch):
     from running_coach.integrations import firestore
 
-    runner.profiles["cyrille_visser"]["key_events"] = [
-        {"date": "2026-10-20", "type": "race", "summary": "Amsterdam 5K: finished in 20:45", "source": "workout_analysis"}
+    runner.profiles["alex_runner"]["key_events"] = [
+        {"date": "2026-10-20", "type": "race", "summary": "Autumn 5K: finished in 20:45", "source": "workout_analysis"}
     ]
     ctx = FakeContext(state={
-        "temp_onboarding_data": {"firstname": "Cyrille", "lastname": "Visser", "email": EMAIL},
+        "temp_onboarding_data": {"firstname": "Alex", "lastname": "Runner", "email": EMAIL},
         "onboarding_answers": {"goal_type": "single", "training_goal": "Sub-3:20 Marathon", "timeline": "2027-04-11"},
     })
     assert asyncio.run(profile_creation.create_profile_step(ctx)) == profile_creation.PROFILE_SAVED
-    stored = runner.profiles["cyrille_visser"]
+    stored = runner.profiles["alex_runner"]
     assert stored["training_goal"] == "Sub-3:20 Marathon" and "key_events" not in stored
 
     # Turn 1 resolves email via find_user_profile_by_email and caches email -> runner_id;
@@ -106,7 +106,7 @@ def test_re_onboarding_drops_legacy_key_events_and_router_uses_parallel_email_ca
     web_ctx1.state.pop("user_profile", None)
     assert _route(web_ctx1) == profile_router.ROUTE_COACHING and email_queries == 1
 
-    runner.profiles["cyrille_visser"]["training_goal"] = "Sub-3:15 Marathon"
+    runner.profiles["alex_runner"]["training_goal"] = "Sub-3:15 Marathon"
     web_ctx2 = FakeContext(state={AUTH_EMAIL_STATE_KEY: EMAIL})
     web_ctx2.state.pop("user_profile", None)
     assert _route(web_ctx2) == profile_router.ROUTE_COACHING and email_queries == 1  # point-read fast path, zero index queries
@@ -116,7 +116,7 @@ def test_re_onboarding_drops_legacy_key_events_and_router_uses_parallel_email_ca
 def test_onboarding_stores_training_times_and_drops_the_legacy_strength_text():
     answers = {"goal_type": "single", "training_goal": "Sub-3:20 Marathon", "timeline": "2027-04-11",
                "run_time_of_day": "morning", "strength_time_of_day": "evening"}
-    legacy = {"firstname": "Cyrille", "lastname": "Visser", "cross_training_strength": "2x cycling + 1x strength"}
+    legacy = {"firstname": "Alex", "lastname": "Runner", "cross_training_strength": "2x cycling + 1x strength"}
     merged = profile_creation.merge_profile_data(answers=answers, temp_data=legacy)
     assert (merged["run_time_of_day"], merged["strength_time_of_day"]) == ("morning", "evening")
     assert "cross_training_strength" not in merged
@@ -124,7 +124,7 @@ def test_onboarding_stores_training_times_and_drops_the_legacy_strength_text():
     # Re-onboarding for a new goal keeps (and normalises) the times already on the profile.
     again = profile_creation.merge_profile_data(
         answers={"goal_type": "single", "training_goal": "Sub-1:25 HM", "timeline": "2027-09-12"},
-        temp_data={"firstname": "Cyrille", "lastname": "Visser", "run_time_of_day": "Afternoon",
+        temp_data={"firstname": "Alex", "lastname": "Runner", "run_time_of_day": "Afternoon",
                    "strength_time_of_day": "pm"},
     )
     assert (again["run_time_of_day"], again["strength_time_of_day"]) == ("afternoon", "evening")

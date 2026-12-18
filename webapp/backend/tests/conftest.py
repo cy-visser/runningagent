@@ -23,8 +23,8 @@ from app.profiles import ConnectConflictError
 from app.settings import Settings
 from app.trainingpeaks import ValidatedTpAccount
 
-EMAIL = "cyrille@cyvisser.altostrat.com"
-AUDIENCE = "/projects/840839653849/locations/europe-west4/services/running-coach-web"
+EMAIL = "alex@example.com"
+AUDIENCE = "/projects/123456789012/locations/europe-west4/services/running-coach-web"
 
 
 class FakeProfileStore:
@@ -34,6 +34,8 @@ class FakeProfileStore:
         self.race_projections: dict[str, dict[str, Any]] = {}
         self.year_reviews: dict[tuple[str, int], dict[str, Any]] = {}
         self.year_review_indices: dict[str, dict[str, Any]] = {}
+        self.training_logs: dict[str, list[dict[str, Any]]] = {}
+        self.volume_histories: dict[str, dict[str, Any]] = {}
 
     async def find_by_email(self, email: str) -> Optional[tuple[str, dict[str, Any]]]:
         for rid, doc in self.users.items():
@@ -68,6 +70,23 @@ class FakeProfileStore:
             return None
         doc = self.year_review_indices.get(runner_id)
         return dict(doc) if doc else None
+
+    async def get_volume_history_cache(self, runner_id: Optional[str]) -> Optional[dict[str, Any]]:
+        if not runner_id:
+            return None
+        doc = self.volume_histories.get(runner_id)
+        return dict(doc) if doc else None
+
+    async def list_training_records(
+        self, runner_id: Optional[str], start_date: str, end_date: str
+    ) -> list[dict[str, Any]]:
+        if not runner_id:
+            return []
+        return [
+            dict(r)
+            for r in self.training_logs.get(runner_id, [])
+            if start_date <= str(r.get("date") or "")[:10] <= end_date
+        ]
 
     async def connect_trainingpeaks(self, email: str, account: ValidatedTpAccount) -> dict[str, Any]:
         by_email = await self.find_by_email(email)
@@ -166,7 +185,7 @@ def build_test_app():
         auth_mode="iap",
         iap_audience=AUDIENCE,
         dev_user_email=None,
-        project_id="firestore-cyvisser",
+        project_id="test-project",
         firestore_database="running-coach",
         tp_cookie_kms_key="projects/p/locations/europe-west4/keyRings/r/cryptoKeys/k",
         agent_runtime_resource="projects/1/locations/europe-west4/reasoningEngines/2",
@@ -187,10 +206,10 @@ def build_test_app():
     async def fake_tp_validate(cookie: str) -> ValidatedTpAccount:
         return ValidatedTpAccount(
             cookie=cookie,
-            firstname="Cyrille",
-            lastname="Visser",
-            runner_id="cyrille_visser",
-            tp_name="Cyrille Visser",
+            firstname="Alex",
+            lastname="Runner",
+            runner_id="alex_runner",
+            tp_name="Alex Runner",
             tp_user_id=1,
             tp_athlete_id=2,
         )

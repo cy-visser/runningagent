@@ -23,6 +23,7 @@ import type {
   QuickAction,
 } from "../shared/types";
 import { ChatFeed, type PlanApplying } from "./ChatFeed";
+export { BUILD_PLAN_ACTION } from "../features/plan_builder/BuildPlanDialog";
 
 /** Default audit horizon (in ISO weeks) when a goal block is not yet planned in TrainingPeaks. */
 export const AUDIT_MAX_WEEKS = 4;
@@ -32,7 +33,7 @@ export const AUDIT_PLANNED_BLOCK_MAX_WEEKS = 24;
 export interface AuditAction {
   title: string;
   subtitle: string;
-  /** Shown as the runner's message in the feed. */
+  /** Sent as the turn's message to the agent (hidden from the chat feed). */
   prompt: string;
   /** Structured action: the agent runs the audit with these dates, no LLM routing. */
   action: QuickAction;
@@ -125,14 +126,8 @@ export function auditPlanAction(
   };
 }
 
-export const BUILD_PLAN_SUBTITLE = "Build a new periodized training plan with your coach";
-export const ALL_GOALS_PLANNED_SUBTITLE = "All goals are planned";
-/**
- * Build Plan card: the agent reads the next unplanned goal's plan context in code (plan-builder:intake) and the coach
- * proposes the block; the plan itself is only built once the runner agrees in the conversation.
- */
-export const BUILD_PLAN_PROMPT = "I'd like to build a new training plan";
-export const BUILD_PLAN_ACTION: QuickAction = { skill: "plan-builder:intake" };
+export const BUILD_PLAN_SUBTITLE = "Create, update, or remove a periodized training plan";
+export const ALL_GOALS_PLANNED_SUBTITLE = "All goals planned · custom block, update, or delete";
 
 export function racePredictorSubtitle(summary: ProfileSummary | null | undefined): string {
   const goal = summary?.active_goal?.trim();
@@ -149,9 +144,15 @@ interface DashboardProps {
   me: MeResponse;
   messages: ChatMessage[];
   streaming: boolean;
-  onSendPrompt: (prompt: string, newConversation?: boolean, action?: QuickAction) => void;
+  onSendPrompt: (
+    prompt: string,
+    newConversation?: boolean,
+    action?: QuickAction,
+    options?: { hideUserMessage?: boolean },
+  ) => void;
   onViewProfile: () => void;
   onOpenRacePredictor?: () => void;
+  onOpenBuildPlan?: () => void;
   onOpenTrainingPeaks: () => void;
   appliedStagedIds?: ReadonlySet<string>;
   applyingStagedId?: string | null;
@@ -172,6 +173,7 @@ export function Dashboard({
   onSendPrompt,
   onViewProfile,
   onOpenRacePredictor,
+  onOpenBuildPlan,
   onOpenTrainingPeaks,
   appliedStagedIds,
   applyingStagedId,
@@ -193,7 +195,7 @@ export function Dashboard({
   const canSend = me.tp.connected && !streaming;
   const startNewConversation = (prompt: string, action?: QuickAction) => {
     setInput("");
-    onSendPrompt(prompt, true, action);
+    onSendPrompt(prompt, true, action, { hideUserMessage: true });
   };
   const audit = auditPlanAction(me.summary);
   const allGoalsPlanned = me.summary?.all_goals_planned === true;
@@ -518,11 +520,11 @@ export function Dashboard({
               <ArrowRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-orange-600 shrink-0 mt-1" />
             </button>
 
-            {/* 6. Build Plan (next unplanned goal; the block is defined in conversation before anything is built) */}
+            {/* 6. Build Plan (opens chooser: next unplanned goal or custom block) */}
             <button
               type="button"
-              disabled={!canSend || allGoalsPlanned}
-              onClick={() => startNewConversation(BUILD_PLAN_PROMPT, BUILD_PLAN_ACTION)}
+              disabled={!canSend}
+              onClick={() => onOpenBuildPlan?.()}
               className="group flex items-start justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-card shadow-card-hover hover:border-amber-300 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer"
             >
               <div className="flex items-start gap-3.5">

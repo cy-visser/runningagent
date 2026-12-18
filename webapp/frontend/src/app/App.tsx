@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
+import { BuildPlanDialog } from "../features/plan_builder/BuildPlanDialog";
 import { ConnectTrainingPeaksDialog } from "../features/profile/ConnectTrainingPeaksDialog";
-import { BUILD_PLAN_ACTION, BUILD_PLAN_PROMPT, Dashboard } from "./Dashboard";
+import { Dashboard } from "./Dashboard";
 import { ProfilePanel } from "../features/profile/ProfilePanel";
 import { RacePredictorPanel } from "../features/race_predictor/RacePredictorPanel";
 import { YearReviewModal } from "../features/year_review/YearReviewModal";
@@ -41,6 +42,7 @@ export function App() {
   );
   const [racePredictorOpen, setRacePredictorOpen] = useState(false);
   const [yearReviewOpen, setYearReviewOpen] = useState(false);
+  const [buildPlanOpen, setBuildPlanOpen] = useState(false);
   const [tpDialogOpen, setTpDialogOpen] = useState(false);
   const [appliedStagedIds, setAppliedStagedIds] = useState<ReadonlySet<string>>(new Set());
   const [applyingStagedId, setApplyingStagedId] = useState<string | null>(null);
@@ -54,6 +56,7 @@ export function App() {
   messagesRef.current = messages;
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
+  const msgSeqRef = useRef(0);
 
   useEffect(() => {
     onSessionExpired(() => {
@@ -112,12 +115,14 @@ export function App() {
    * Sends one turn and resolves `true` when its stream finished without an error.
    * `silent` (plan apply loop): no user bubble, and an assistant bubble only once reply text
    * (or an error) arrives, so intermediate weeks leave the feed untouched.
+   * `hideUserMessage` (button-triggered prompts): still sends `prompt` to `/api/chat` and opens
+   * the streaming assistant bubble immediately, but omits the user bubble from the feed.
    */
   const handleSendPrompt = async (
     prompt: string,
     newConversation = false,
     action?: QuickAction,
-    { silent = false }: { silent?: boolean } = {},
+    { silent = false, hideUserMessage = false }: { silent?: boolean; hideUserMessage?: boolean } = {},
   ): Promise<boolean> => {
     if ((streaming && !silent) || !me) return false;
     const idle =
@@ -133,8 +138,9 @@ export function App() {
       setSessionId(null);
     }
     const stamp = Date.now();
-    const userMsgId = `u-${stamp}`;
-    const assistantMsgId = `a-${stamp + 1}`;
+    const seq = ++msgSeqRef.current;
+    const userMsgId = `u-${stamp}-${seq}`;
+    const assistantMsgId = `a-${stamp}-${seq}`;
     let failed = false;
 
     /** Updates the turn's assistant bubble; in silent mode it is created only when `create` is set. */
@@ -154,12 +160,16 @@ export function App() {
     if (!silent) {
       setMessages((prev) => [
         ...(startFresh ? [] : prev),
-        {
-          id: userMsgId,
-          role: "user",
-          text: prompt,
-          kind: "chat",
-        },
+        ...(hideUserMessage
+          ? []
+          : [
+              {
+                id: userMsgId,
+                role: "user" as const,
+                text: prompt,
+                kind: "chat" as const,
+              },
+            ]),
         {
           id: assistantMsgId,
           role: "assistant",
@@ -265,22 +275,24 @@ export function App() {
   const handleApplyStaged = (stagedId: string) => {
     if (streaming) return;
     setApplyingStagedId(stagedId);
-    void handleSendPrompt("Update TrainingPeaks", false, {
-      skill: "workout-creator",
-      staged_id: stagedId,
-    });
+    void handleSendPrompt(
+      "Update TrainingPeaks",
+      false,
+      { skill: "workout-creator", staged_id: stagedId },
+      { hideUserMessage: true },
+    );
   };
 
   /**
-   * "Apply to TrainingPeaks" / "Resume" on a staged plan: one visible user bubble, then one silent
-   * `plan-builder:apply` turn per week not yet applied, in order. Stops on a stream error or a failed
-   * week (the card then offers Resume, which re-runs this loop for the remaining weeks).
+   * "Apply to TrainingPeaks" / "Delete from TrainingPeaks" / "Resume" on a staged plan: runs one
+   * silent `plan-builder:apply` turn per week not yet applied, in order, with no user bubble (the
+   * card itself shows live progress). Stops on a stream error or a failed week (the card then
+   * offers Resume, which re-runs this loop for the remaining weeks).
    */
   const handleApplyPlan = async (stagedId: string) => {
     if (streaming || planApplying) return;
     const plan = [...messagesRef.current].reverse().find((m) => m.plan?.staged_id === stagedId)?.plan;
     if (!plan) return;
-    const resume = Boolean(planAppliedRef.current[stagedId] || planFailedIds.has(stagedId));
     const doneWeeks = new Set(planAppliedRef.current[stagedId]?.weeks_done ?? []);
     const remaining = plan.weeks.map((w) => w.week).filter((w) => !doneWeeks.has(w));
     if (remaining.length === 0) return;
@@ -290,15 +302,6 @@ export function App() {
       next.delete(stagedId);
       return next;
     });
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `u-${Date.now()}`,
-        role: "user",
-        text: resume ? "Resume applying plan to TrainingPeaks" : "Apply plan to TrainingPeaks",
-        kind: "chat",
-      },
-    ]);
 
     let stopped = false;
     for (const week of remaining) {
@@ -320,6 +323,14 @@ export function App() {
       setPlanFailedIds((prev) => new Set(prev).add(stagedId));
     }
     setPlanApplying(null);
+    if (planAppliedRef.current[stagedId]?.done) {
+      try {
+        const refreshed = await fetchMe();
+        setMe(refreshed);
+      } catch {
+        // Non-fatal: the next page load refreshes the goal summary.
+      }
+    }
   };
 
   const handleHome = () => {
@@ -327,6 +338,7 @@ export function App() {
     setProfileDrawerOpen(false);
     setRacePredictorOpen(false);
     setYearReviewOpen(false);
+    setBuildPlanOpen(false);
     setTpDialogOpen(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
     document.getElementById("coaching-hub")?.focus({ preventScroll: true });
@@ -407,21 +419,27 @@ export function App() {
         onOpenYearReview={() => {
           setProfileDrawerOpen(false);
           setRacePredictorOpen(false);
+          setBuildPlanOpen(false);
           setYearReviewOpen(true);
         }}
         onViewProfile={() => {
           setRacePredictorOpen(false);
           setYearReviewOpen(false);
+          setBuildPlanOpen(false);
           setProfileDrawerMode("view");
           setProfileDrawerOpen(true);
         }}
         onEditProfile={() => {
           setRacePredictorOpen(false);
           setYearReviewOpen(false);
+          setBuildPlanOpen(false);
           setProfileDrawerMode("edit");
           setProfileDrawerOpen(true);
         }}
-        onOpenTrainingPeaks={() => setTpDialogOpen(true)}
+        onOpenTrainingPeaks={() => {
+          setBuildPlanOpen(false);
+          setTpDialogOpen(true);
+        }}
       />
 
       <Dashboard
@@ -447,7 +465,16 @@ export function App() {
         onOpenRacePredictor={() => {
           setProfileDrawerOpen(false);
           setYearReviewOpen(false);
+          setBuildPlanOpen(false);
           setRacePredictorOpen(true);
+        }}
+        onOpenBuildPlan={() => {
+          if (me.tp.connected && !busy) {
+            setProfileDrawerOpen(false);
+            setRacePredictorOpen(false);
+            setYearReviewOpen(false);
+            setBuildPlanOpen(true);
+          }
         }}
         onOpenTrainingPeaks={() => setTpDialogOpen(true)}
       />
@@ -464,7 +491,7 @@ export function App() {
           setYearReviewOpen(false);
           if (me.tp.connected && !busy) {
             setDraft("");
-            void handleSendPrompt(prompt, true);
+            void handleSendPrompt(prompt, true, undefined, { hideUserMessage: true });
           }
         }}
       />
@@ -479,16 +506,12 @@ export function App() {
         }}
         onBuildPlan={() => {
           setRacePredictorOpen(false);
-          const noActiveGoal =
-            me.summary?.goal_type === "none" || !me.summary?.active_goal;
-          if (noActiveGoal) {
-            setProfileDrawerMode("edit");
-            setProfileDrawerOpen(true);
+          if (!me.tp.connected) {
+            setTpDialogOpen(true);
             return;
           }
-          if (me.tp.connected && !busy) {
-            setDraft("");
-            void handleSendPrompt(BUILD_PLAN_PROMPT, true, BUILD_PLAN_ACTION);
+          if (!busy) {
+            setBuildPlanOpen(true);
           }
         }}
         onOpenTrainingPeaks={() => {
@@ -508,6 +531,19 @@ export function App() {
           setTpDialogOpen(true);
         }}
         onProfileUpdated={handleProfileUpdated}
+      />
+
+      <BuildPlanDialog
+        open={buildPlanOpen}
+        summary={me.summary}
+        onClose={() => setBuildPlanOpen(false)}
+        onStart={(prompt, action) => {
+          setBuildPlanOpen(false);
+          if (me.tp.connected && !busy) {
+            setDraft("");
+            void handleSendPrompt(prompt, true, action, { hideUserMessage: true });
+          }
+        }}
       />
 
       <ConnectTrainingPeaksDialog

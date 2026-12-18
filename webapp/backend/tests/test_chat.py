@@ -170,7 +170,7 @@ def test_event_translator_and_connect_onboarding_chat_sse_flow():
             "/api/profile",
             headers=headers,
             json={
-                "location": "Utrecht",
+                "location": "Boulder, CO",
                 "goal_type": "single",
                 "training_goal": "Sub-3:30 Marathon",
                 "timeline": "2027-04-11",
@@ -395,7 +395,7 @@ def test_agent_runtime_client_collapses_multiline_http_500_body_onto_single_line
         auth_mode="iap",
         iap_audience=AUDIENCE,
         dev_user_email=None,
-        project_id="firestore-cyvisser",
+        project_id="test-project",
         firestore_database="running-coach",
         tp_cookie_kms_key="projects/p/locations/europe-west4/keyRings/r/cryptoKeys/k",
         agent_runtime_resource=None,

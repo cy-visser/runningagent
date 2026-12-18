@@ -13,26 +13,26 @@ HEADERS = {"X-Goog-IAP-JWT-Assertion": "valid-jwt"}
 
 def _plan_user() -> dict:
     return {
-        "firstname": "Cyrille",
-        "lastname": "Visser",
+        "firstname": "Alex",
+        "lastname": "Runner",
         "email": EMAIL,
         "goal_type": "plan",
         "north_star": {
             "goal": "Sub-3:15 Marathon",
-            "race_name": "London Marathon 2028",
-            "race_date": "2028-04-23",
+            "race_name": "Spring City Marathon 2028",
+            "race_date": "2028-04-16",
         },
         "sub_goals": [
             {
                 "goal": "Sub-21 5K",
-                "race_name": "Amsterdam 5K",
+                "race_name": "Autumn 5K",
                 "start_date": "2025-08-01",
                 "race_date": "2025-10-20",
                 "result": {"time": "20:45", "time_s": 1245},
             },
             {
                 "goal": "Sub-43 10K",
-                "race_name": "Schoorl 10K",
+                "race_name": "Winter 10K",
                 "start_date": "2026-11-16",
                 "race_date": "2027-02-14",
                 "result": None,
@@ -67,7 +67,7 @@ def _sample_cache_doc(
         "active_goal": {
             "kind": "sub_goal",
             "training_goal": "Sub-43 10K",
-            "race_name": "Schoorl 10K",
+            "race_name": "Winter 10K",
             "race_date": "2027-02-14",
             "start_date": "2026-11-16",
             "goal_label": "10K",
@@ -80,8 +80,8 @@ def _sample_cache_doc(
         "north_star": {
             "training_goal": "Sub-3:15 Marathon",
             "goal_label": "Marathon",
-            "race_name": "London Marathon 2028",
-            "race_date": "2028-04-23",
+            "race_name": "Spring City Marathon 2028",
+            "race_date": "2028-04-16",
             "target_s": 11700,
         },
         "window_weeks": 6,
@@ -124,9 +124,9 @@ def _sample_cache_doc(
 
 def test_race_predictor_returns_cached_subgoal_projection_without_calling_agent():
     app, store, agent = build_test_app()
-    store.users["cyrille_visser"] = _plan_user()
-    store.creds["cyrille_visser"] = {"tp_name": "Cyrille Visser", "updated_at": "2026-11-15T08:00:00Z"}
-    store.race_projections["cyrille_visser"] = _sample_cache_doc()
+    store.users["alex_runner"] = _plan_user()
+    store.creds["alex_runner"] = {"tp_name": "Alex Runner", "updated_at": "2026-11-15T08:00:00Z"}
+    store.race_projections["alex_runner"] = _sample_cache_doc()
 
     client = TestClient(app)
     res = client.get("/api/race-predictor", headers=HEADERS)
@@ -144,9 +144,9 @@ def test_race_predictor_returns_cached_subgoal_projection_without_calling_agent(
 
 def test_race_predictor_returns_doc_payload_when_building_evidence():
     app, store, agent = build_test_app()
-    store.users["cyrille_visser"] = _plan_user()
-    store.creds["cyrille_visser"] = {"tp_name": "Cyrille Visser", "updated_at": "2026-11-15T08:00:00Z"}
-    store.race_projections["cyrille_visser"] = _sample_cache_doc(status="insufficient_data")
+    store.users["alex_runner"] = _plan_user()
+    store.creds["alex_runner"] = {"tp_name": "Alex Runner", "updated_at": "2026-11-15T08:00:00Z"}
+    store.race_projections["alex_runner"] = _sample_cache_doc(status="insufficient_data")
 
     client = TestClient(app)
     res = client.get("/api/race-predictor", headers=HEADERS)
@@ -160,11 +160,11 @@ def test_race_predictor_returns_doc_payload_when_building_evidence():
 
 def test_race_predictor_cold_cache_and_manual_refresh_invoke_ephemeral_quick_action():
     app, store, agent = build_test_app()
-    store.users["cyrille_visser"] = _plan_user()
-    store.creds["cyrille_visser"] = {"tp_name": "Cyrille Visser", "updated_at": "2026-11-15T08:00:00Z"}
+    store.users["alex_runner"] = _plan_user()
+    store.creds["alex_runner"] = {"tp_name": "Alex Runner", "updated_at": "2026-11-15T08:00:00Z"}
 
     def populate_cache(_call: dict) -> None:
-        store.race_projections["cyrille_visser"] = _sample_cache_doc(trigger="manual_refresh")
+        store.race_projections["alex_runner"] = _sample_cache_doc(trigger="manual_refresh")
 
     agent.on_ephemeral_action = populate_cache
     client = TestClient(app)
@@ -191,7 +191,7 @@ def test_race_predictor_cold_cache_and_manual_refresh_invoke_ephemeral_quick_act
     assert len(agent.ephemeral_calls) == 2
 
     # Legacy v2 doc triggers transparent refresh
-    store.race_projections["cyrille_visser"] = _sample_cache_doc(version=2)
+    store.race_projections["alex_runner"] = _sample_cache_doc(version=2)
     upgraded = client.get("/api/race-predictor", headers=HEADERS)
     assert upgraded.status_code == 200
     assert upgraded.json()["cached"] is False
@@ -199,7 +199,7 @@ def test_race_predictor_cold_cache_and_manual_refresh_invoke_ephemeral_quick_act
 
     # Previous-day cache triggers refresh when TrainingPeaks is connected
     yesterday = (date.today() - timedelta(days=1)).isoformat()
-    store.race_projections["cyrille_visser"] = _sample_cache_doc(as_of_date=yesterday)
+    store.race_projections["alex_runner"] = _sample_cache_doc(as_of_date=yesterday)
     rolled = client.get("/api/race-predictor", headers=HEADERS)
     assert rolled.status_code == 200
     assert rolled.json()["cached"] is False
@@ -208,13 +208,13 @@ def test_race_predictor_cold_cache_and_manual_refresh_invoke_ephemeral_quick_act
 
 def test_race_predictor_no_goal_past_race_and_non_race_goal_states():
     app, store, agent = build_test_app()
-    store.creds["cyrille_visser"] = {"tp_name": "Cyrille Visser", "updated_at": "2026-11-15T08:00:00Z"}
+    store.creds["alex_runner"] = {"tp_name": "Alex Runner", "updated_at": "2026-11-15T08:00:00Z"}
     client = TestClient(app)
 
     # 1. Explicit goal_type="none"
-    store.users["cyrille_visser"] = {
-        "firstname": "Cyrille",
-        "lastname": "Visser",
+    store.users["alex_runner"] = {
+        "firstname": "Alex",
+        "lastname": "Runner",
         "email": EMAIL,
         "goal_type": "none",
     }
@@ -224,9 +224,9 @@ def test_race_predictor_no_goal_past_race_and_non_race_goal_states():
     assert res_none.json()["reason"] == "no_goal"
 
     # 2. Past final race date
-    store.users["cyrille_visser"] = {
-        "firstname": "Cyrille",
-        "lastname": "Visser",
+    store.users["alex_runner"] = {
+        "firstname": "Alex",
+        "lastname": "Runner",
         "email": EMAIL,
         "goal_type": "single",
         "training_goal": "Sub-3:30 Marathon",
@@ -238,9 +238,9 @@ def test_race_predictor_no_goal_past_race_and_non_race_goal_states():
     assert res_past.json()["reason"] == "race_passed"
 
     # 3. Non-distance fitness goal
-    store.users["cyrille_visser"] = {
-        "firstname": "Cyrille",
-        "lastname": "Visser",
+    store.users["alex_runner"] = {
+        "firstname": "Alex",
+        "lastname": "Runner",
         "email": EMAIL,
         "goal_type": "single",
         "training_goal": "Run injury-free 4x per week",
@@ -255,9 +255,9 @@ def test_race_predictor_no_goal_past_race_and_non_race_goal_states():
 
 def test_put_profile_goal_change_invalidates_projection_cache_and_supports_no_goal_mode():
     app, store, _ = build_test_app()
-    store.users["cyrille_visser"] = _plan_user()
-    store.creds["cyrille_visser"] = {"tp_name": "Cyrille Visser", "updated_at": "2026-11-15T08:00:00Z"}
-    store.race_projections["cyrille_visser"] = _sample_cache_doc()
+    store.users["alex_runner"] = _plan_user()
+    store.creds["alex_runner"] = {"tp_name": "Alex Runner", "updated_at": "2026-11-15T08:00:00Z"}
+    store.race_projections["alex_runner"] = _sample_cache_doc()
 
     client = TestClient(app)
 
@@ -267,22 +267,22 @@ def test_put_profile_goal_change_invalidates_projection_cache_and_supports_no_go
         headers=HEADERS,
         json={
             "goal_type": "plan",
-            "north_star": {"goal": "Sub-3:15 Marathon", "race_name": "London Marathon 2028", "race_date": "2028-04-23"},
+            "north_star": {"goal": "Sub-3:15 Marathon", "race_name": "Spring City Marathon 2028", "race_date": "2028-04-16"},
             "sub_goals": [
-                {"goal": "Sub-21 5K", "race_name": "Amsterdam 5K", "start_date": "2025-08-01", "race_date": "2025-10-20"},
-                {"goal": "Sub-43 10K", "race_name": "Schoorl 10K", "start_date": "2026-11-16", "race_date": "2027-02-14", "planned": True},
+                {"goal": "Sub-21 5K", "race_name": "Autumn 5K", "start_date": "2025-08-01", "race_date": "2025-10-20"},
+                {"goal": "Sub-43 10K", "race_name": "Winter 10K", "start_date": "2026-11-16", "race_date": "2027-02-14", "planned": True},
             ],
             "injuries": "Mild calf tightness",
         },
     )
     assert keep_res.status_code == 200
-    assert "cyrille_visser" in store.race_projections
+    assert "alex_runner" in store.race_projections
 
     # Switching to "No Goal" ("goal_type": "none") keeps profile_state == "ready" and clears cached projection
     clear_res = client.put(
         "/api/profile",
         headers=HEADERS,
-        json={"goal_type": "none", "location": "Amsterdam"},
+        json={"goal_type": "none", "location": "Portland, OR"},
     )
     assert clear_res.status_code == 200
     clear_body = clear_res.json()
@@ -291,7 +291,7 @@ def test_put_profile_goal_change_invalidates_projection_cache_and_supports_no_go
     assert "north_star" not in clear_body["profile"]
     assert "sub_goals" not in clear_body["profile"]
     assert clear_body["profile"].get("training_goal") is None
-    assert "cyrille_visser" not in store.race_projections
+    assert "alex_runner" not in store.race_projections
 
 
 def test_agent_runtime_client_deletes_ephemeral_session_even_on_stream_error():
@@ -318,7 +318,7 @@ def test_agent_runtime_client_deletes_ephemeral_session_even_on_stream_error():
         auth_mode="dev",
         iap_audience=None,
         dev_user_email=EMAIL,
-        project_id="firestore-cyvisser",
+        project_id="test-project",
         firestore_database="running-coach",
         tp_cookie_kms_key=None,
         agent_runtime_resource=None,

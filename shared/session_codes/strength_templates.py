@@ -113,8 +113,9 @@ def phase_key(phase: Optional[str]) -> str:
     """The template phase of a free-text week phase ('Build 2', 'down week', 'race week', ...)."""
     text = str(phase or "").lower()
     for words, key in (
-        (("taper", "race"), "taper"),
-        (("recover", "down", "deload", "easy week"), "recovery"),
+        (("taper",), "taper"),
+        (("post-race", "post race", "recover", "down", "deload", "easy week"), "recovery"),
+        (("race",), "taper"),
         (("peak", "specific", "sharpen"), "peak"),
         (("build",), "build"),
     ):

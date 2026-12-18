@@ -20,6 +20,7 @@ from ....shared.sports import BIKE_SPORTS, NON_TRAINING_SPORTS, RUN_SPORTS, STRE
 from ....shared.units import as_float
 from ....shared.workout_status import is_workout_completed
 from ....shared.workout_upsert import ACTION_CREATE, ACTION_DELETE, ACTION_UPDATE, KIND_EVENT, KIND_WORKOUT
+from .plan_expand import MODE_DELETE
 
 ACTION_KEEP = "keep"
 DAY_LABELS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -166,7 +167,7 @@ def diff_week(week: dict, workouts: list[dict], mode: str) -> list[dict]:
             for session, workout in pairs:
                 changes.append(_row(session, ACTION_KEEP if is_same(session, workout) else ACTION_UPDATE, workout))
             changes.extend(_row(s, ACTION_CREATE) for s in new)
-            removable = (sport in MANAGED_SPORTS and (mode == "overhaul" or day in rest)) or (
+            removable = (sport in MANAGED_SPORTS and (mode in ("overhaul", MODE_DELETE) or day in rest)) or (
                 sport in x_sports and mode == "overhaul")
             if removable:
                 changes.extend(_delete_row(w, day, DAY_LABELS[parse_date(day).weekday()]) for w in unmatched)
@@ -225,6 +226,17 @@ def write_event_change(ev_row: dict) -> Optional[dict]:
     """The shared.workout_upsert change of a diffed TP Calendar Event (None for keep)."""
     if ev_row.get("action") == ACTION_KEEP:
         return None
+    if ev_row.get("action") == ACTION_DELETE:
+        if not ev_row.get("event_id"):
+            return None
+        return {
+            "kind": KIND_EVENT,
+            "action": ACTION_DELETE,
+            "event_id": str(ev_row["event_id"]),
+            "date": ev_row["date"],
+            "name": ev_row["name"],
+            "title": ev_row["name"],
+        }
     return {
         "kind": KIND_EVENT,
         "action": ev_row["action"],

@@ -24,6 +24,63 @@ export interface NorthStarSummary {
   race_date?: string | null;
 }
 
+export interface NextUnplannedGoalSummary {
+  goal?: string | null;
+  race_name?: string | null;
+  kind?: "single" | "sub_goal" | "north_star" | null;
+  window_start: string;
+  window_end: string;
+}
+
+export interface PlannedGoalSummary {
+  goal?: string | null;
+  race_name?: string | null;
+  kind?: "single" | "sub_goal" | "north_star" | null;
+  block_start?: string | null;
+  window_start: string;
+  window_end: string;
+  is_active: boolean;
+}
+
+export type Weekday = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
+export type QualitySpacing = 1 | 2 | 3 | null;
+export type PlanDefaultsSource = "training_log" | "volume_history" | "none";
+
+export interface PlanHistoryDefaults {
+  source: PlanDefaultsSource;
+  window_start: string;
+  window_end: string;
+  active_weeks: number;
+  run_days: Weekday[];
+  long_run_day: Weekday | null;
+  long_run_day_weeks: number;
+  quality_days: Weekday[];
+  quality_weeks: number;
+  quality_spacing_days: QualitySpacing;
+  quality_spacing_samples: number;
+  strength_per_week: number;
+  strength_avg: number | null;
+  bike_per_week: number;
+  bike_avg: number | null;
+  peak_week_km: number | null;
+  strength_time_of_day: "morning" | "afternoon" | "evening" | null;
+}
+
+export interface GoalTargetDefault {
+  goal: string | null;
+  race_name: string | null;
+  race_date: string;
+  distance_label: string | null;
+  target_time: string | null;
+  pr_time: string | null;
+  suggested_pr: boolean | null;
+}
+
+export interface PlanBuilderDefaultsResponse {
+  history: PlanHistoryDefaults;
+  goal_targets: GoalTargetDefault[];
+}
+
 export type GoalMode = "single" | "plan" | "none";
 
 export interface ProfileSummary {
@@ -41,7 +98,11 @@ export interface ProfileSummary {
   active_date?: string | null;
   weeks_remaining?: number | null;
   north_star?: NorthStarSummary | null;
-  /** At least one upcoming goal and every upcoming goal is planned (Build Plan has nothing to do). */
+  /** First upcoming unplanned goal with its computed Build Plan window, or null when none. */
+  next_unplanned_goal?: NextUnplannedGoalSummary | null;
+  /** Upcoming planned goal blocks (race order) available for Update / Delete in Build Plan. */
+  planned_goals?: PlannedGoalSummary[];
+  /** At least one upcoming goal and every upcoming goal is planned (Build Plan defaults to a custom block). */
   all_goals_planned?: boolean;
 }
 
@@ -506,6 +567,7 @@ export interface WorkoutReadiness {
   date?: string | null;
   direction?: "up" | "down" | "flat" | null;
   tone?: "emerald" | "amber" | "rose" | "slate";
+  note?: string | null;
 }
 
 export interface WorkoutRunningDynamics {
@@ -570,7 +632,8 @@ export type QuickAction =
   | { skill: "plan-audit"; start_date?: string; end_date?: string }
   | { skill: "workout-analysis"; date_str?: string; sport?: "run" | "bike" }
   | { skill: "workout-creator"; staged_id: string }
-  | { skill: "plan-builder:intake" }
+  | { skill: "plan-builder:intake"; start_date?: string; end_date?: string; mode?: "new" | "overhaul" }
+  | { skill: "plan-builder:delete"; start_date: string; end_date: string; delete_events?: boolean }
   | { skill: "plan-builder:apply"; staged_id: string; week: number };
 
 /** One proposed workout / note / race-event change staged by the coach (mirrors `helpers/staged_changes.py`). */
@@ -692,12 +755,14 @@ export interface StagedTrainingPlan {
   version: number;
   staged_id: string;
   title: string;
-  mode?: "new" | "overhaul" | string;
+  mode?: "new" | "overhaul" | "delete" | string;
   start_date: string;
   end_date: string;
   totals: PlanWeekCounts & { weeks: number; sessions: number; events?: number };
   weeks: PlanWeek[];
   events?: PlanEventRow[];
+  /** Goal labels marked `planned=false` once a `mode="delete"` plan finishes deleting. */
+  unmarks_goals?: string[];
 }
 
 /** Progress of the week-by-week apply (state `applied_training_plan`, updated after every week). */
@@ -708,6 +773,7 @@ export interface AppliedTrainingPlan {
   created: number;
   updated: number;
   deleted: number;
+  deleted_events?: number;
   failed: number;
   failed_weeks: number[];
   done: boolean;

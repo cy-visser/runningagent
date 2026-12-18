@@ -1,6 +1,7 @@
 """Single source of truth for sport sets and workout-title classification."""
 
 import re
+from typing import Any, Iterable, Optional
 
 RUN_SPORTS = {"run", "running", "trail run", "treadmill"}
 BIKE_SPORTS = {"bike", "cycling", "mtnbike", "gravel", "virtualride"}
@@ -43,6 +44,35 @@ def is_race_title(title: str) -> bool:
     if RACE_RE.search(title):
         return True
     return bool(_MARATHON_RACE_RE.search(title)) and not _NOT_MARATHON_RACE_RE.search(title)
+
+
+# A structured step targeting at least this % of threshold (pace or HR) for >= 60 s makes the run quality.
+QUALITY_TARGET_PCT = 87.0
+QUALITY_MIN_STEP_S = 60.0
+
+
+def _to_float(value: Any) -> Optional[float]:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def has_quality_interval(intervals: Optional[Iterable[Any]]) -> bool:
+    """True when any structured work step lasts >= 60 s at >= 87% of threshold (pace or HR)."""
+    for item in intervals or ():
+        if not isinstance(item, dict):
+            continue
+        dur = _to_float(item.get("duration_s"))
+        target = item.get("target")
+        if dur is None or dur < QUALITY_MIN_STEP_S or not isinstance(target, dict):
+            continue
+        lo, hi = _to_float(target.get("lo")), _to_float(target.get("hi"))
+        if lo is not None and hi is not None and (lo + hi) / 2.0 >= QUALITY_TARGET_PCT:
+            return True
+    return False
 
 
 def is_quality_title(title: str) -> bool:

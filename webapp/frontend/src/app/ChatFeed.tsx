@@ -50,21 +50,24 @@ export function ChatFeed({
   onApplyPlan,
 }: ChatFeedProps) {
   const latestTurnRef = useRef<HTMLDivElement | null>(null);
-  const mountedCountRef = useRef<number | null>(null);
+  const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+  const seenLastIdRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
-    if (mountedCountRef.current === null) {
-      mountedCountRef.current = messages.length;
+    if (seenLastIdRef.current === undefined) {
+      seenLastIdRef.current = lastMessageId;
       return;
     }
-    if (messages.length > mountedCountRef.current) {
-      mountedCountRef.current = messages.length;
-      latestTurnRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
+    if (lastMessageId !== seenLastIdRef.current) {
+      seenLastIdRef.current = lastMessageId;
+      if (lastMessageId !== null) {
+        latestTurnRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
     }
-  }, [messages.length]);
+  }, [lastMessageId]);
 
   if (messages.length === 0) {
     return null;
@@ -105,7 +108,7 @@ export function ChatFeed({
               ref={isLast ? latestTurnRef : undefined}
               className="flex justify-end scroll-mt-20"
             >
-              <div className="max-w-2xl rounded-2xl rounded-br-sm bg-slate-900 px-4 py-3 text-base font-medium text-white shadow-xs">
+              <div className="max-w-2xl whitespace-pre-line rounded-2xl rounded-br-sm bg-slate-900 px-4 py-3 text-base font-medium text-white shadow-xs">
                 {msg.text}
               </div>
             </div>

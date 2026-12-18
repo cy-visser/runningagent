@@ -17,10 +17,7 @@ from running_coach.coach.coaching.model_callbacks import (
     inject_active_skill_protocol,
     strip_stale_thoughts,
 )
-from running_coach.coach.coaching.quick_actions import (
-    PLAN_INTAKE_STATE_KEY,
-    SYNTHETIC_THOUGHT_SIGNATURE,
-)
+from running_coach.coach.coaching.quick_actions import SYNTHETIC_THOUGHT_SIGNATURE
 from running_coach.integrations.session_service import CoachFirestoreSessionService
 from running_coach.integrations.trainingpeaks import credentials
 
@@ -211,15 +208,40 @@ def test_inject_active_skill_protocol_attaches_transiently_only_when_needed():
     inject_active_skill_protocol(SimpleNamespace(state={"workout_report_data": {"sport_family": "run"}}), multi_req)
     assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in multi_req.contents for p in c.parts or [])
 
-    intake_req = LlmRequest(contents=[
-        _user("Build a plan"),
+    # Goal, custom, overhaul, and 52w-capped PLAN CONTEXT all attach `plan-builder` directly on Turn 1.
+    for ctx_body in (
+        "PLAN CONTEXT (new): 2026-11-30 → 2027-02-21",
+        "PLAN CONTEXT (new): 2027-06-14 → 2027-07-20 · 6 weeks\n\n"
+        "Target block: Custom block (no goal race in window; no race taper).",
+        "PLAN CONTEXT (overhaul): 2026-12-17 → 2027-02-07 · 8 weeks",
+        "PLAN CONTEXT (new): 2026-11-02 → 2027-10-31 · 52 weeks\n\n"
+        "Target block: Sub-3:15 Marathon on 2028-04-16 (window capped at 52 weeks; race is outside window)",
+    ):
+        req = LlmRequest(contents=[
+            _user("Build plan · Run: 5/wk"),
+            _model(_call("fetch_plan_context")),
+            _resp("fetch_plan_context", ctx_body),
+        ])
+        inject_active_skill_protocol(SimpleNamespace(state={}, invocation_id="inv-in"), req)
+        tail = req.contents[-1].parts[0].text or ""
+        assert '<skill_protocol name="plan-builder">' in tail
+        assert "plan-intake" not in tail
+
+    # Errors from fetch_plan_context and unapplied mode="delete" previews never inject `plan-builder`.
+    err_intake = LlmRequest(contents=[
+        _user("Build a custom block"),
         _model(_call("fetch_plan_context")),
-        _resp("fetch_plan_context", "PLAN CONTEXT (new): 2026-11-30 → 2027-02-21"),
+        _resp("fetch_plan_context", "Error: end_date (2027-06-01) must be on or after start_date (2027-06-14)."),
     ])
+    inject_active_skill_protocol(SimpleNamespace(state={}, invocation_id="inv-err"), err_intake)
+    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in err_intake.contents for p in c.parts or [])
+
+    del_req = LlmRequest(contents=[_user("What does deleting keep?")])
     inject_active_skill_protocol(
-        SimpleNamespace(state={PLAN_INTAKE_STATE_KEY: "inv-in"}, invocation_id="inv-in"), intake_req
+        SimpleNamespace(state={"staged_training_plan": {"staged_id": "del-1", "mode": "delete"}}),
+        del_req,
     )
-    assert '<skill_protocol name="plan-intake">' in (intake_req.contents[-1].parts[0].text or "")
+    assert not any(SKILL_PROTOCOL_START in (p.text or "") for c in del_req.contents for p in c.parts or [])
 
     pb_req = LlmRequest(contents=[
         _user("Build a plan"),
@@ -631,6 +653,44 @@ def test_fallback_gemini_ttfc_timeout_429_and_signature_normalization(monkeypatc
     rubric_out = asyncio.run(_collect(llm.generate_content_async(rubric_req, stream=True)))
     assert calls == ["gemini-4-argon"] and span_attrs == {}
     assert rubric_out[0].content.parts[0].text == "Primary synthesis"
+
+    # 2c. Active skill-protocol turn (e.g. plan-builder revision after a user message) uses synthesis_ttfc_timeout_s
+    calls.clear()
+    span_attrs.clear()
+    plan_rev_req = LlmRequest(
+        model="gemini-4-argon",
+        contents=[
+            _user("Add a second quality session to W2"),
+            _user('<skill_protocol name="plan-builder">\n# Plan Builder\n</skill_protocol>'),
+        ],
+    )
+    plan_rev_out = asyncio.run(_collect(llm.generate_content_async(plan_rev_req, stream=True)))
+    assert calls == ["gemini-4-argon"] and span_attrs == {}
+    assert plan_rev_out[0].content.parts[0].text == "Primary synthesis"
+
+    # 2d. Plain follow-up after an earlier pinned <skill_protocol> still uses routing_ttfc_timeout_s (0.02s)
+    calls.clear()
+    span_attrs.clear()
+    closed_primary = False
+    mode = "stall_primary"
+    followup_req = LlmRequest(
+        model="gemini-4-argon",
+        contents=[
+            _user("Analyze yesterday's run"),
+            _model(_call("analyze_workout")),
+            _resp("analyze_workout"),
+            _user(
+                '<skill_protocol name="workout-analysis" scope="immediately-following-reply-only">'
+                "\n# Rubric\n</skill_protocol>"
+            ),
+            _model(types.Part(text="### Assessment\nSolid.")),
+            _user("Should I jog the recoveries slower?"),
+        ],
+    )
+    asyncio.run(_collect(llm.generate_content_async(followup_req, stream=True)))
+    assert calls == ["gemini-4-argon", "gemini-4-hydrogen"]
+    assert closed_primary is True
+    assert span_attrs["coach.fallback_reason"] == "ttfc_timeout"
 
     # 3. HTTP 429 fails over immediately (no hedge) to gemini-4-hydrogen; HTTP 400 re-raises
     calls.clear()

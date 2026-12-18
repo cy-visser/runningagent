@@ -39,7 +39,7 @@ def test_trend_analysis_gap_fills_flags_rate_limited_runs_and_builds_web_payload
     assert "Felt strong and controlled" in out
     assert "### Goal context" in out
     assert "- Current block (upcoming block, not started yet): Sub-43 10K, race 2027-02-14" in out
-    assert "- North star: Sub-3:15 Marathon, race 2028-04-23" in out
+    assert "- North star: Sub-3:15 Marathon, race 2028-04-16" in out
     # The goal-plan table is in the coach instruction; the trend output references it once.
     assert "see GOAL PLAN in your instructions" in out and "| Sub goal | Block | Status |" not in out
 

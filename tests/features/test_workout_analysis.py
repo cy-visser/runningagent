@@ -13,9 +13,9 @@ def test_workout_analysis_web_banner_payload_for_run_and_bike(runner):
     out = asyncio.run(analyze_workout(ctx, date_str="2026-10-20"))
     report = json.loads(json.dumps(ctx.state["workout_report_data"]))
     assert report["version"] == 1 and report["workout_id"] == "w_race_5k"
-    assert report["title"] == "Amsterdam 5K Race" and report["sport_family"] == "run"
+    assert report["title"] == "Autumn 5K Race" and report["sport_family"] == "run"
     assert report["date"] == "2026-10-20" and report["start_time"] == "09:00"
-    assert report["location"] == "Amsterdam"  # GPS start lies next to the profile's home
+    assert report["location"] == "Portland, OR"  # GPS start lies next to the profile's home
     assert [s["title"] for s in report["other_sessions"]] == ["Threshold 2 x 15'"]
 
     tiles = {t["key"]: t for t in report["tiles"]}
@@ -795,13 +795,15 @@ def test_analyze_workout_lazy_lookback_uses_single_day_and_cache(runner):
 
     from running_coach.features.schedule_lookup.get_schedule_tool import get_schedule
 
-    # 1. Uncached day with a completed workout fetches prior day + target day in ONE call (not 8 days).
+    # 1. Uncached day with a completed workout fetches 2 prior days + target day in ONE call (not 8 days).
     runner.tp_calls.clear()
     bike_out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-22", sport="bike"))
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
-        {"start_date": "2026-10-21", "end_date": "2026-10-22"}
+        {"start_date": "2026-10-20", "end_date": "2026-10-22"}
     ]
-    assert "**Prior-day training (2026-10-21, Wed):** No completed sessions." in bike_out
+    assert "**Prior training (2 days):**\n- 2026-10-20 (Tue): " in bike_out
+    assert "'Threshold 2 x 15''" in bike_out and "'Autumn 5K Race'" in bike_out and "total TSS 167" in bike_out
+    assert "\n- 2026-10-21 (Wed): No completed sessions." in bike_out
 
     # 2. Already-cached week -> 0 tp_get_workouts calls when analyzing a day inside it.
     cached_ctx = runner.ctx()
@@ -811,12 +813,12 @@ def test_analyze_workout_lazy_lookback_uses_single_day_and_cache(runner):
     asyncio.run(analyze_workout(cached_ctx, date_str="2026-10-22", sport="bike"))
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == []
 
-    # 3. Empty day after a completed prior day reuses the single 2-day fetch; standalone sets skip_summarization.
+    # 3. Empty day after a completed prior day reuses the single 3-day fetch; standalone sets skip_summarization.
     runner.tp_calls.clear()
     empty_ctx = runner.ctx()
     empty_out = asyncio.run(analyze_workout(empty_ctx, date_str="2026-10-25"))
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
-        {"start_date": "2026-10-24", "end_date": "2026-10-25"},
+        {"start_date": "2026-10-23", "end_date": "2026-10-25"},
     ]
     assert "2026-10-24" in empty_out
     assert empty_ctx.actions.skip_summarization is True
@@ -842,15 +844,23 @@ def test_analyze_workout_lazy_lookback_uses_single_day_and_cache(runner):
     assert multi_ctx.actions.skip_summarization is not True
     assert multi_ctx.reply_text() is None
 
-    # 5. Empty day after an empty prior day falls back to d-7..d-2 without re-fetching d-1.
+    # 5. Empty d and d-1 still finds d-2 in 1 call; empty d-2 too falls back to d-7..d-3 without re-fetching d-2..d-1.
     runner.workouts = [w for w in runner.workouts if w["date"] != "2026-10-24"]
+    runner.tp_calls.clear()
+    one_empty_out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-25"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-10-23", "end_date": "2026-10-25"},
+    ]
+    assert "2026-10-23" in one_empty_out
+
+    runner.workouts = [w for w in runner.workouts if w["date"] != "2026-10-23"]
     runner.tp_calls.clear()
     two_empty_out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-25"))
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
-        {"start_date": "2026-10-24", "end_date": "2026-10-25"},
-        {"start_date": "2026-10-18", "end_date": "2026-10-23"},
+        {"start_date": "2026-10-23", "end_date": "2026-10-25"},
+        {"start_date": "2026-10-18", "end_date": "2026-10-22"},
     ]
-    assert "2026-10-23" in two_empty_out
+    assert "2026-10-22" in two_empty_out
 
 
 def test_analyze_workout_multi_tool_turn_suppresses_banner_and_invalidates_stale_projection(runner, monkeypatch):
@@ -875,7 +885,7 @@ def test_analyze_workout_multi_tool_turn_suppresses_banner_and_invalidates_stale
     from running_coach.tests.fakes import EMAIL, PLAN_PROFILE, TODAY
 
     active_goal, _, _ = active_race_goal(PLAN_PROFILE, TODAY)
-    runner.race_projection_cache["cyrille_visser"] = {
+    runner.race_projection_cache["alex_runner"] = {
         "version": RACE_PROJECTION_SCHEMA_VERSION,
         "goal_key": goal_key(active_goal),
         "as_of_date": "2026-10-27",
@@ -938,7 +948,7 @@ def test_analyze_workout_multi_tool_turn_suppresses_banner_and_invalidates_stale
         {"start_date": "2026-10-20", "end_date": "2026-10-20"}
     ]
     # Stale same-day projection missing w_race_5k is invalidated for lazy refresh.
-    assert "cyrille_visser" not in runner.race_projection_cache
+    assert "alex_runner" not in runner.race_projection_cache
 
     # A prior-day cached projection is left untouched (neither recomputed nor deleted) on a multi-tool turn.
     prior_doc = {
@@ -947,10 +957,10 @@ def test_analyze_workout_multi_tool_turn_suppresses_banner_and_invalidates_stale
         "as_of_date": "2026-10-26",
         "projection": {"status": "ready", "sessions_audit": [{"workout_id": "other"}]},
     }
-    runner.race_projection_cache["cyrille_visser"] = dict(prior_doc)
+    runner.race_projection_cache["alex_runner"] = dict(prior_doc)
     llm.requests = []
     asyncio.run(run_turn())
-    assert runner.race_projection_cache["cyrille_visser"] == prior_doc
+    assert runner.race_projection_cache["alex_runner"] == prior_doc
 
 
 def test_analyze_workout_standalone_race_projection_skips_when_already_included_or_old(runner):
@@ -960,25 +970,25 @@ def test_analyze_workout_standalone_race_projection_skips_when_already_included_
     ctx1 = runner.ctx()
     asyncio.run(analyze_workout(ctx1, date_str="2026-10-20"))
     assert ctx1.state["workout_report_data"]["workout_id"] == "w_race_5k"
-    cached = runner.race_projection_cache.get("cyrille_visser")
+    cached = runner.race_projection_cache.get("alex_runner")
     assert cached is not None
     assert cached["trigger_workout"]["workout_id"] == "w_race_5k"
     assert any(s["workout_id"] == "w_race_5k" for s in cached["projection"]["sessions_audit"])
 
     # 2. Re-analyzing a workout already in sessions_audit skips the projection refresh & keeps trigger_workout.
     sentinel = {"workout_id": "w_newer", "date": "2026-10-27", "title": "Newer Threshold", "quality_km": 4.0}
-    runner.race_projection_cache["cyrille_visser"]["trigger_workout"] = sentinel
+    runner.race_projection_cache["alex_runner"]["trigger_workout"] = sentinel
     runner.tp_calls.clear()
     ctx2 = runner.ctx()
     asyncio.run(analyze_workout(ctx2, date_str="2026-10-20"))
     assert ctx2.state["workout_report_data"]["workout_id"] == "w_race_5k"
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
-        {"start_date": "2026-10-19", "end_date": "2026-10-20"}
+        {"start_date": "2026-10-18", "end_date": "2026-10-20"}
     ]
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_fitness"] == [
         {"start_date": "2026-10-20", "end_date": "2026-10-20"}
     ]
-    assert runner.race_projection_cache["cyrille_visser"]["trigger_workout"] == sentinel
+    assert runner.race_projection_cache["alex_runner"]["trigger_workout"] == sentinel
 
     # 3. Workout older than required_history_start skips recompute even when cache is empty.
     runner.race_projection_cache.clear()
@@ -995,10 +1005,10 @@ def test_analyze_workout_standalone_race_projection_skips_when_already_included_
     })
     runner.tp_calls.clear()
     asyncio.run(analyze_workout(runner.ctx(), workout_id="w_old_race"))
-    assert "cyrille_visser" not in runner.race_projection_cache
-    # Only the 1-day prior-training context fetch runs; no multi-month projection recompute.
+    assert "alex_runner" not in runner.race_projection_cache
+    # Only the 2-day prior-training context fetch runs; no multi-month projection recompute.
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
-        {"start_date": "2026-04-30", "end_date": "2026-04-30"}
+        {"start_date": "2026-04-29", "end_date": "2026-04-30"}
     ]
 
 
@@ -1097,12 +1107,17 @@ def test_prior_day_training_pmc_latest_sleep_headers_and_skill_guidance(runner):
         "### Workout Analysis [3] Morning Bike (Bike)"
     )
 
-    # End-to-end: prior-day training + PMC line included; prior-day stays when include_recovery=False.
+    # End-to-end: 2-day prior training + PMC line included; prior training stays when include_recovery=False.
+    expected_prior = (
+        "**Prior training (2 days):**\n"
+        "- 2026-10-18 (Sun): No completed sessions.\n"
+        "- 2026-10-19 (Mon): 'Easy Aerobic Run' (Run, 07:30, 10.0 km, 54 min, TSS 52)"
+    )
     out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-20"))
-    assert "**Prior-day training (2026-10-19, Mon):** 'Easy Aerobic Run' (Run, 07:30, 10.0 km, 54 min, TSS 52)" in out
+    assert expected_prior in out
     assert "- Load (PMC): CTL " in out and "TSB -4.0" in out
     no_rec = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-20", include_recovery=False))
-    assert "**Prior-day training (2026-10-19, Mon):**" in no_rec
+    assert expected_prior in no_rec
     assert "Recovery context" not in no_rec and "Load (PMC)" not in no_rec
 
     # Missing recovery metrics still surfaces standalone PMC line.
@@ -1121,9 +1136,13 @@ def test_prior_day_training_pmc_latest_sleep_headers_and_skill_guidance(runner):
     finally:
         runner.failing_tools.discard("tp_get_workouts")
     assert "### Workout Analysis" in failed_prior
-    assert "Prior-day training" not in failed_prior and "No completed sessions" not in failed_prior
+    assert (
+        "Prior training" not in failed_prior
+        and "Prior-day training" not in failed_prior
+        and "No completed sessions" not in failed_prior
+    )
 
-    # Left-edge query match (workout_date == q_start == 2026-10-13) fetches only q_start - 1 (2026-10-12).
+    # Left-edge query match (workout_date == q_start == 2026-10-13) fetches q_start - 2 .. q_start - 1.
     runner.workouts.append({
         "id": "w_edge_bike",
         "date": "2026-10-13",
@@ -1139,14 +1158,237 @@ def test_prior_day_training_pmc_latest_sleep_headers_and_skill_guidance(runner):
     edge_out = asyncio.run(analyze_workout(runner.ctx(), query="Edge Spin", sport="bike"))
     assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
         {"start_date": "2026-10-13", "end_date": "2026-10-27"},
+        {"start_date": "2026-10-11", "end_date": "2026-10-12"},
+    ]
+    assert (
+        "**Prior training (2 days):**\n"
+        "- 2026-10-11 (Sun): No completed sessions.\n"
+        "- 2026-10-12 (Mon): 'Easy Aerobic Run'"
+    ) in edge_out
+
+    # q_start + 1 (2026-10-14) in a cached session fetches only the missing day (2026-10-12) and shows both days.
+    from running_coach.integrations.trainingpeaks.tp_calls import clear_session_tp_cache
+
+    runner.workouts.append({
+        "id": "w_edge_plus1",
+        "date": "2026-10-14",
+        "start_time": "2026-10-14T07:00:00",
+        "title": "Edge Plus One",
+        "sport": "Bike",
+        "type": "completed",
+        "distance_actual_km": 20.0,
+        "duration_actual": 0.75,
+        "tss_actual": 35.0,
+    })
+    clear_session_tp_cache()
+    try:
+        edge1_ctx = runner.ctx()
+        edge1_ctx.session.id = "sess-edge-plus1"
+        runner.tp_calls.clear()
+        edge1_out = asyncio.run(analyze_workout(edge1_ctx, query="Edge Plus One", sport="bike"))
+    finally:
+        clear_session_tp_cache()
+    assert [kw for n, kw in runner.tp_calls if n == "tp_get_workouts"] == [
+        {"start_date": "2026-10-13", "end_date": "2026-10-27"},
         {"start_date": "2026-10-12", "end_date": "2026-10-12"},
     ]
-    assert "**Prior-day training (2026-10-12, Mon):** 'Easy Aerobic Run'" in edge_out
+    assert "- 2026-10-12 (Mon): 'Easy Aerobic Run'" in edge1_out
+    assert "- 2026-10-13 (Tue): 'Edge Spin'" in edge1_out
 
-    # Both run and bike SKILL.md instruct interpreting HRV dips against prior-day training.
+    # Both run and bike SKILL.md instruct interpreting HRV dips against prior training and notes.
     for skill_name in ("workout-analysis", "bike-workout-analysis"):
         text = get_skill_instructions(skill_name) or ""
-        assert "prior-day training" in text and "single-day HRV dip" in text
+        assert "prior training" in text and "single-day HRV dip" in text and "calendar notes" in text
+
+
+def test_is_hard_prior_day_and_context_aware_hrv_chip(runner):
+    from datetime import date
+
+    from running_coach.features.workout_analysis.helpers.session_selection import is_hard_prior_day
+    from running_coach.features.workout_analysis.helpers.web_report import _readiness
+
+    day = date(2026, 12, 16)
+    prev = "2026-12-15"
+
+    def _w(sport="Run", title="Running", hours=0.8, tss=45.0, wtype="completed", d=prev):
+        return {
+            "id": "x", "date": d, "sport": sport, "title": title,
+            "duration_actual": hours, "tss_actual": tss, "type": wtype,
+        }
+
+    assert is_hard_prior_day(None, day) is False
+    assert is_hard_prior_day([], day) is False
+    assert is_hard_prior_day([_w(title="Easy Aerobic Run", hours=0.9, tss=52.0)], day, [{"date": "2026-12-16", "ctl": 50.0}]) is False
+    assert is_hard_prior_day([_w(title="Easy 8k + 4x20s strides", hours=0.8, tss=45.0)], day) is False
+    # Quality & races
+    assert is_hard_prior_day([_w(title="Intervals 5x800m", hours=0.9, tss=72.0)], day) is True
+    assert is_hard_prior_day([_w(title="Autumn 5K Race", hours=0.35, tss=50.0)], day) is True
+    # Long run / ride (by title or duration)
+    assert is_hard_prior_day([_w(title="Long Run", hours=1.2)], day) is True
+    assert is_hard_prior_day([_w(title="Morning Run", hours=1.5)], day) is True
+    assert is_hard_prior_day([_w(title="Morning Run", hours=1.4)], day) is False
+    assert is_hard_prior_day([_w(sport="Bike", title="Sunday Long Ride", hours=1.5)], day) is True
+    assert is_hard_prior_day([_w(sport="Bike", title="Cycling", hours=2.0)], day) is True
+    assert is_hard_prior_day([_w(sport="Bike", title="Cycling", hours=1.9)], day) is False
+    # Strength (non-light >= 20 min or unknown duration; skips light/mobility and short sessions)
+    assert is_hard_prior_day([_w(sport="Strength", title="Heavy S&C", hours=0.5, tss=18.0)], day) is True
+    assert is_hard_prior_day([_w(sport="Strength", title="Strength", hours=None, tss=None)], day) is True
+    assert is_hard_prior_day([_w(sport="Strength", title="Strength", hours=0.25, tss=10.0)], day) is False
+    assert is_hard_prior_day([_w(sport="Strength", title="Light mobility 3x10", hours=0.5, tss=10.0)], day) is False
+    assert is_hard_prior_day([_w(sport="Strength", title="Yoga & stretch", hours=0.75, tss=15.0)], day) is False
+    # Combined TSS >= 1.5 * CTL on workout_date
+    double = [_w(title="Running", hours=1.0, tss=50.0), _w(sport="Bike", title="Cycling", hours=1.0, tss=39.5)]
+    assert is_hard_prior_day(double, day, [{"date": "2026-12-16", "ctl": 45.3}]) is True
+    assert is_hard_prior_day(double, day, [{"date": "2026-12-16", "ctl": 65.0}]) is False
+    assert is_hard_prior_day(double, day, [{"date": "2026-12-16", "ctl": 0.0}]) is False
+    assert is_hard_prior_day(double, day, [{"date": "2026-12-15", "ctl": 45.3}]) is False
+    # Ignores planned, non-training sports, and other dates
+    assert is_hard_prior_day([
+        _w(title="Intervals 5x800m", hours=None, tss=None, wtype="planned"),
+        _w(sport="DayOff", title="Intervals"),
+        _w(sport="Other", title="Long Run", tss=200.0),
+        _w(title="Intervals 5x800m", d="2026-12-16"),
+        _w(title="Intervals 5x800m", d="2026-12-14"),
+    ], day, [{"date": "2026-12-16", "ctl": 40.0}]) is False
+
+    # _readiness guards
+    base_dated = {
+        "hrv": [
+            (date(2026, 12, 12), 38.0),
+            (date(2026, 12, 13), 40.0),
+            (date(2026, 12, 14), 38.0),
+            (date(2026, 12, 15), 40.0),
+            (date(2026, 12, 16), 31.0),
+        ],
+        "rhr": [(date(2026, 12, 14), 52.0), (date(2026, 12, 15), 52.0), (date(2026, 12, 16), 53.0)],
+        "sleep": [(date(2026, 12, 14), 7.5), (date(2026, 12, 15), 7.5), (date(2026, 12, 16), 7.0)],
+    }
+
+    def _by_key(dated, *, hard):
+        return {item["key"]: item for item in (_readiness(dated, day, hard_prior_day=hard) or [])}
+
+    muted = _by_key(base_dated, hard=True)["hrv"]
+    assert (muted["direction"], muted["tone"]) == ("down", "slate")
+    assert muted["note"] == "Expected dip after prior-day load (vs 39 ms avg)"
+
+    # Guard 1a: easy/rest prior day stays amber with no note.
+    unexplained = _by_key(base_dated, hard=False)["hrv"]
+    assert (unexplained["direction"], unexplained["tone"]) == ("down", "amber") and "note" not in unexplained
+
+    # Guard 1b: stale HRV reading (not on workout_date) stays amber.
+    stale_hrv = {**base_dated, "hrv": [(date(2026, 12, 13), 40.0), (date(2026, 12, 14), 40.0), (date(2026, 12, 15), 31.0)]}
+    stale = _by_key(stale_hrv, hard=True)["hrv"]
+    assert stale["tone"] == "amber" and "note" not in stale
+
+    # Guard 2: multi-day HRV suppression stays amber.
+    multi_hrv = {**base_dated, "hrv": [
+        (date(2026, 12, 13), 40.0), (date(2026, 12, 14), 40.0),
+        (date(2026, 12, 15), 33.0), (date(2026, 12, 16), 31.0),
+    ]}
+    multi = _by_key(multi_hrv, hard=True)["hrv"]
+    assert multi["tone"] == "amber" and "note" not in multi
+
+    # Guard 3: elevated RHR (+2.0 bpm == RHR_FLAT_BPM) keeps HRV amber alongside amber RHR.
+    high_rhr = {**base_dated, "rhr": [(date(2026, 12, 14), 52.0), (date(2026, 12, 15), 52.0), (date(2026, 12, 16), 54.0)]}
+    rhr_res = _by_key(high_rhr, hard=True)
+    assert rhr_res["rhr"]["tone"] == "amber" and rhr_res["hrv"]["tone"] == "amber" and "note" not in rhr_res["hrv"]
+
+    # Guard 4: sharp sleep drop (-0.75 h == SLEEP_DROP_H) keeps HRV amber.
+    low_sleep = {**base_dated, "sleep": [(date(2026, 12, 14), 7.5), (date(2026, 12, 15), 7.5), (date(2026, 12, 16), 6.75)]}
+    sleep_res = _by_key(low_sleep, hard=True)["hrv"]
+    assert sleep_res["tone"] == "amber" and "note" not in sleep_res
+
+    # Upward HRV remains emerald without a note even after a hard day.
+    up_hrv = {**base_dated, "hrv": [(date(2026, 12, 15), 40.0), (date(2026, 12, 16), 46.0)]}
+    up = _by_key(up_hrv, hard=True)["hrv"]
+    assert (up["direction"], up["tone"]) == ("up", "emerald") and "note" not in up
+
+    # End-to-end analyze_workout wiring: 2026-10-21 (Wed) is initially a rest day before 2026-10-22 Z2 Spin.
+    for entry in runner.metrics:
+        if entry["timeStamp"].startswith("2026-10-22"):
+            for detail in entry["details"]:
+                if detail["type"] == 60:
+                    detail["value"] = 45.0
+    rest_ctx = runner.ctx()
+    asyncio.run(analyze_workout(rest_ctx, date_str="2026-10-22", sport="bike"))
+    rest_hrv = {r["key"]: r for r in rest_ctx.state["workout_report_data"]["readiness"]}["hrv"]
+    assert (rest_hrv["direction"], rest_hrv["tone"]) == ("down", "amber") and "note" not in rest_hrv
+
+    runner.workouts.append(_w(title="Intervals 5x800m", hours=0.9, tss=72.0, d="2026-10-21"))
+    hard_ctx = runner.ctx()
+    asyncio.run(analyze_workout(hard_ctx, date_str="2026-10-22", sport="bike"))
+    hard_hrv = {r["key"]: r for r in hard_ctx.state["workout_report_data"]["readiness"]}["hrv"]
+    assert (hard_hrv["direction"], hard_hrv["tone"]) == ("down", "slate")
+    assert hard_hrv["note"].startswith("Expected dip after prior-day load (vs ")
+
+
+def test_analyze_workout_includes_recent_calendar_notes(runner):
+    from datetime import date
+
+    from running_coach.features.workout_analysis.helpers.session_selection import format_recent_notes
+    from running_coach.integrations.trainingpeaks.tp_calls import clear_session_tp_cache
+
+    assert format_recent_notes(None, date(2026, 10, 25), date(2026, 10, 26)) == ""
+    assert format_recent_notes([], date(2026, 10, 25), date(2026, 10, 26)) == ""
+    assert format_recent_notes([
+        {"date": "2026-10-25", "title": "Master Goal: Sub-3:15", "description": "Roadmap"},
+        {"date": "2026-10-25", "title": "Rest day", "description": "off"},
+        {"date": "2026-10-24", "title": "Out of range", "description": "Ignore"},
+    ], date(2026, 10, 25), date(2026, 10, 26)) == ""
+
+    long_desc = "word " * 80
+    rendered = format_recent_notes([
+        {"date": "2026-10-26", "title": "Late flight", "description": long_desc},
+        {"date": "2026-10-25", "title": "Slight calf tightness", "description": "Foam rolled"},
+        {"date": "2026-10-27", "title": "Tomorrow note", "description": "Ignore"},
+    ], date(2026, 10, 25), date(2026, 10, 26))
+    lines = rendered.splitlines()
+    assert lines[0] == "**Calendar notes:**"
+    assert lines[1] == "- 2026-10-25 (Sun): Slight calf tightness | Foam rolled"
+    assert lines[2].startswith("- 2026-10-26 (Mon): Late flight | ") and lines[2].endswith("…")
+    assert len(lines) == 3
+
+    # Empty window: fetched in parallel, omitted completely (0 extra tokens).
+    runner.tp_calls.clear()
+    empty_out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-22", sport="bike"))
+    assert [kw for n, kw in runner.tp_calls if n == "tp_list_notes"] == [
+        {"start_date": "2026-10-20", "end_date": "2026-10-22"}
+    ]
+    assert "**Calendar notes:**" not in empty_out
+
+    # Non-empty window (d-2 on 2026-10-24 + n1 on 2026-10-25) sits between prior training and recovery, and reuses session cache.
+    runner.notes.append({"id": "n0", "date": "2026-10-24", "title": "Long travel day", "description": "6h train"})
+    clear_session_tp_cache()
+    try:
+        ctx = runner.ctx()
+        ctx.session.id = "sess-workout-notes"
+        runner.tp_calls.clear()
+        out = asyncio.run(analyze_workout(ctx, date_str="2026-10-26"))
+        note_block = (
+            "**Calendar notes:**\n"
+            "- 2026-10-24 (Sat): Long travel day | 6h train\n"
+            "- 2026-10-25 (Sun): Slight calf tightness | Foam rolled"
+        )
+        assert note_block in out
+        assert out.index("**Prior training") < out.index("**Calendar notes:**") < out.index("**Recovery context")
+        assert [kw for n, kw in runner.tp_calls if n == "tp_list_notes"] == [
+            {"start_date": "2026-10-24", "end_date": "2026-10-26"}
+        ]
+
+        runner.tp_calls.clear()
+        out_cached = asyncio.run(analyze_workout(ctx, date_str="2026-10-26"))
+        assert note_block in out_cached
+        assert [kw for n, kw in runner.tp_calls if n == "tp_list_notes"] == []
+    finally:
+        clear_session_tp_cache()
+
+    # Failure in tp_list_notes degrades cleanly without failing the analysis.
+    runner.failing_tools.add("tp_list_notes")
+    try:
+        failed_out = asyncio.run(analyze_workout(runner.ctx(), date_str="2026-10-26"))
+    finally:
+        runner.failing_tools.discard("tp_list_notes")
+    assert "### Workout Analysis" in failed_out and "**Calendar notes:**" not in failed_out
 
 
 

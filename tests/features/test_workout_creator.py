@@ -311,7 +311,7 @@ def test_from_date_str_moves_and_swaps_preserve_workouts_in_one_call_with_compac
         "id": "w_sat_str", "date": "2026-11-07", "sport": "Strength",
         "title": "Heavy Machine & Unilateral S&C", "type": "planned",
         "duration_planned": 0.75, "tss_planned": 30.0,
-        "description": "Basic Fit Heavy Machine & Unilateral S&C Protocol",
+        "description": "Gym Heavy Machine & Unilateral S&C Protocol",
     })
     ctx = runner.ctx()
 
@@ -324,7 +324,7 @@ def test_from_date_str_moves_and_swaps_preserve_workouts_in_one_call_with_compac
     (moved_str,) = ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]
     assert moved_str["action"] == "update" and moved_str["workout_id"] == "w_sat_str"
     assert moved_str["date"] == "2026-11-06" and moved_str["replaces"]["date"] == "2026-11-07"
-    assert moved_str["description_summary"] == "Basic Fit Heavy Machine & Unilateral S&C Protocol"
+    assert moved_str["description_summary"] == "Gym Heavy Machine & Unilateral S&C Protocol"
     assert all(isinstance(line, str) and "[w_sat_str]" in line and "2026-11-07->2026-11-06" in line
                for line in str_move["changes"])
 
@@ -540,7 +540,7 @@ def test_trace_semicolon_delete_event_and_clock_pace_race_stage_in_one_call_with
     runner.tp_calls.clear()
     res = _stage(_fresh(ctx), [
         "2026-11-06: T 2x2k @4:25 r2'; delete strength",
-        "2027-04-04: RACE 15k @4:35 Nescioloop 15k; event C RunningRoad 15k Nescioloop 15k | goal=1:08:45 pr=false",
+        "2027-04-04: RACE 15k @4:35 Bridge 15k; event C RunningRoad 15k Bridge 15k | goal=1:08:45 pr=false",
         "2026-11-08: note Travel | Flight at 10:00; hotel gym",
     ])
     assert res["staged"] == 5 and "needs_structure" not in res
@@ -553,7 +553,7 @@ def test_trace_semicolon_delete_event_and_clock_pace_race_stage_in_one_call_with
     cal_ev = next(c for c in staged if c["date"] == "2027-04-04" and c.get("kind") == "event")
     travel_note = next(c for c in staged if c.get("kind") == "note")
     assert del_str["workout_id"] == "str-fri"
-    assert race_w["title"] == "Race: Nescioloop 15k" and race_w["distance_km"] == 15.0
+    assert race_w["title"] == "Race: Bridge 15k" and race_w["distance_km"] == 15.0
     assert cal_ev["priority"] == "C" and cal_ev["goal_time"] == "1:08:45" and cal_ev["goal_pr"] is False
     assert travel_note["description"] == "Flight at 10:00; hotel gym"
 
@@ -589,7 +589,7 @@ def test_forgiving_dsl_bullets_weekdays_synonyms_and_fallback_builder_stage_in_o
             "- Tue 2026-11-03: TEMPO 3x2k 4:20/km r 2'; drop S&C",
             "`2026-11-04 (Wed) +create: S 30' moderate`",
             "move 2026-11-05 to 2026-11-06: bike",
-            "2027-04-04: event C RunningRoad 15k Nescioloop 15k | goal=1:08:45, place=none, pr=false",
+            "2027-04-04: event C RunningRoad 15k Bridge 15k | goal=1:08:45, place=none, pr=false",
             {"date_str": "2026-11-07", "title": "Custom Steady 10k", "structure": custom_structure},
         ],
     )

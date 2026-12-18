@@ -57,6 +57,8 @@ from .helpers.session_selection import (
     format_other_sessions,
     format_pmc_line,
     format_prior_training,
+    format_recent_notes,
+    is_hard_prior_day,
     match_completed_workout,
     select_primary_workout,
 )
@@ -67,7 +69,7 @@ from .helpers.workout_summary_text import format_workout_analysis
 logger = logging.getLogger(__name__)
 
 RECOVERY_LOOKBACK_DAYS = 7
-PRIOR_CONTEXT_DAYS = 1
+PRIOR_CONTEXT_DAYS = 2
 NO_WORKOUT_LOOKBACK_DAYS = 7
 QUERY_LOOKBACK_DAYS = 14
 QUERY_ANCHOR_RADIUS_DAYS = 6
@@ -214,7 +216,7 @@ async def analyze_workout(
     fetched_workouts: Optional[list[dict]] = None
     fetched_range: Optional[tuple[date, date]] = None
 
-    # Resolve the workout by query or by date (including prior-day context in the same fetch).
+    # Resolve the workout by query or by date (including prior-training context in the same fetch).
     if not workout_id and clean_query:
         if parsed_date is not None:
             q_start = min(today_date, parsed_date - timedelta(days=QUERY_ANCHOR_RADIUS_DAYS))
@@ -341,6 +343,9 @@ async def analyze_workout(
         }
         prior_start = workout_date - timedelta(days=PRIOR_CONTEXT_DAYS)
         prior_end = workout_date - timedelta(days=1)
+        extras["calendar notes"] = tp_calls.fetch_notes(
+            tool_context, iso_date(prior_start), iso_date(workout_date)
+        )
         has_prior = (
             fetched_range is not None
             and fetched_range[0] <= prior_start
@@ -405,6 +410,9 @@ async def analyze_workout(
         prior_section = format_prior_training(prior_raw, workout_date, days=PRIOR_CONTEXT_DAYS)
         if prior_section:
             sections.append(prior_section)
+        calendar_notes_section = format_recent_notes(extra.get("calendar notes"), prior_start, workout_date)
+        if calendar_notes_section:
+            sections.append(calendar_notes_section)
         if include_recovery:
             rec_formatted = (
                 format_recovery_metrics(extract_health_metrics(extra["recovery metrics"]))
@@ -439,6 +447,7 @@ async def analyze_workout(
                     dated_metrics=dated_metrics if include_recovery else None,
                     start_position=start_pos, structured=is_structured, other_sessions=other_sessions,
                     running_dynamics=run_dyn, late_drift=late_drift,
+                    hard_prior_day=is_hard_prior_day(prior_raw, workout_date, daily_pmc),
                 )
             except Exception as e:
                 logger.warning("Workout banner payload failed for %s: %s", workout_id, e)

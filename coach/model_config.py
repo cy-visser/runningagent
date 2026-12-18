@@ -21,11 +21,11 @@ COACH_FALLBACK_MODEL = config.coach_fallback_model()
 COACH_FALLBACK_THINKING_LEVEL = os.getenv("COACH_FALLBACK_THINKING_LEVEL", "MEDIUM").upper()
 ONBOARDING_MODEL = config.onboarding_model()
 
-# Pre-first-chunk (TTFC) hedge delays guard against Vertex AI capacity queue stalls without discarding
-# an in-flight primary call (Argon EU since Dec 2026: turn-start p90 ~9.9s, post-tool p75 ~11.9s / p90 ~24.6s;
-# queue stalls hang 20s-218s).
-COACH_ROUTING_TTFC_TIMEOUT_S = float(os.getenv("COACH_ROUTING_TTFC_TIMEOUT_S", "12"))
-COACH_SYNTHESIS_TTFC_TIMEOUT_S = float(os.getenv("COACH_SYNTHESIS_TTFC_TIMEOUT_S", "20"))
+# Pre-first-chunk (TTFC) hedge delays guard against Vertex AI capacity queue stalls (55s-218s) without
+# cutting off normal slow Argon EU calls (up to ~35s, often cache hits) or losing prefix-cache warmth.
+# Because the fallback emits its first chunk in ~1.5-5s, Argon gets ~27-30s turn-start / ~37-40s synthesis.
+COACH_ROUTING_TTFC_TIMEOUT_S = float(os.getenv("COACH_ROUTING_TTFC_TIMEOUT_S", "25"))
+COACH_SYNTHESIS_TTFC_TIMEOUT_S = float(os.getenv("COACH_SYNTHESIS_TTFC_TIMEOUT_S", "35"))
 
 # Retry 429s once at the model call so tool side effects are never replayed (2 attempts = 1 retry).
 MODEL_RETRY_OPTIONS = types.HttpRetryOptions(
@@ -47,12 +47,15 @@ def _is_transient_skill_message(content: types.Content) -> bool:
     )
 
 
-def _has_function_response(llm_request: LlmRequest) -> bool:
-    for content in reversed(llm_request.contents or []):
-        if _is_transient_skill_message(content):
-            continue
-        return any(p.function_response is not None for p in (content.parts or []))
-    return False
+def _is_synthesis_request(llm_request: LlmRequest) -> bool:
+    """True for post-tool synthesis and active skill-protocol turns (e.g. plan-builder revisions)."""
+    contents = llm_request.contents or []
+    if not contents:
+        return False
+    last = contents[-1]
+    return _is_transient_skill_message(last) or any(
+        p.function_response is not None for p in (last.parts or [])
+    )
 
 
 def _normalize_fallback_response(response: LlmResponse) -> LlmResponse:
@@ -138,7 +141,7 @@ class FallbackGemini(Gemini):
         same_model = self.fallback_model == (llm_request.model or self.model)
         timeout_s = (
             self.synthesis_ttfc_timeout_s
-            if _has_function_response(llm_request)
+            if _is_synthesis_request(llm_request)
             else self.routing_ttfc_timeout_s
         )
 

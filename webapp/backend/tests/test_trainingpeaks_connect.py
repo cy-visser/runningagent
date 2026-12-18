@@ -34,7 +34,7 @@ def test_trainingpeaks_cookie_cleaning_token_exchange_and_409_conflict():
             return httpx.Response(
                 200,
                 content=json.dumps(
-                    {"user": {"firstName": "Cyrille", "lastName": "Visser", "userId": 101, "personId": 202}}
+                    {"user": {"firstName": "Alex", "lastName": "Runner", "userId": 101, "personId": 202}}
                 ),
             )
         return httpx.Response(404)
@@ -44,13 +44,13 @@ def test_trainingpeaks_cookie_cleaning_token_exchange_and_409_conflict():
             return await validate_tp_cookie("validcookie", http_client=client)
 
     acc = asyncio.run(run())
-    assert acc.runner_id == "cyrille_visser"
-    assert acc.tp_name == "Cyrille Visser"
+    assert acc.runner_id == "alex_runner"
+    assert acc.tp_name == "Alex Runner"
     assert acc.tp_athlete_id == 202
 
     # 409 conflict when existing profile belongs to another account
     app, store, _ = build_test_app()
-    store.users["cyrille_visser"] = {"firstname": "Cyrille", "lastname": "Visser"}
+    store.users["alex_runner"] = {"firstname": "Alex", "lastname": "Runner"}
     headers = {"X-Goog-IAP-JWT-Assertion": "valid-jwt"}
     with TestClient(app) as client:
         resp = client.post("/api/trainingpeaks/connect", json={"cookie": "validcookie123"}, headers=headers)

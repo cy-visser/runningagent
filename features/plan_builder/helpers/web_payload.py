@@ -7,7 +7,7 @@ at apply time: no native builders are stored for 150 sessions (keeps the Firesto
 
 from ....shared.session_state import APPLIED_PLAN_STATE_KEY, STAGED_PLAN_STATE_KEY
 from .plan_diff import ROW_FIELDS, counts
-from .plan_expand import effective_plan_end, plan_window
+from .plan_expand import MODE_DELETE, effective_plan_end, plan_window
 
 PLAN_VERSION = 1
 
@@ -39,30 +39,39 @@ def staged_plan_payload(
     weeks: list[dict],
     title: str,
     events: list[dict] | None = None,
+    unmarks_goals: list[str] | None = None,
 ) -> dict:
     start, _ = plan_window(spec)
     end = effective_plan_end(spec)
+    end_iso = spec["end_date"] if (spec.get("mode") == MODE_DELETE and spec.get("end_date")) else end.isoformat()
     event_rows = list(events or [])
     totals = {"weeks": len(weeks), "sessions": sum(w["sessions"] for w in weeks), "events": len(event_rows)}
     for action in ("create", "update", "delete", "keep"):
         totals[action] = sum(w["counts"][action] for w in weeks)
-    return {
+    payload = {
         "version": PLAN_VERSION, "staged_id": staged_id, "title": title, "mode": spec["mode"],
-        "start_date": spec["start_date"] or start.isoformat(), "end_date": end.isoformat(),
+        "start_date": spec["start_date"] or start.isoformat(), "end_date": end_iso,
         "totals": totals, "weeks": weeks, "events": event_rows, "spec": spec, "zones": zones,
     }
+    if unmarks_goals:
+        payload["unmarks_goals"] = list(unmarks_goals)
+    return payload
 
 
 def new_applied(staged: dict) -> dict:
     return {"staged_id": staged["staged_id"], "total_weeks": len(staged["weeks"]), "weeks_done": [],
-            "created": 0, "updated": 0, "deleted": 0, "failed": 0, "failed_weeks": [], "done": False}
+            "created": 0, "updated": 0, "deleted": 0, "deleted_events": 0,
+            "failed": 0, "failed_weeks": [], "done": False}
 
 
-def applied_after_week(applied: dict, staged: dict, week: int, ok: dict[str, int], failed: int) -> dict:
+def applied_after_week(
+    applied: dict, staged: dict, week: int, ok: dict[str, int], failed: int, *, deleted_events: int = 0
+) -> dict:
     """The apply state after one week: a week with failures goes to failed_weeks (Resume re-applies it)."""
     out = {**applied, "weeks_done": list(applied["weeks_done"]), "failed_weeks": list(applied["failed_weeks"])}
     for action, key in (("create", "created"), ("update", "updated"), ("delete", "deleted")):
         out[key] += ok.get(action, 0)
+    out["deleted_events"] = int(out.get("deleted_events") or 0) + int(deleted_events)
     out["failed"] += failed
     if failed:
         out["failed_weeks"] = sorted(set(out["failed_weeks"]) | {week})

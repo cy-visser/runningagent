@@ -78,7 +78,7 @@ def recent_hard_effort(
 
 
 def format_effort_fact(effort: Optional[dict]) -> Optional[str]:
-    """"last hard effort 'Schoorl 10K' 6 days ago, 10.0 km, TSS 95" (a fact, no verdict)."""
+    """"last hard effort 'Winter 10K' 6 days ago, 10.0 km, TSS 95" (a fact, no verdict)."""
     if not effort:
         return None
     days = effort["days_ago"]

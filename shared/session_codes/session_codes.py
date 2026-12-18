@@ -903,7 +903,7 @@ def _race(parsed: dict, zones: dict, day: Optional[date]) -> tuple[dict, str, st
         return {"steps": [step]}, title, _CUES["RACE"]
 
     if kind == "EVENT":
-        raise CodeError("EVENT needs a distance and @pace (e.g. EVENT 16k @M Tilburg 10mi)")
+        raise CodeError("EVENT needs a distance and @pace (e.g. EVENT 16k @M Riverfront 10mi)")
     race = exact_goal or (races[-1] if races else None)
     km = (race or {}).get("km")
     if not race or not km:

@@ -42,8 +42,8 @@ def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> FakeRunnerEnv:
     for idx, pt in enumerate(CANOVA["series"]):
         item = dict(pt)
         if idx == 5:
-            item["PositionLat"] = 52.37022
-            item["PositionLong"] = 4.89517
+            item["PositionLat"] = 45.5152
+            item["PositionLong"] = -122.6784
         points.append(item)
     data_file = tmp_path / "telemetry.json"
     data_file.write_text(json.dumps({"data": points}), encoding="utf-8")
@@ -103,7 +103,7 @@ def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> FakeRunnerEnv:
         return {"temp_c": 12.0, "feels_like_c": 11.0, "humidity_pct": 70, "wind_kph": 11.0, "precip_mm": 0.0}
 
     def fake_geocode(location: str) -> tuple[float, float]:
-        return (52.37, 4.89)
+        return (45.52, -122.68)
 
     async def fake_get_volume_history(user_id: str) -> dict | None:
         doc = env.volume_history_cache.get(user_id)

@@ -63,7 +63,7 @@ class OnboardingAnswers(BaseModel):
         None, description="Plan only. North star goal, e.g. 'Sub-3:15 Marathon'"
     )
     north_star_race_name: Optional[str] = Field(
-        None, description="Plan only. North star race, e.g. 'London Marathon 2028'"
+        None, description="Plan only. North star race, e.g. 'Spring City Marathon 2028'"
     )
     north_star_race_date: Optional[str] = Field(
         None, description="Plan only. North star race date (YYYY-MM-DD)"

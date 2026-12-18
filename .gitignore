@@ -38,6 +38,9 @@ scratch/
 
 # ADK local runtime state & generated artifacts
 .adk/
+.google-agents-cli/
+/artifacts/
+/.agents-cli-original/
 deployment_metadata.json*
 
 # Frontend dependencies

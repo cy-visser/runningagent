@@ -11,6 +11,7 @@ from datetime import date
 from typing import Any, Optional
 
 from ....shared.athlete_settings import sport_family
+from ....shared.goal_projection.health_flag import SLEEP_DROP_H
 from ....shared.running_dynamics import (
     compute_late_run_drift,
     extract_session_dynamics,
@@ -187,17 +188,65 @@ def _direction(delta: float, flat: float) -> str:
     return "flat" if abs(delta) < flat else ("up" if delta > 0 else "down")
 
 
-def _readiness(dated: Optional[dict], workout_date: date) -> Optional[list[dict]]:
+def _metric_snapshot(
+    dated: dict, key: str, workout_date: date
+) -> Optional[tuple[date, float, list[float]]]:
+    vals = sorted(
+        (d, v) for d, v in dated.get(key) or []
+        if d is not None and v is not None and d <= workout_date
+    )
+    if not vals:
+        return None
+    latest_day, latest = vals[-1]
+    prior = [v for d, v in vals if d < latest_day]
+    return latest_day, latest, prior
+
+
+def _is_expected_hrv_dip(
+    snaps: dict[str, tuple[date, float, list[float]]],
+    workout_date: date,
+    *,
+    hard_prior_day: bool,
+) -> bool:
+    """True only for a single-day HRV dip on `workout_date` after a hard prior day with calm RHR/sleep."""
+    hrv_day, _, hrv_prior = snaps["hrv"]
+    if not hard_prior_day or hrv_day != workout_date:
+        return False
+    if len(hrv_prior) >= 2:
+        earlier_base = sum(hrv_prior[:-1]) / len(hrv_prior[:-1])
+        if earlier_base > 0 and (hrv_prior[-1] - earlier_base) / earlier_base * 100.0 <= -HRV_FLAT_PCT:
+            return False
+    rhr = snaps.get("rhr")
+    if rhr and rhr[0] == workout_date and rhr[2]:
+        rhr_base = sum(rhr[2]) / len(rhr[2])
+        if rhr[1] - rhr_base >= RHR_FLAT_BPM:
+            return False
+    sleep = snaps.get("sleep")
+    if sleep and sleep[0] == workout_date and sleep[2]:
+        sleep_base = sum(sleep[2]) / len(sleep[2])
+        if sleep_base - sleep[1] >= SLEEP_DROP_H:
+            return False
+    return True
+
+
+def _readiness(
+    dated: Optional[dict], workout_date: date, *, hard_prior_day: bool = False
+) -> Optional[list[dict]]:
     """Morning HRV / RHR / sleep with direction vs the preceding days' mean."""
     if not dated:
         return None
+    specs = (("hrv", "HRV", "ms"), ("rhr", "RHR", "bpm"), ("sleep", "Sleep", "h"))
+    snaps = {
+        key: snap
+        for key, _, _ in specs
+        if (snap := _metric_snapshot(dated, key, workout_date)) is not None
+    }
     out = []
-    for key, label, unit in (("hrv", "HRV", "ms"), ("rhr", "RHR", "bpm"), ("sleep", "Sleep", "h")):
-        vals = sorted((d, v) for d, v in dated.get(key) or [] if d is not None and d <= workout_date)
-        if not vals:
+    for key, label, unit in specs:
+        snap = snaps.get(key)
+        if snap is None:
             continue
-        latest_day, latest = vals[-1]
-        prior = [v for d, v in vals if d < latest_day]
+        latest_day, latest, prior = snap
         item: dict[str, Any] = {
             "key": key, "label": label, "unit": unit,
             "value": round(latest, 1) if key == "sleep" else round(latest),
@@ -207,7 +256,13 @@ def _readiness(dated: Optional[dict], workout_date: date) -> Optional[list[dict]
             base = sum(prior) / len(prior)
             if key == "hrv" and base > 0:
                 item["direction"] = _direction((latest - base) / base * 100.0, HRV_FLAT_PCT)
-                item["tone"] = {"up": "emerald", "down": "amber"}.get(item["direction"], "slate")
+                if item["direction"] == "down" and _is_expected_hrv_dip(
+                    snaps, workout_date, hard_prior_day=hard_prior_day
+                ):
+                    item["tone"] = "slate"
+                    item["note"] = f"Expected dip after prior-day load (vs {round(base)} ms avg)"
+                else:
+                    item["tone"] = {"up": "emerald", "down": "amber"}.get(item["direction"], "slate")
             elif key == "rhr":
                 item["direction"] = _direction(latest - base, RHR_FLAT_BPM)
                 item["tone"] = {"down": "emerald", "up": "amber"}.get(item["direction"], "slate")
@@ -300,6 +355,7 @@ def workout_report_data(
     other_sessions: Optional[list[dict]] = None,
     running_dynamics: Optional[dict] = None,
     late_drift: Optional[dict] = None,
+    hard_prior_day: bool = False,
 ) -> dict[str, Any]:
     """Structured session-overview payload (`workout_report_data`) stored in session state."""
     laps = data.get("lapData") if isinstance(data.get("lapData"), list) else []
@@ -325,7 +381,7 @@ def workout_report_data(
         "elevation": _elevation(data, series),
         "hr_zones": _hr_zones(series, hr_zones),
         "weather": _weather(weather),
-        "readiness": _readiness(dated_metrics, workout_date),
+        "readiness": _readiness(dated_metrics, workout_date, hard_prior_day=hard_prior_day),
         "other_sessions": [
             {"id": str(s.get("id") or ""), "title": s.get("title") or s.get("sport") or "Workout",
              "sport": s.get("sport") or ""}

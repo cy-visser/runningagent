@@ -98,8 +98,8 @@ describe("YearReviewModal", () => {
     expect(screen.queryByText(/cached in Firestore/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Only workouts since last sync/i)).not.toBeInTheDocument();
 
-    expect(screen.getByText("Zevenheuvelenloop Warm-Up 10K")).toBeInTheDocument();
-    expect(screen.getByText("CPC Loop Den Haag Half Marathon")).toBeInTheDocument();
+    expect(screen.getByText("Autumn Hills 10K")).toBeInTheDocument();
+    expect(screen.getByText("Coastal Half Marathon")).toBeInTheDocument();
     expect(screen.getByText("Pace @ LT2 (Threshold)")).toBeInTheDocument();
     expect(screen.getByText("2026 Peak Performances")).toBeInTheDocument();
     expect(screen.getAllByText(/Profile PR/).length).toBeGreaterThanOrEqual(1);
@@ -141,7 +141,7 @@ describe("YearReviewModal", () => {
     expect(onDiscuss).toHaveBeenCalledTimes(1);
     const prompt = onDiscuss.mock.calls[0][0] as string;
     expect(prompt).toContain("2,486 km");
-    expect(prompt).toContain("Zevenheuvelenloop Warm-Up 10K");
+    expect(prompt).toContain("Autumn Hills 10K");
 
     // Escape closes the modal
     fireEvent.keyDown(document, { key: "Escape" });

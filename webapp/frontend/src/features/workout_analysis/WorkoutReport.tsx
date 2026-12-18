@@ -293,7 +293,8 @@ function ReadinessChip({ item }: { item: WorkoutReadiness }) {
     <span
       data-testid="readiness-chip"
       data-key={item.key}
-      aria-label={`${item.label} ${item.value} ${item.unit}${item.direction ? `, ${item.direction}` : ""}`}
+      title={item.note ?? undefined}
+      aria-label={`${item.label} ${item.value} ${item.unit}${item.direction ? `, ${item.direction}` : ""}${item.note ? ` (${item.note})` : ""}`}
       className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-1.5 text-sm text-slate-700"
     >
       <Icon aria-hidden="true" className="h-4 w-4 text-slate-500" />

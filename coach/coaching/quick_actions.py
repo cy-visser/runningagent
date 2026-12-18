@@ -28,6 +28,7 @@ from ...features.plan_audit.fetch_plan_audit_data_tool import (
 )
 from ...features.plan_builder.apply_training_plan_tool import apply_training_plan_tool
 from ...features.plan_builder.fetch_plan_context_tool import fetch_plan_context_tool
+from ...features.plan_builder.stage_plan_deletion_tool import stage_plan_deletion_tool
 from ...features.trend_analysis.fetch_trend_data_tool import fetch_trend_data_tool
 from ...features.workout_analysis.analyze_workout_tool import analyze_workout_tool
 from ...features.workout_creator.apply_staged_changes_tool import apply_staged_changes_tool
@@ -38,12 +39,11 @@ logger = logging.getLogger(__name__)
 # Set per turn from the web BFF (`webapp/backend/app/quick_actions.py`; contract in test_structure).
 QUICK_ACTION_STATE_KEY = "temp:quick_action"
 QUICK_ACTION_PART_PREFIX = "[[running_coach:quick_action]]"
-# Marks the Build Plan opener invocation so `prepare_coach_request` attaches the brief intake prompt.
-PLAN_INTAKE_STATE_KEY = "temp:plan_intake_invocation"
 
 BIKE_WORKOUT_SKILL = "bike-workout-analysis"
 RUN_WORKOUT_SKILL = "workout-analysis"
 PLAN_INTAKE = "plan-builder:intake"
+PLAN_DELETE = "plan-builder:delete"
 PROJECT_RACE = "check-in-report:project"
 TREND_ANALYSIS = "trend-analysis"
 YEAR_REVIEW = "year-review"
@@ -57,25 +57,23 @@ QUICK_ACTIONS = {
     "plan-audit": (fetch_plan_audit_data_tool, frozenset({"start_date", "end_date"})),
     RUN_WORKOUT_SKILL: (analyze_workout_tool, frozenset({"date_str", "sport"})),
     "workout-creator": (apply_staged_changes_tool, frozenset({"staged_id"})),
-    PLAN_INTAKE: (fetch_plan_context_tool, frozenset()),
+    PLAN_INTAKE: (fetch_plan_context_tool, frozenset({"start_date", "end_date", "mode"})),
+    PLAN_DELETE: (stage_plan_deletion_tool, frozenset({"start_date", "end_date", "delete_events"})),
     "plan-builder:apply": (apply_training_plan_tool, frozenset({"staged_id", "week"})),
 }
-# Actions that execute code or use a dedicated non-SKILL.md prompt.
+# Actions that execute code, use a non-SKILL.md prompt, or use a `:`-suffixed key whose skill is
+# attached from tool output (`plan-builder:intake` activates `plan-builder` via `has_active_plan_context`).
 SKILL_FREE_ACTIONS = frozenset({
     TREND_ANALYSIS,
     YEAR_REVIEW,
     "workout-creator",
     "plan-builder:apply",
     PLAN_INTAKE,
+    PLAN_DELETE,
     PROJECT_RACE,
 })
 
 SYNTHETIC_THOUGHT_SIGNATURE = b"skip_thought_signature_validator"
-
-
-def is_plan_intake(state: Any, invocation_id: Optional[str]) -> bool:
-    """True during the Build Plan opener call (`plan-builder:intake`, this invocation only)."""
-    return bool(invocation_id) and bool(state) and state.get(PLAN_INTAKE_STATE_KEY) == invocation_id
 
 
 def _is_turn_start(llm_request: LlmRequest) -> bool:
@@ -128,8 +126,6 @@ def dispatch_quick_action(
     parts = quick_action_calls(action)
     if not parts:
         return None
-    if action.get("skill") == PLAN_INTAKE:
-        state[PLAN_INTAKE_STATE_KEY] = callback_context.invocation_id
     return LlmResponse(content=types.Content(role="model", parts=parts))
 
 
