@@ -11,7 +11,7 @@ In production, the **Vertex AI Agent Runtime** engine is served through the **Cl
 *   **Feature-Sliced Codebase**: Clear vertical slices (`features/<feature>/`) mapping each skill (`SKILL.md`) to its tool (`*_tool.py`), private helpers (`helpers/`), shared domain modules (`shared/`), and external integrations (`integrations/`), enforced by `tests/test_structure.py`.
 *   **Per-Runner KMS Credential Isolation**: Each runner links their own TrainingPeaks cookie in the Web App, encrypted with **Cloud KMS** (`AAD = b"users/{runner_id}"`) in `users/{runner_id}/private/trainingpeaks`.
 *   **Multi-Agent Orchestration (`coach/`)**: Deterministic email-based routing between onboarding (profile & goal-plan creation) and coaching.
-*   **Interactive Visual Reports**: Structured `checkin_report_data`, `trend_report_data`, and `audit_report_data` session state payloads render 90-day PMC charts, Sunset CTL progress rings, race-day projections, plan-audit calendars, and 6-month load-capacity ladders alongside coaching prose.
+*   **Interactive Visual Reports**: Structured check-in, trend and plan-audit payloads (emitted as ADK UI widgets, not session state) render 90-day PMC charts, Sunset CTL progress rings, race-day projections, plan-audit calendars, and 6-month load-capacity ladders alongside coaching prose.
 *   **Hourly Weather & Travel Context**: Correlates run splits with exact-hour Open-Meteo weather and scans calendar notes for travel.
 *   **Training Log & 6-Month Trend Analysis**: Stores deterministic workout records in `users/{id}/training_log` for long-horizon efficiency, decoupling, and weekly volume durability analysis.
 
@@ -66,13 +66,13 @@ Behavioural feature tests and architectural structure checks cover the agent (`t
 # Dev tools (import-linter enforces the import boundaries in .importlinter)
 pip install -r requirements-dev.txt
 
-# Agent behavioural + structure tests (10 tests)
+# Agent behavioural + structure tests (325 tests)
 python -m pytest tests/ -q
 
-# Web backend tests (4 tests)
+# Web backend tests (28 tests)
 (cd webapp/backend && python -m pytest tests/ -q)
 
-# Web frontend tests (5 co-located tests) + production bundle check
+# Web frontend tests (co-located) + production bundle check
 cd webapp/frontend && npm test -- --run && npm run build
 ```
 
@@ -82,6 +82,11 @@ Behavioural eval sets in `evals/` exercise the full agent with live credentials:
 # ADK 2.x: the eval set id must not contain a path, so run from evals/ ("n" answers the telemetry prompt)
 cd evals && echo n | DEV_RUNNER_EMAIL=you@yourdomain.com adk eval .. comprehensive_coach_evals.evalset.json --config_file_path eval_config.json
 ```
+
+`eval_config.json` requires exact tool arguments and ROUGE ≥ 0.8 against a canned reply, which free-form coaching answers
+cannot meet; use `eval_config_semantic.json` (expected tools by name in any order + an LLM-judged semantic match) to compare
+versions. Note: the evalsets start from a synthetic "Alex Runner" profile with no stored TrainingPeaks credential, so tools only
+reach TrainingPeaks if that profile resolves to a connected runner.
 
 ---
 
