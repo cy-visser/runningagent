@@ -18,7 +18,7 @@ from ...shared.sports import RUN_SPORTS
 from ...shared.tp_payloads import coerce_mcp_payload
 from ...shared.ui_channel import reply
 from ...shared.workout_builder import needs_builder
-from ...shared.workout_upsert import run_throttled
+from ...shared.workout_upsert import CALENDAR_UNAVAILABLE_TEXT, run_throttled
 from .helpers.compact_changes import expand_change_entries
 from .helpers.staged_changes import (
     BUILDER_CHECK,
@@ -118,7 +118,7 @@ def _slot_key(item: dict) -> tuple:
     return ("slot", day, sport)
 
 
-async def _planned_workouts(tool_context: ToolContext, days: list[date], cache: dict) -> list[dict]:
+async def _planned_workouts(tool_context: ToolContext, days: list[date], cache: dict) -> Optional[list[dict]]:
     if not days:
         return []
     start_s, end_s = iso_date(min(days)), iso_date(max(days))
@@ -132,9 +132,9 @@ async def _planned_workouts(tool_context: ToolContext, days: list[date], cache: 
         workouts = await tp_calls.fetch_workouts(tool_context, min(days), max(days))
         cache.update({"workouts": workouts, "w_start": start_s, "w_end": end_s})
         return workouts
-    except Exception as e:  # resolution falls back to creating; never block staging
+    except Exception as e:  # None: never diff against a calendar we could not read (apply would duplicate)
         logger.warning("Planned workouts unavailable for staging: %s", e)
-        return []
+        return None
 
 
 async def _planned_notes(tool_context: ToolContext, days: list[date], cache: dict) -> list[dict]:
@@ -156,7 +156,7 @@ async def _planned_notes(tool_context: ToolContext, days: list[date], cache: dic
         return []
 
 
-async def _planned_events(tool_context: ToolContext, days: list[date], cache: dict) -> list[dict]:
+async def _planned_events(tool_context: ToolContext, days: list[date], cache: dict) -> Optional[list[dict]]:
     if not days:
         return []
     start_s, end_s = iso_date(min(days)), iso_date(max(days))
@@ -170,9 +170,9 @@ async def _planned_events(tool_context: ToolContext, days: list[date], cache: di
         events = await tp_calls.fetch_events(tool_context, min(days), max(days))
         cache.update({"events": events, "e_start": start_s, "e_end": end_s})
         return events
-    except Exception as e:
+    except Exception as e:  # None: an existing event would be created twice
         logger.warning("Calendar events unavailable for staging: %s", e)
-        return []
+        return None
 
 
 async def _athlete_settings(tool_context: ToolContext, wanted: bool, cache: dict) -> Any:
@@ -288,6 +288,9 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
         _planned_notes(tool_context, staged_dates(note_deletes), tp_cache),
         _planned_events(tool_context, event_days, tp_cache),
     )
+    if workouts is None or existing_events is None:
+        reply(tool_context, CALENDAR_UNAVAILABLE_TEXT)
+        return json.dumps({"staged": 0, "reason": "calendar_unavailable"}, ensure_ascii=False, separators=(",", ":"))
 
     profile = tool_context.state.get("user_profile") or {}
     staged, problems = resolve_changes(raw, workouts, details, notes, events=existing_events, profile=profile)

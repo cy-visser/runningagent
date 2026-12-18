@@ -20,6 +20,13 @@ ACTION_CREATE = "create"
 ACTION_UPDATE = "update"
 ACTION_DELETE = "delete"
 
+# Coded reply when a calendar read failed: staging never diffs against a calendar it could not read (a
+# date-matched update would become a create, and applying it would duplicate the workout).
+CALENDAR_UNAVAILABLE_TEXT = (
+    "⚠️ **Nothing was staged:** I could not read your TrainingPeaks calendar to compare the changes with it. "
+    "Please try again in a moment."
+)
+
 WRITE_CONCURRENCY = 3
 BACKOFF_SECONDS = (2, 4, 8)
 _RATE_LIMITED = re.compile(r"\b429\b|too many requests", re.IGNORECASE)

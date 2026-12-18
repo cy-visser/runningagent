@@ -928,3 +928,32 @@ def test_trace_2581f1_and_cc55a4_first_try_staging_and_lean_errors(runner):
     assert kept == [{"why": "missing", "date_str": "2027-01-05", "current_structure": {"steps": []}}]
 
 
+
+# ------------------------------------------------------------------------------
+# Review regressions (B1, B2, B3)
+# ------------------------------------------------------------------------------
+
+def test_staging_never_diffs_against_an_unreadable_calendar(runner):
+    """B1: with tp_get_workouts failing, a date-matched update must not silently become a create."""
+    from running_coach.shared.workout_upsert import CALENDAR_UNAVAILABLE_TEXT
+
+    runner.failing_tools.add("tp_get_workouts")
+    ctx = runner.ctx()
+    result = _stage(_fresh(ctx), [CHANGES[0]])
+    assert result["staged"] == 0 and result.get("reason") == "calendar_unavailable"
+    assert STAGED_CHANGES_STATE_KEY not in ctx.state
+    assert ctx.reply_text() == CALENDAR_UNAVAILABLE_TEXT and ctx.actions.skip_summarization is True
+
+    # Same for a race event when tp_get_events fails (the event would otherwise be created twice).
+    runner.failing_tools = {"tp_get_events"}
+    ev_ctx = runner.ctx()
+    ev = _stage(_fresh(ev_ctx), ["2026-11-21: event B RunningRoad 10k Turkey Trot | goal=42:30"])
+    assert ev["staged"] == 0 and STAGED_CHANGES_STATE_KEY not in ev_ctx.state
+    assert ev_ctx.reply_text() == CALENDAR_UNAVAILABLE_TEXT
+
+    # Readable again: the same change resolves to the planned workout (update, not create).
+    runner.failing_tools.clear()
+    ok_ctx = runner.ctx()
+    assert _stage(_fresh(ok_ctx), [CHANGES[0]])["staged"] == 1
+    (change,) = ok_ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]
+    assert change["action"] == "update" and change["workout_id"]

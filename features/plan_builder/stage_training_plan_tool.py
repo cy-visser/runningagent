@@ -14,6 +14,7 @@ from ...shared.parallel_fetch import gather_labeled
 from ...shared.session_state import count_invocation_attempts, wrote_text_this_turn
 from ...shared.training_times import default_session_times
 from ...shared.ui_channel import reply
+from ...shared.workout_upsert import CALENDAR_UNAVAILABLE_TEXT
 from ...shared.session_codes.pace_zones import resolve_zones
 from .helpers.plan_context_text import PLAN_CONTEXT_STATE_KEY, TEMP_PLAN_EVENTS_KEY, TEMP_PLAN_WORKOUTS_KEY
 from .helpers.plan_diff import diff_events, diff_week
@@ -28,7 +29,6 @@ from .helpers.plan_expand import (
     resolve_plan_events,
 )
 from .helpers.plan_summary_text import (
-    CALENDAR_UNAVAILABLE_TEXT,
     ERRORS_MESSAGE,
     give_up_text,
     staged_reply,

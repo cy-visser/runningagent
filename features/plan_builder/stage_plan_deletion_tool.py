@@ -19,11 +19,10 @@ from ...shared.goal_plan import goal_list, race_day
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.race_events import event_date_iso, event_priority, format_event_summary, is_running_event
 from ...shared.ui_channel import reply
-from ...shared.workout_upsert import ACTION_DELETE, KIND_EVENT
+from ...shared.workout_upsert import ACTION_DELETE, CALENDAR_UNAVAILABLE_TEXT, KIND_EVENT
 from .helpers.plan_diff import ACTION_KEEP, diff_week
 from .helpers.plan_expand import MAX_WEEKS, MODE_DELETE, block_goal_for_plan, expand_week
 from .helpers.plan_summary_text import (
-    CALENDAR_UNAVAILABLE_TEXT,
     PAST_DELETE_WINDOW_TEXT,
     delete_staged_text,
     nothing_to_delete_text,
