@@ -162,8 +162,9 @@ def test_internal_tool_emits_zero_declarations_and_clean_tool_declarations_strip
     assert by_name["analyze_workout"].parameters_json_schema == {
         "type": "object",
         "properties": {
-            "date_str": {"type": "string", "nullable": True},
-            # Pydantic `Optional[X]` collapses to `X`: optionality is already "not in `required`".
+            # Vertex `nullable: true` is dropped and Pydantic `Optional[X]` collapses to `X`:
+            # optionality is already "not in `required`".
+            "date_str": {"type": "string"},
             "query": {"type": "string"},
             "models": {"items": {"type": "string"}, "type": "array"},
             "mixed": {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "null"}]},

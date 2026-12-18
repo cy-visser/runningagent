@@ -218,7 +218,7 @@ def test_baseline_prompt_and_tool_schemas_stay_lean_and_static(monkeypatch):
     stage_chars = len(json.dumps(by_name["stage_workout_changes"], ensure_ascii=False))
     total_tool_chars = sum(len(json.dumps(d, ensure_ascii=False)) for d in decls)
     assert stage_chars <= 971
-    assert all('{"type": "null"}' not in json.dumps(d) for d in decls)
+    assert all('{"type": "null"}' not in json.dumps(d) and '"nullable"' not in json.dumps(d) for d in decls)
     assert total_tool_chars <= 3800
 
     plan_si_chars = len(plan_req.config.system_instruction)
