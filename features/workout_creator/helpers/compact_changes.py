@@ -16,7 +16,7 @@ Supported string forms:
   * `"[W1 ]2026-11-30 | Tue: I 6x400 @4:18 r90\"; S 45' heavy-lower | Wed/Thu: E 6 | Sun: L 14"`
 """
 
-from datetime import date, timedelta
+from datetime import timedelta
 import re
 from typing import Any, Iterable
 

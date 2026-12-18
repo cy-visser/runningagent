@@ -330,8 +330,6 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
             totals_notes = [*kept_notes, *totals_notes]
         if not message and draft.get("message"):
             message = draft["message"]
-        all_days = [d for d in (parse_date(c.get("date")) for c in staged) if d]
-        days = sorted({*days, *all_days})
 
     not_found = [p for p in problems if p.get("reason") in ("workout_not_found", "note_not_found", "event_not_found")]
     refused = [p for p in problems if p.get("reason") == "cannot_delete_completed"]
@@ -368,12 +366,8 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
         if staged:
             staged_id = str(uuid.uuid4())
             tool_context.state[STAGED_CHANGES_STATE_KEY] = {"staged_id": staged_id, "changes": staged}
-            result.update({
-                "staged": len(staged),
-                "staged_id": staged_id,
-                "changes": _preview_staged_lines(staged),
-                "message": "Staged (unapplied; re-staging replaces this card—omit untouched TP dates).",
-            })
+            # Model-facing: counts + preview lines only (the card and Apply read staged_id from state).
+            result.update({"staged": len(staged), "changes": _preview_staged_lines(staged)})
             if totals_notes:
                 result["totals_from_builder"] = totals_notes
             strides = [c["date"][:10] for c in staged[:MAX_STAGED_PREVIEW_LINES] if c.get("strides_added")]
@@ -399,9 +393,6 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
         result["message"] = " ".join(messages)
     if not staged and not problems and not needs_structure and not result.get("reverted_untouched"):
         result["message"] = "No changes given; nothing staged."
-    all_window_days = sorted({*days, *event_days})
-    if all_window_days:
-        result["window"] = f"{iso_date(min(all_window_days))}..{iso_date(max(all_window_days))}"
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 

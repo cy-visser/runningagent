@@ -60,7 +60,8 @@ def test_staging_resolves_create_update_and_ambiguity_with_one_lookup_and_no_wri
     assert sorted(name for name, _ in runner.tp_calls) == ["tp_get_athlete_settings", "tp_get_workout", "tp_get_workouts"]
     assert _writes(runner) == []
     staged = ctx.state[STAGED_CHANGES_STATE_KEY]
-    assert result["staged"] == 4 and result["staged_id"] == staged["staged_id"]
+    assert result["staged"] == 4 and set(result) <= {"staged", "changes", "totals_from_builder", "strides_added",
+                                                     "ambiguous", "message"}
     by_title = {c["title"]: c for c in staged["changes"]}
     threshold = by_title["Threshold 4x2km"]
     assert threshold["action"] == "update" and threshold["replaces_title"] == "Threshold 2 x 15'"
@@ -90,14 +91,15 @@ def test_staging_resolves_create_update_and_ambiguity_with_one_lookup_and_no_wri
     assert {c["title"] for c in ambiguous["candidates"]} == {"Easy Run", "PM Shakeout"}
 
     # A new staging replaces the previous set.
-    again = _stage(ctx, [{"date_str": "2026-11-06", "title": "Fartlek 8x1'", "workout_id": "pm-run"}])
-    assert again["staged_id"] != result["staged_id"]
+    _stage(ctx, [{"date_str": "2026-11-06", "title": "Fartlek 8x1'", "workout_id": "pm-run"}])
+    assert ctx.state[STAGED_CHANGES_STATE_KEY]["staged_id"] != staged["staged_id"]
     assert [c["workout_id"] for c in ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]] == ["pm-run"]
 
 
 def test_apply_writes_every_staged_change_clears_staging_and_handles_stale_buttons(runner):
     ctx = runner.ctx()
-    staged_id = _stage(_fresh(ctx), CHANGES)["staged_id"]
+    _stage(_fresh(ctx), CHANGES)
+    staged_id = ctx.state[STAGED_CHANGES_STATE_KEY]["staged_id"]
 
     stale = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx), staged_id="00000000-0000-0000-0000-000000000000")))
     assert stale == {"success": False, "reason": "replaced"} and _writes(runner) == []
