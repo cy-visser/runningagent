@@ -9,6 +9,7 @@ from ...integrations.trainingpeaks import tp_calls
 from ...shared.calendar_notes import add_notes_to_weeks
 from ...shared.dates import get_today_date, iso_date, monday_of, parse_date
 from ...shared.long_run_facts import get_or_fetch_volume_history, read_cached_volume_history
+from ...shared import ui_channel
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.skill_protocol import PLAN_AUDIT_SKILL, with_protocol
@@ -80,7 +81,7 @@ async def fetch_plan_audit_data(
         prefetched_workouts=all_workouts,
         prefetched_start=prior_start,
     )
-    tool_context.state[AUDIT_REPORT_STATE_KEY] = audit_report_data(q_start, q_end, week_list)
+    ui_channel.report(tool_context, AUDIT_REPORT_STATE_KEY, audit_report_data(q_start, q_end, week_list))
     daily = coerce_mcp_payload(raw["fitness PMC"]).get("daily_data") or [] if raw["fitness PMC"] else []
     ctl = next((d.get("ctl") for d in reversed(daily) if d.get("ctl") is not None), None)
     goal_context = format_goal_context(ctl, history_entries)

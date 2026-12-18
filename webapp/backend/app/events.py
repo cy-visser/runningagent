@@ -72,22 +72,38 @@ def format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-# Coded replies of the agent's tools (`renderUiWidgets`; contract in running_coach/shared/ui_channel.py).
+# Coded replies and UI-only report payloads of the agent's tools (`renderUiWidgets`; contract in
+# running_coach/shared/ui_channel.py).
 UI_PROVIDER = "running_coach"
 REPLY = "reply"
+REPORT = "report"
+
+
+def _widget_data(adk_event: dict[str, Any], kind: str) -> list[dict[str, Any]]:
+    actions = adk_event.get("actions")
+    widgets = (actions.get("renderUiWidgets") or actions.get("render_ui_widgets")) if isinstance(actions, dict) else None
+    out = []
+    for widget in widgets if isinstance(widgets, list) else []:
+        payload = widget.get("payload") if isinstance(widget, dict) else None
+        if widget.get("provider") == UI_PROVIDER and isinstance(payload, dict) and payload.get("kind") == kind:
+            data = payload.get("data")
+            if isinstance(data, dict):
+                out.append(data)
+    return out
 
 
 def _reply_texts(adk_event: dict[str, Any]) -> list[str]:
-    actions = adk_event.get("actions")
-    widgets = (actions.get("renderUiWidgets") or actions.get("render_ui_widgets")) if isinstance(actions, dict) else None
-    texts = []
-    for widget in widgets if isinstance(widgets, list) else []:
-        payload = widget.get("payload") if isinstance(widget, dict) else None
-        if widget.get("provider") == UI_PROVIDER and isinstance(payload, dict) and payload.get("kind") == REPLY:
-            text = (payload.get("data") or {}).get("text")
-            if isinstance(text, str) and text:
-                texts.append(text)
-    return texts
+    return [t for d in _widget_data(adk_event, REPLY) if isinstance(t := d.get("text"), str) and t]
+
+
+def _report_payloads(adk_event: dict[str, Any]) -> dict[str, Any]:
+    """Whitelisted report payloads keyed like WHITELISTED_REPORT_KEYS: UI widgets (check-in, trend, audit)
+    plus the session-state ones (workout report, also read back by the agent)."""
+    found = dict(_extract_state_delta(adk_event))
+    for d in _widget_data(adk_event, REPORT):
+        if isinstance(d.get("key"), str):
+            found[d["key"]] = d.get("report")
+    return found
 
 
 def _extract_state_delta(adk_event: dict[str, Any]) -> dict[str, Any]:
@@ -178,8 +194,9 @@ class TurnEventTranslator:
             return out
 
         state_delta = _extract_state_delta(adk_event)
+        reports = _report_payloads(adk_event)
         for state_key, r_kind in WHITELISTED_REPORT_KEYS.items():
-            payload = state_delta.get(state_key)
+            payload = reports.get(state_key)
             if isinstance(payload, dict):
                 self.report_kind = r_kind
                 out.append(("report", {"kind": r_kind, "data": payload}))

@@ -47,7 +47,7 @@ def test_plan_audit_surfaces_goal_context_long_run_facts_and_web_payload(runner)
     header_lines = [ln for ln in out.splitlines() if ln.startswith("* **")]
     assert header_lines and not any("⚠" in ln or "10%" in ln or "%/week" in ln or "path" in ln for ln in header_lines)
 
-    report = json.loads(json.dumps(ctx.state.get("audit_report_data")))
+    report = json.loads(json.dumps(ctx.report("audit_report_data")))
     assert report["version"] == 1
     assert len(report["weeks"]) >= 4
     assert "volume_reference" not in report
@@ -131,7 +131,7 @@ def test_plan_audit_over_90_days_is_chunked_and_populated(runner):
     assert "Taper starts" in out
     assert "Threshold 2 x 15'" in out           # planned sessions near the start of the window too
     assert "unavailable" not in out.lower()
-    report = ctx.state.get("audit_report_data")
+    report = ctx.report("audit_report_data")
     assert report and len(report["weeks"]) == 15
 
 
@@ -143,7 +143,7 @@ def test_plan_audit_reports_tp_failure_instead_of_empty_schedule(runner):
     assert out.startswith("Error:")
     assert "TrainingPeaks" in out and "empty" in out
     assert "no runs planned" not in out
-    assert "audit_report_data" not in ctx.state
+    assert ctx.report("audit_report_data") is None
 
 
 def test_plan_audit_midweek_sunday_start_uses_full_iso_week_for_week2_vs_prior(runner):
@@ -220,7 +220,7 @@ def test_plan_audit_surfaces_workout_prescriptions_for_single_pass_evaluation(ru
     assert "Gym Heavy Machine & Unilateral S&C Protocol" not in out
 
     # Web payload sessions carry the full cleaned description (Plan code stripped) for hover breakdowns.
-    web_sessions = {s["title"]: s for s in ctx.state["audit_report_data"]["weeks"][0]["sessions"]}
+    web_sessions = {s["title"]: s for s in ctx.report("audit_report_data")["weeks"][0]["sessions"]}
     assert web_sessions["Intervals 6x800m"]["description"] == (
         '15\' WU · 4× (20" @ 4:08–4:31/km / 40" jog) · 6× (800 m @ 3:56–3:59/km / 2\' jog) · 10\' CD'
     )
@@ -251,7 +251,7 @@ def test_plan_audit_dedups_repeated_prescriptions_across_weeks_without_mutating_
     assert out.count(body) == 1
     assert "Str 'Strength: full body' 30' (same)" in out
     wk2_sc = next(
-        s for s in ctx.state["audit_report_data"]["weeks"][1]["sessions"]
+        s for s in ctx.report("audit_report_data")["weeks"][1]["sessions"]
         if s["title"] == "Strength: full body"
     )
     assert wk2_sc["description"] == sc_desc

@@ -64,20 +64,20 @@ def test_trend_analysis_gap_fills_flags_rate_limited_runs_and_builds_web_payload
     rows_section = out26.split("### Weekly rows", 1)[1].split("###", 1)[0]
     assert "(last 8 of 27 weeks" in rows_section
     assert sum(1 for line in rows_section.splitlines() if line.startswith("| 20")) == 8
-    assert len(ctx26.state["trend_report_data"]["weeks"]) == 27
+    assert len(ctx26.report("trend_report_data")["weeks"]) == 27
     comments = out26.split("### Athlete comments", 1)[1]
     assert "2026-09-01" not in comments and "2026-10-27" in comments   # older non-niggle comments dropped
     assert comments.count("Felt strong and controlled") == 1 and "(x" in comments  # repeated text once
 
     # Tables are rendered by the web UI from the payload, never spliced into the coach's text.
     assert ctx.state.get("trend_tables") is None
-    report = json.loads(json.dumps(ctx.state.get("trend_report_data")))
+    report = json.loads(json.dumps(ctx.report("trend_report_data")))
     assert report["version"] == 1
     assert len(report["weeks"]) >= 6
     assert report["key_run_label"] == "tempo/threshold"
-    progress26 = ctx26.state["trend_report_data"]["progress"]
+    progress26 = ctx26.report("trend_report_data")["progress"]
     assert progress26 and all("verdict" not in p and "arrow" in p and "higher_is_better" in p for p in progress26)
-    assert ctx26.state["trend_report_data"]["progress_basis"]["mode"] in ("window", "post_layoff")
+    assert ctx26.report("trend_report_data")["progress_basis"]["mode"] in ("window", "post_layoff")
     assert all("proven" in lv and "tolerated_share" in lv for lv in report["levels"])
     assert all("status" in t for t in report["outlook"]["targets"]) and "proven_km" in report["outlook"]
 
@@ -120,7 +120,7 @@ def test_trend_analysis_running_dynamics_backfill_does_not_mark_weeks_incomplete
     # Initial fill populates all records, then simulate stale pre-dynamics records missing dynamics_version.
     base_ctx = runner.ctx()
     asyncio.run(fetch_trend_data(base_ctx, weeks=6))
-    base_complete = {w["week"]: w["complete"] for w in base_ctx.state["trend_report_data"]["weeks"]}
+    base_complete = {w["week"]: w["complete"] for w in base_ctx.report("trend_report_data")["weeks"]}
     run_ids = [
         wid for wid, r in runner.training_records.items()
         if str(r.get("sport") or "").lower() == "run"
@@ -133,7 +133,7 @@ def test_trend_analysis_running_dynamics_backfill_does_not_mark_weeks_incomplete
 
     ctx = runner.ctx()
     asyncio.run(fetch_trend_data(ctx, weeks=6))
-    after_complete = {w["week"]: w["complete"] for w in ctx.state["trend_report_data"]["weeks"]}
+    after_complete = {w["week"]: w["complete"] for w in ctx.report("trend_report_data")["weeks"]}
     assert after_complete == base_complete
     # Other stale runs were upgraded to dynamics_version == 1.
     upgraded = [
@@ -169,10 +169,10 @@ def test_trend_analysis_running_dynamics_backfill_does_not_mark_weeks_incomplete
     assert "Running mechanics by pace band" in out2
     for verdict in ("🟢", "🟡", "🔴", "proven ", "on target"):
         assert verdict not in out2, verdict
-    dyn = ctx2.state["trend_report_data"]["dynamics"]
+    dyn = ctx2.report("trend_report_data")["dynamics"]
     assert dyn is not None and dyn["ref_pace_s"] is not None
     assert dyn["bands"] and dyn["late_fade"]["checked"] >= 1
-    assert any(w["rd_gct_ms"] is not None for w in ctx2.state["trend_report_data"]["weeks"])
+    assert any(w["rd_gct_ms"] is not None for w in ctx2.report("trend_report_data")["weeks"])
 
 
 def _lap(dur_s: float, speed_ms: float, hr: float, cadence: float = 172.0) -> dict:

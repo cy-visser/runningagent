@@ -139,6 +139,12 @@ class FakeContext:
     def render_ui_widget(self, ui_widget) -> None:
         self.ui_widgets.append(ui_widget)
 
+    def report(self, key: str) -> dict | None:
+        """The latest UI-only report payload (`ui_channel.report`) a tool sent under `key`, or None."""
+        found = [w.payload["data"]["report"] for w in self.ui_widgets
+                 if w.payload.get("kind") == "report" and w.payload["data"].get("key") == key]
+        return found[-1] if found else None
+
     def reply_text(self) -> str | None:
         """The latest coded reply a tool showed the runner (None if none)."""
         texts = [w.payload["data"]["text"] for w in self.ui_widgets if w.payload.get("kind") == "reply"]

@@ -13,6 +13,7 @@ from ...shared.goal_distance import resolve_goal_distance
 from ...shared.goal_plan import current_goal, goal_race_dates
 from ...shared.health_metrics import HEALTH_BASELINE_DAYS, extract_health_metrics_dated
 from ...shared.hr_pace_fit import LT_FIT_WEEKS, is_run, week_aerobic_ef
+from ...shared import ui_channel
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.skill_protocol import CHECK_IN_SKILL, with_protocol
@@ -194,10 +195,10 @@ async def fetch_checkin_data(
 
     # The web report renders the metrics, projection drivers and charts from this payload; the
     # coach reasons over the same numbers in the summary below and writes only the judgement.
-    tool_context.state[CHECKIN_REPORT_STATE_KEY] = checkin_report_data(
+    ui_channel.report(tool_context, CHECKIN_REPORT_STATE_KEY, checkin_report_data(
         q_start, q_end, fitness_data, race_projection, weekly_totals, dated_metrics,
         lt_paces=lt, dynamics=checkin_dynamics, layoff_info=layoff_info, missed=missed,
-    )
+    ))
 
     summary = compile_checkin_summary(
         lookback_days=(today_date - q_start).days,

@@ -13,6 +13,7 @@ from ...shared.goal_distance import resolve_goal_distance
 from ...shared.goal_plan import current_goal
 from ...shared.goal_projection.goal_trajectory import summarize_fitness
 from ...shared.goal_projection.predictor import build_goal_prediction, effective_window_start
+from ...shared import ui_channel
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.skill_protocol import TREND_ANALYSIS, with_protocol
@@ -207,11 +208,11 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     goal = goal_progress(profile, today, rows, fitness, race_projection)
 
     # The report renders charts and tables from this payload; the coach only writes recommendations.
-    tool_context.state[TREND_REPORT_STATE_KEY] = trend_report_data(
+    ui_channel.report(tool_context, TREND_REPORT_STATE_KEY, trend_report_data(
         start, today, rows, progress, levels, outlook, key_run_label=key_run_label(goal_label),
         goal_progress=goal, paces=pacing.get("paces"), paces_note=pacing.get("paces_note"),
         progress_basis=progress_basis, dynamics=dynamics_summary,
-    )
+    ))
 
     progress_table = format_progress_table(progress, progress_basis)
     if progress_table and pacing.get("lthr_check"):
