@@ -8,6 +8,7 @@ from .coach.coaching.quick_actions import QuickActionPlugin
 from .coach.model_config import ONBOARDING_MODEL, build_model
 from .coach.report_memory import ReportMemorySummarizer
 from .coach.onboarding.onboarding_agent import onboarding_node
+from .integrations import session_service
 from .coach.profile_router import (
     ROUTE_COACHING,
     ROUTE_NOT_LINKED,
@@ -41,7 +42,8 @@ app = App(
     name="running_coach",
     root_agent=root_agent,
     # QuickActionPlugin: web quick actions arrive as a message part (Agent Runtime drops state_delta).
-    plugins=[AutoTracingPlugin(), QuickActionPlugin()],
+    # SessionTtlPlugin: refreshes the Firestore TTL once per turn (no-op for non-firestore:// sessions).
+    plugins=[AutoTracingPlugin(), QuickActionPlugin(), session_service.SessionTtlPlugin()],
     # Token-threshold session compaction (retains the latest 6 raw events verbatim so warm sessions
     # under 24k tokens keep their 95%-discounted prefix KV cache intact and never compact mid-turn).
     # A Workflow root needs an explicit summarizer model; ReportMemorySummarizer preserves the

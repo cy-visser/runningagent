@@ -129,6 +129,8 @@ def test_container_agents_dir_registers_firestore_sessions_at_startup(tmp_path):
     dockerfile = (PACKAGE_ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert re.search(r"^COPY .*agents_dir_services\.py /app/agents/services\.py$", dockerfile, re.MULTILINE)
     assert "/app/agents" in dockerfile.split("CMD", 1)[1]
+    # The session service does not auto-create unknown session ids; the server does (same behaviour as before).
+    assert "--auto_create_session" in dockerfile.split("CMD", 1)[1]
 
     # Validate every shipped Python file against its container image's Python version (catches PEP 701 f-string
     # quote reuse on Python 3.11 even when local tests run on Python 3.13/3.14).
