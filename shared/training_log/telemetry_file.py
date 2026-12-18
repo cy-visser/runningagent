@@ -2,9 +2,14 @@
 
 import json
 import logging
+from pathlib import Path
+import tempfile
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
+
+# Where tp-mcp's `tp_analyze_workout` writes its per-workout JSON (tp_mcp.tools.analyze.ANALYSIS_DATA_DIR).
+ANALYSIS_DATA_DIR = Path(tempfile.gettempdir()) / "tp-mcp" / "analysis"
 
 _SERIES_KEYS = (
     "time", "HeartRate", "Speed", "Power", "Distance", "SmoothedAltitude", "Altitude",
@@ -35,5 +40,17 @@ def load_analysis_file(path: Any) -> tuple[Optional[list[dict]], Optional[dict]]
     except (OSError, ValueError, AttributeError) as e:
         logger.info("Time series unavailable (%s): %s", path, e)
         return None, None
+    _delete_if_analysis_file(path)
     series = [{k: p[k] for k in _SERIES_KEYS if k in p} for p in points if isinstance(p, dict)]
     return (series or None), extract_start_position(points)
+
+
+def _delete_if_analysis_file(path: Any) -> None:
+    """Deletes a loaded tp-mcp analysis file (each tp_analyze_workout call rewrites it); never touches other paths."""
+    resolved = Path(str(path)).resolve()
+    if resolved.parent != ANALYSIS_DATA_DIR.resolve():
+        return
+    try:
+        resolved.unlink(missing_ok=True)
+    except OSError as e:
+        logger.debug("Could not delete analysis file %s: %s", resolved.name, e)

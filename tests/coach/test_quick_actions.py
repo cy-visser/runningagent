@@ -16,8 +16,8 @@ from running_coach.coach.coaching.model_callbacks import SKILL_PROTOCOL_START
 from running_coach.coach.coaching.quick_actions import (
     QUICK_ACTION_PART_PREFIX,
     QUICK_ACTION_STATE_KEY,
-    SYNTHETIC_THOUGHT_SIGNATURE,
 )
+from running_coach.coach.model_config import SKIP_SIGNATURE
 from running_coach.features.plan_builder.stage_training_plan_tool import stage_training_plan
 from running_coach.shared.session_state import AUTH_EMAIL_STATE_KEY
 from running_coach.tests.fakes import EMAIL
@@ -90,19 +90,23 @@ def test_quick_action_dispatches_without_routing_and_preserves_exact_prefix_for_
     report_req, chat_req = llm.requests[0], llm.requests[1]
     declared = {d.name for t in report_req.config.tools for d in getattr(t, "function_declarations", None) or []}
     assert "fetch_trend_data" not in declared
-    assert '<skill_protocol name="trend-analysis" scope="immediately-following-reply-only">' in (
-        report_req.contents[-1].parts[0].text or ""
-    )
-    assert "### Next Block: Top 3" in (report_req.contents[-1].parts[0].text or "")
+    # The trend rubric comes back inside the tool result (persisted), not as a pinned/tail message.
+    result = str(report_req.contents[-1].parts[0].function_response.response)
+    assert '<skill_protocol name="trend-analysis" scope="immediately-following-reply-only">' in result
+    assert "### Next Block: Top 3" in result
 
-    # Exact prefix-cache invariant across Turn 0 -> Turn 1 (pinned report rubric stays in-place, not at tail):
+    # Exact prefix-cache invariant across Turn 0 -> Turn 1: contents are strictly append-only.
     assert report_req.config.thinking_config == chat_req.config.thinking_config
     assert _system_text(report_req) == _system_text(chat_req)
     assert report_req.config.tools == chat_req.config.tools
-    assert report_req.contents[:4] == chat_req.contents[:4]
-    assert sum(SKILL_PROTOCOL_START in (p.text or "") for c in chat_req.contents for p in c.parts or []) == 1
+    assert chat_req.contents[: len(report_req.contents)] == report_req.contents
+    assert sum(
+        str(p.function_response.response if p.function_response else p.text).count(SKILL_PROTOCOL_START)
+        for c in chat_req.contents
+        for p in c.parts or []
+    ) == 1
     assert SKILL_PROTOCOL_START not in (chat_req.contents[-1].parts[0].text or "")
-    assert chat_req.contents[1].parts[0].thought_signature == SYNTHETIC_THOUGHT_SIGNATURE
+    assert chat_req.contents[1].parts[0].thought_signature == SKIP_SIGNATURE
     assert QUICK_ACTION_STATE_KEY not in s.state
     user_texts = [p.text or "" for e in s.events if e.author == "user" for p in e.content.parts or []]
     assert not any(QUICK_ACTION_PART_PREFIX in t for t in user_texts)
@@ -347,3 +351,100 @@ def test_apply_plan_button_writes_one_week_without_any_llm_call(runner, monkeypa
     assert writes and all(d <= "2026-11-08" for d in writes)
     assert s.state["applied_training_plan"]["weeks_done"] == [1]
     assert events[-1].actions.skip_summarization
+
+
+class ScriptedLlm(BaseLlm):
+    """Calls the report/shoe tool on matching runner messages, then answers in text."""
+
+    requests: list = []
+
+    async def generate_content_async(
+        self, llm_request: LlmRequest, stream: bool = False
+    ) -> AsyncGenerator[LlmResponse, None]:
+        self.requests.append(llm_request.model_copy(deep=True))
+        last = llm_request.contents[-1]
+        text = " ".join(p.text or "" for p in last.parts or [])
+        tool = None
+        if not any(p.function_response for p in last.parts or []) and SKILL_PROTOCOL_START not in text:
+            tool = "fetch_plan_audit_data" if "Audit" in text else "lookup_shoes" if "shoe" in text else None
+        part = (
+            types.Part(function_call=types.FunctionCall(id=f"c{len(self.requests)}", name=tool, args={}), thought_signature=b"sig")
+            if tool
+            else types.Part(text="Short reply.", thought_signature=b"sig")
+        )
+        yield LlmResponse(content=types.Content(role="model", parts=[part]))
+
+
+def test_contents_stay_append_only_across_turns_with_report_rubric_exactly_once(runner, monkeypatch):
+    llm = ScriptedLlm(model="fake")
+    llm.requests = []
+    monkeypatch.setattr(coaching_agent, "model", llm)
+
+    async def scenario():
+        r = InMemoryRunner(app=app)
+        session = await r.session_service.create_session(app_name="running_coach", user_id="web_runner")
+        await _turn(r, session.id, "Audit my plan for the next 4 weeks")
+        await _turn(r, session.id, "Why is week 3 so light?")
+        await _turn(r, session.id, "Which shoe for the tempo?")
+
+    asyncio.run(scenario())
+
+    reqs = llm.requests
+    assert len(reqs) == 5  # (tool call + synthesis), chat, (tool call + synthesis)
+    for prev, nxt in zip(reqs, reqs[1:]):
+        # The transient shoe rubric is only ever the tail of the very last request.
+        assert nxt.contents[: len(prev.contents)] == prev.contents
+        assert _system_text(prev) == _system_text(nxt) and prev.config.tools == nxt.config.tools
+
+    def tags(req: LlmRequest) -> list[str]:
+        blob = "\n".join(
+            (p.text or "") + (str(p.function_response.response) if p.function_response else "")
+            for c in req.contents
+            for p in c.parts or []
+        )
+        return [t.split('"')[1] for t in blob.split(SKILL_PROTOCOL_START + " name=")[1:]]
+
+    assert [tags(r) for r in reqs] == [
+        [], ["plan-audit"], ["plan-audit"], ["plan-audit"], ["plan-audit", "shoe-advisor"]
+    ]
+
+
+def test_extract_quick_action_accepts_only_a_trailing_marker_with_valid_arguments(caplog):
+    from running_coach.coach.coaching.quick_actions import extract_quick_action
+
+    def msg(*texts: str) -> types.Content:
+        return types.Content(role="user", parts=[types.Part(text=t) for t in texts])
+
+    def marker(action: dict) -> str:
+        return QUICK_ACTION_PART_PREFIX + json.dumps(action)
+
+    # D6: typed text carrying the prefix with an out-of-range argument is rejected (and logged).
+    spoof = msg(marker({"skill": "trend-analysis", "args": {"weeks": 520}}))
+    assert extract_quick_action(spoof) is None
+    assert "Rejecting quick action trend-analysis" in caplog.text
+
+    # A marker that is not the LAST part is ordinary text: never an action, never stripped.
+    early = msg(marker({"skill": "trend-analysis", "args": {"weeks": 12}}), "and tell me more")
+    assert extract_quick_action(early) is None and len(early.parts) == 2
+
+    ok = msg("Trends", marker({"skill": "trend-analysis", "args": {"weeks": 12, "bogus": 1}}))
+    assert extract_quick_action(ok) == {"skill": "trend-analysis", "args": {"weeks": 12, "bogus": 1}}
+    assert [p.text for p in ok.parts] == ["Trends"]
+
+    for bad in (
+        {"skill": "workout-analysis", "args": {"date_str": "2026-13-45"}},
+        {"skill": "workout-analysis", "args": {"sport": "swim"}},
+        {"skill": "plan-builder:apply", "args": {"staged_id": "0f8fad5b-d9cb-469f-a165-70867728950e", "week": 0}},
+        {"skill": "plan-builder:delete", "args": {"start_date": "2027-01-04", "end_date": "2027-02-01", "delete_events": "yes"}},
+        {"skill": "workout-creator", "args": {"staged_id": "../../etc"}},
+        {"skill": "year-review", "args": {"year": True}},
+        {"skill": "nope"},
+    ):
+        assert extract_quick_action(msg("x", marker(bad))) is None, bad
+    for good in (
+        {"skill": "workout-analysis", "args": {"date_str": "today", "sport": "bike"}},
+        {"skill": "plan-builder:intake", "args": {"start_date": "2027-01-04", "end_date": "2027-02-28", "mode": "overhaul"}},
+        {"skill": "check-in-report:project", "args": {"refresh_analysis_cache": True}},
+        {"skill": "check-in-report"},
+    ):
+        assert extract_quick_action(msg("x", marker(good))) == good, good

@@ -23,24 +23,49 @@ def _fetch_json(url: str) -> dict:
         return json.loads(response.read().decode())
 
 
+class _GeocodeUnavailable(Exception):
+    """Transient geocoding failure (never cached)."""
+
+
 @functools.lru_cache(maxsize=128)
-def geocode_location(location: str) -> Optional[tuple[float, float]]:
-    """Helper to geocode a location string to (latitude, longitude) with LRU caching."""
+def _geocode_city(city: str) -> Optional[dict]:
+    """Cached Open-Meteo lookup; a definitive "no results" is cached as None, failures raise."""
+    geocode_url = (
+        "https://geocoding-api.open-meteo.com/v1/search"
+        f"?name={urllib.parse.quote(city)}&count=1&language=en&format=json"
+    )
     try:
-        city = location.split(",")[0].strip() if location else ""
-        if not city:
-            return None
-        geocode_url = (
-            "https://geocoding-api.open-meteo.com/v1/search"
-            f"?name={urllib.parse.quote(city)}&count=1&language=en&format=json"
-        )
         geocode_data = _fetch_json(geocode_url)
-        if geocode_data.get("results"):
-            result = geocode_data["results"][0]
-            return float(result["latitude"]), float(result["longitude"])
+        results = geocode_data.get("results")
+        if not results:
+            return None
+        result = results[0]
+        place = {"latitude": float(result["latitude"]), "longitude": float(result["longitude"])}
     except Exception as e:
+        raise _GeocodeUnavailable(str(e)) from e
+    if isinstance(result.get("timezone"), str) and result["timezone"]:
+        place["timezone"] = result["timezone"]
+    return place
+
+
+def geocode_place(location: str) -> Optional[dict]:
+    """Geocodes a location to `{"latitude", "longitude"[, "timezone"]}` (IANA timezone from Open-Meteo)."""
+    city = location.split(",")[0].strip() if location else ""
+    if not city:
+        return None
+    try:
+        place = _geocode_city(city)
+    except _GeocodeUnavailable as e:
         logger.warning("Geocoding failed for '%s': %s", location, e)
-    return None
+        return None
+    return dict(place) if place else None
+
+
+def geocode_location(location: str) -> Optional[tuple[float, float]]:
+    """Geocodes a location string to (latitude, longitude); transient failures are not cached."""
+    place = geocode_place(location)
+    return (place["latitude"], place["longitude"]) if place else None
+
 
 def _build_condition_map(
     location: str,

@@ -21,7 +21,8 @@ from app.profile_model import (
 )
 from app.profiles import ConnectConflictError
 from app.settings import Settings
-from app.trainingpeaks import ValidatedTpAccount
+from app.trainingpeaks import ValidatedTpAccount, resolve_connect_account
+from running_coach.shared.runner_identity import new_runner_id
 
 EMAIL = "alex@example.com"
 AUDIENCE = "/projects/123456789012/locations/europe-west4/services/running-coach-web"
@@ -89,9 +90,7 @@ class FakeProfileStore:
         ]
 
     async def connect_trainingpeaks(self, email: str, account: ValidatedTpAccount) -> dict[str, Any]:
-        by_email = await self.find_by_email(email)
-        if by_email and by_email[0] != account.runner_id:
-            raise ConnectConflictError("Email already linked to a different athlete.")
+        account = resolve_connect_account(account, await self.find_by_email(email))
         existing = self.users.get(account.runner_id)
         if existing is not None and (existing.get("email") or "").lower() != email.lower():
             raise ConnectConflictError("Runner profile already exists with a different email.")
@@ -101,6 +100,7 @@ class FakeProfileStore:
                 "firstname": account.firstname,
                 "lastname": account.lastname,
                 "email": email,
+                "runner_id": account.runner_id,
                 "onboarding_pending": True,
             }
         return {
@@ -208,10 +208,11 @@ def build_test_app():
             cookie=cookie,
             firstname="Alex",
             lastname="Runner",
-            runner_id="alex_runner",
+            runner_id=new_runner_id(2),
             tp_name="Alex Runner",
             tp_user_id=1,
             tp_athlete_id=2,
+            legacy_runner_id="alex_runner",
         )
 
     app.state.iap_verifier = fake_verify

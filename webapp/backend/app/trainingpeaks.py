@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import re
 from typing import Any, Optional
 
 from google.cloud import kms
 import httpx
+
+from running_coach.shared.runner_identity import get_user_id, new_runner_id, profile_user_id
 
 TP_API_BASE = "https://tpapi.trainingpeaks.com"
 COOKIE_NAME = "Production_tpAuth"
@@ -27,10 +29,11 @@ class ValidatedTpAccount:
     cookie: str
     firstname: str
     lastname: str
-    runner_id: str
+    runner_id: str  # opaque id for a new runner (see resolve_connect_account for existing ones)
     tp_name: str
     tp_user_id: Optional[int]
     tp_athlete_id: Optional[int]
+    legacy_runner_id: Optional[str] = None  # name-derived id of profiles created before opaque ids
 
 
 def clean_tp_cookie_input(raw: str) -> str:
@@ -50,14 +53,14 @@ def clean_tp_cookie_input(raw: str) -> str:
 
 
 def derive_runner_identity(first_name: Optional[str], last_name: Optional[str], full_name: Optional[str]) -> tuple[str, str, str]:
-    """Derives `(firstname, lastname, runner_id)` using the exact canonical rule as the agent."""
+    """Derives `(firstname, lastname, legacy_runner_id)`; the legacy id only matches pre-existing profiles."""
     fn = str(first_name or "").strip()
     ln = str(last_name or "").strip()
     if not fn and full_name:
         parts = str(full_name).strip().split(maxsplit=1)
         fn = parts[0] if parts else ""
         ln = parts[1] if len(parts) > 1 else ""
-    runner_id = f"{fn.lower()}_{ln.lower()}"
+    runner_id = get_user_id(fn, ln)
     if not fn or runner_id == "_":
         raise TrainingPeaksValidationError("TrainingPeaks account has no athlete name.")
     return fn, ln, runner_id
@@ -113,7 +116,7 @@ async def validate_tp_cookie(
         if not isinstance(user_obj, dict):
             raise TrainingPeaksValidationError("Unexpected TrainingPeaks user response.")
 
-        fn, ln, runner_id = derive_runner_identity(
+        fn, ln, legacy_id = derive_runner_identity(
             user_obj.get("firstName"),
             user_obj.get("lastName"),
             user_obj.get("fullName") or user_obj.get("name"),
@@ -121,20 +124,40 @@ async def validate_tp_cookie(
         tp_name = f"{fn} {ln}".strip()
         raw_uid = user_obj.get("userId")
         raw_aid = user_obj.get("personId") or user_obj.get("athleteId")
+        athlete_id = int(raw_aid) if isinstance(raw_aid, (int, float)) else None
         return ValidatedTpAccount(
             cookie=cookie,
             firstname=fn,
             lastname=ln,
-            runner_id=runner_id,
+            runner_id=new_runner_id(athlete_id),
             tp_name=tp_name,
             tp_user_id=int(raw_uid) if isinstance(raw_uid, (int, float)) else None,
-            tp_athlete_id=int(raw_aid) if isinstance(raw_aid, (int, float)) else None,
+            tp_athlete_id=athlete_id,
+            legacy_runner_id=legacy_id,
         )
     except httpx.RequestError as exc:
         raise TrainingPeaksValidationError(f"Could not reach TrainingPeaks: {exc}") from exc
     finally:
         if owns_client:
             await client.aclose()
+
+
+def resolve_connect_account(
+    account: ValidatedTpAccount, existing_by_email: Optional[tuple[str, dict[str, Any]]]
+) -> ValidatedTpAccount:
+    """Returns `account` with the doc id to use: the email's existing profile if it is this athlete's
+    (opaque id, or a legacy name-derived profile), else the new opaque id. Raises on a different athlete."""
+    if existing_by_email is None:
+        return account
+    found_id, doc = existing_by_email
+    same_athlete = found_id == account.runner_id or (
+        found_id == account.legacy_runner_id and profile_user_id(doc) == found_id
+    )
+    if not same_athlete:
+        raise ConnectConflictError(
+            f"This account is already linked to a different TrainingPeaks athlete than '{account.tp_name}'."
+        )
+    return replace(account, runner_id=found_id)
 
 
 def credential_aad(runner_id: str) -> bytes:

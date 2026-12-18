@@ -14,12 +14,12 @@ from google.genai import types
 
 from running_coach.coach.coaching.coaching_agent import coaching_agent
 from running_coach.coach.coaching.instruction import (
+    COACH_INSTRUCTION_HEAD,
     build_coach_instruction,
     build_profile_context,
     format_profile_summary,
 )
 from running_coach.coach.coaching.model_callbacks import apply_thinking_policy, get_skill_instructions
-from running_coach.coach.coaching.profile_context import inject_profile_context
 from running_coach.tests.fakes import FakeContext, PLAN_PROFILE, SINGLE_PROFILE
 
 STAGED = {"staged_workout_changes": {"staged_id": "s-1", "changes": [{"kind": "workout", "title": "Tempo"}]}}
@@ -35,8 +35,13 @@ def _thinking_for(text: str, state: dict | None = None, invocation_id: str = "in
 
 
 def test_coaching_instruction_notices_and_uniform_medium_thinking(runner):
-    plan_instr = build_coach_instruction(SimpleNamespace(state={"user_profile": dict(PLAN_PROFILE)}))
+    plan_instr = COACH_INSTRUCTION_HEAD
     plan_ctx = build_profile_context(dict(PLAN_PROFILE))
+    # InstructionProvider = static head + per-call profile block (no regex splicing).
+    assert build_coach_instruction(SimpleNamespace(state={"user_profile": dict(PLAN_PROFILE)})) == (
+        f"{plan_instr}\n\n{plan_ctx}"
+    )
+    assert build_coach_instruction(SimpleNamespace(state={})) == plan_instr
 
     assert "GOAL PLAN (" in plan_ctx
     assert "Today: 2026-10-27 (Tuesday)" in plan_ctx
@@ -75,7 +80,7 @@ def test_coaching_instruction_notices_and_uniform_medium_thinking(runner):
     intake_ctx = SimpleNamespace(
         state={"user_profile": dict(PLAN_PROFILE), "plan_context_cache": {"mode": "new"}}, invocation_id="inv-1"
     )
-    assert build_coach_instruction(intake_ctx) == plan_instr
+    assert build_coach_instruction(intake_ctx) == f"{plan_instr}\n\n{build_profile_context(dict(PLAN_PROFILE))}"
     assert "SKILL ROUTING" in plan_instr
     assert "the Update TrainingPeaks button is the runner's confirmation" in plan_instr
     assert "ONE `stage_workout_changes` call" in plan_instr
@@ -163,23 +168,6 @@ def test_profile_summary_shows_training_times_and_stays_compact():
     assert len(block.encode("utf-8")) <= 1250
 
 
-def test_inject_profile_context_strips_redundant_adk_agent_identity_boilerplate():
-    req = LlmRequest(
-        config=types.GenerateContentConfig(
-            system_instruction=(
-                "You are an expert running coach.\n\n"
-                'You are an agent. Your internal name is "coaching_agent". '
-                'The description about you is "Running coach and exercise physiologist.".\n\n'
-                "Available skills:\n\n<available_skills>\n- plan-audit: Audits.\n</available_skills>"
-            )
-        )
-    )
-    inject_profile_context(req, "<runner_profile>\nRUNNER PROFILE: Test\n</runner_profile>")
-    sys_text = req.config.system_instruction
-    assert 'internal name is "coaching_agent"' not in sys_text
-    assert "</available_skills>\n\n<runner_profile>" in sys_text
-
-
 def test_baseline_prompt_and_tool_schemas_stay_lean_and_static(monkeypatch):
     class BudgetSpyLlm(BaseLlm):
         requests: list = []
@@ -230,10 +218,12 @@ def test_baseline_prompt_and_tool_schemas_stay_lean_and_static(monkeypatch):
     stage_chars = len(json.dumps(by_name["stage_workout_changes"], ensure_ascii=False))
     total_tool_chars = sum(len(json.dumps(d, ensure_ascii=False)) for d in decls)
     assert stage_chars <= 971
-    assert total_tool_chars <= 4075
+    assert all('{"type": "null"}' not in json.dumps(d) for d in decls)
+    assert total_tool_chars <= 3800
 
     plan_si_chars = len(plan_req.config.system_instruction)
     single_si_chars = len(single_req.config.system_instruction)
-    assert plan_si_chars <= 3820
-    assert (single_si_chars + total_tool_chars) <= 7360
-    assert (plan_si_chars + total_tool_chars) <= 7885
+    # +132 chars: ADK's identity line is kept (no regex stripping).
+    assert plan_si_chars <= 3952
+    assert (single_si_chars + total_tool_chars) <= 7217
+    assert (plan_si_chars + total_tool_chars) <= 7742

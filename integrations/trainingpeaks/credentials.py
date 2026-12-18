@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from collections import OrderedDict
 import hashlib
 import logging
 import time
@@ -23,11 +24,12 @@ logger = logging.getLogger(__name__)
 
 CREDENTIAL_DOC_ID = "trainingpeaks"
 DOC_CACHE_TTL_S = 300.0
+MAX_CACHED_RUNNERS = 64  # bounds each per-runner cache below (LRU)
 
 _kms_client: Optional[kms.KeyManagementServiceClient] = None
-_doc_cache: dict[str, tuple[float, Optional[bytes]]] = {}
-_decrypt_cache: dict[str, str] = {}
-_runner_locks: dict[str, asyncio.Lock] = {}
+_doc_cache: "OrderedDict[str, tuple[float, Optional[bytes]]]" = OrderedDict()
+_decrypt_cache: "OrderedDict[str, str]" = OrderedDict()
+_runner_locks: "OrderedDict[str, asyncio.Lock]" = OrderedDict()
 
 
 class TrainingPeaksNotConnected(RuntimeError):
@@ -53,6 +55,20 @@ def clear_tp_credential_cache() -> None:
     _runner_locks.clear()
 
 
+def _lru_put(cache: OrderedDict, key: str, value: Any) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    for old in [k for k in cache if k != key][: max(0, len(cache) - MAX_CACHED_RUNNERS)]:
+        if not (isinstance(cache[old], asyncio.Lock) and cache[old].locked()):
+            del cache[old]
+
+
+def _runner_lock(runner_id: str) -> asyncio.Lock:
+    lock = _runner_locks.get(runner_id) or asyncio.Lock()
+    _lru_put(_runner_locks, runner_id, lock)
+    return lock
+
+
 def _coerce_ciphertext(raw: Any) -> Optional[bytes]:
     if isinstance(raw, (bytes, bytearray, memoryview)):
         data = bytes(raw)
@@ -74,7 +90,7 @@ async def _load_ciphertext(runner_id: str) -> Optional[bytes]:
 
     doc = await read_document(f"users/{runner_id}/private", CREDENTIAL_DOC_ID)
     ciphertext = _coerce_ciphertext((doc or {}).get("cookie_ciphertext"))
-    _doc_cache[runner_id] = (now + DOC_CACHE_TTL_S, ciphertext)
+    _lru_put(_doc_cache, runner_id, (now + DOC_CACHE_TTL_S, ciphertext))
     return ciphertext
 
 
@@ -96,20 +112,20 @@ async def get_runner_tp_cookie(runner_id: Optional[str]) -> Optional[str]:
     """Reads and KMS-decrypts `users/{runner_id}/private/trainingpeaks`, or returns None."""
     if not runner_id:
         return None
-    lock = _runner_locks.setdefault(runner_id, asyncio.Lock())
-    async with lock:
+    async with _runner_lock(runner_id):
         ciphertext = await _load_ciphertext(runner_id)
         if not ciphertext:
             return None
 
         digest = hashlib.sha256(credential_aad(runner_id) + b":" + ciphertext).hexdigest()
         if digest in _decrypt_cache:
+            _decrypt_cache.move_to_end(digest)
             return _decrypt_cache[digest]
 
         cookie = await asyncio.to_thread(_decrypt_ciphertext_sync, runner_id, ciphertext)
         if not cookie:
             return None
-        _decrypt_cache[digest] = cookie
+        _lru_put(_decrypt_cache, digest, cookie)
         return cookie
 
 

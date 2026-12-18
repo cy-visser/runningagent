@@ -53,7 +53,6 @@ resource "google_service_account" "web_sa" {
 locals {
   agent_roles = [
     "roles/aiplatform.user",                  # Call Gemini models
-    "roles/datastore.user",                   # Read/write Firestore sessions & reports
     "roles/cloudtrace.agent",                 # Write Telemetry traces
     "roles/logging.logWriter",                # Write Telemetry logs
     "roles/monitoring.metricWriter",          # Write Telemetry metrics (ADK --otel_to_cloud)
@@ -61,7 +60,6 @@ locals {
   ]
   web_roles = [
     "roles/aiplatform.user",   # Call Agent Runtime HTTP passthrough
-    "roles/datastore.user",    # Read/write Firestore profiles & encrypted credentials
     "roles/logging.logWriter", # Write Cloud Run logs
     "roles/cloudtrace.agent",  # Write Cloud Trace spans
   ]
@@ -79,6 +77,42 @@ resource "google_project_iam_member" "web_role_bindings" {
   project  = var.project_id
   role     = each.key
   member   = "serviceAccount:${google_service_account.web_sa.email}"
+}
+
+# 3b. Firestore access (sessions, reports, profiles, encrypted credentials) only on the running-coach
+#     database, not every database in the project.
+locals {
+  datastore_members = {
+    agent = google_service_account.agent_sa.email
+    web   = google_service_account.web_sa.email
+  }
+}
+
+resource "google_project_iam_member" "datastore_user" {
+  for_each = local.datastore_members
+  project  = var.project_id
+  role     = "roles/datastore.user"
+  member   = "serviceAccount:${each.value}"
+
+  condition {
+    title       = "running-coach-database-only"
+    description = "roles/datastore.user limited to the ${var.firestore_db_name} Firestore database"
+    expression  = "resource.name == \"projects/${var.project_id}/databases/${var.firestore_db_name}\""
+  }
+
+  lifecycle {
+    create_before_destroy = true # grant the conditional binding before the unconditional one goes
+  }
+}
+
+moved {
+  from = google_project_iam_member.agent_role_bindings["roles/datastore.user"]
+  to   = google_project_iam_member.datastore_user["agent"]
+}
+
+moved {
+  from = google_project_iam_member.web_role_bindings["roles/datastore.user"]
+  to   = google_project_iam_member.datastore_user["web"]
 }
 
 # 4. Retired Shared TrainingPeaks Cookie Secret
@@ -223,11 +257,24 @@ resource "google_storage_bucket" "traces" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
 
+  lifecycle_rule {
+    condition {
+      age = var.traces_retention_days
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
   lifecycle {
     ignore_changes = [encryption]
   }
 }
 
+# objectUser, not objectCreator: the OTel GenAI completion hook (gcsfs) calls `exists()` (objects.get) to
+# dedupe content-hashed system-instruction/tool-definition files and overwrites its fixed startup probe
+# object `.one_off_test_to_see_if_upload_works.jsonl` (needs objects.delete when it already exists);
+# with objectCreator the probe fails on the second start and completion uploads are disabled.
 resource "google_storage_bucket_iam_member" "agent_traces_access" {
   bucket = google_storage_bucket.traces.name
   role   = "roles/storage.objectUser"

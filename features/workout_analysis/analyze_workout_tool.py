@@ -38,6 +38,7 @@ from ...shared.running_dynamics import (
 from ...shared.runner_identity import profile_user_id
 from ...shared.runner_weather import fetch_weather_text, weather_at
 from ...shared.session_state import STANDALONE_WORKOUT_ALLOWED_TOOLS, invocation_tool_calls
+from ...shared.skill_protocol import with_workout_protocol
 from ...shared.sports import RUN_SPORTS, select_primary_workout
 from ...shared.tp_payloads import coerce_mcp_payload, parse_mcp_response
 from ...shared.ui_channel import reply
@@ -476,7 +477,7 @@ async def analyze_workout(
             today_date=today_date,
             standalone=standalone,
         )
-        return "\n\n".join(s for s in sections if s)
+        return with_workout_protocol("\n\n".join(s for s in sections if s), sport, standalone=standalone)
     except Exception as e:  # last resort over TP/MCP/parsing of one workout: the coach gets an error, not a crash
         logger.error("analyze_workout failed for %s: %s", workout_id, e)
         return f"Error: Failed to analyze workout {workout_id}: {e}"

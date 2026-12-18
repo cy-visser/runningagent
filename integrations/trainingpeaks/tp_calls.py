@@ -8,17 +8,21 @@ import time
 from typing import Any, Optional
 
 from google.adk.tools import ToolContext
+from opentelemetry import trace
 
 from .credentials import get_runner_tp_cookie, resolve_tp_cookie
-from .mcp_toolsets import get_tp_tool, warm_tp_toolset
+from .mcp_toolsets import tp_tool, warm_tp_toolset
 from ...shared.dates import ISO_DATE_FMT, parse_date
 from ...shared.health_metrics import extract_health_metrics_dated
 from ...shared.tp_payloads import coerce_mcp_payload
 
 logger = logging.getLogger(__name__)
+_tracer = trace.get_tracer(__name__)
 
 TP_MAX_RANGE_DAYS = 89  # TP list endpoints reject ranges > 90 days
 SESSION_TP_CACHE_TTL_S = 900.0  # 15 minutes per active coaching session
+# Bounded by count, not bytes: an entry holds one session's TP lists (typically <1 MB), so 64 caps memory at
+# tens of MB per replica; entries also expire after SESSION_TP_CACHE_TTL_S of inactivity.
 MAX_SESSION_TP_CACHES = 64
 _SESSION_TP_CACHE: "OrderedDict[tuple[str, str], dict[str, Any]]" = OrderedDict()
 
@@ -36,13 +40,19 @@ async def warm_runner_tp(runner_id: Optional[str]) -> None:
         if cookie:
             await warm_tp_toolset(cookie)
     except Exception as exc:
-        logger.debug("Ignoring background tp-mcp warm-up error for %s: %s", runner_id, exc)
+        logger.warning("Background tp-mcp warm-up failed: %s: %s", type(exc).__name__, exc)
 
 
 async def run_tp_tool(tool_context: ToolContext, tool_name: str, /, **node_input: Any) -> Any:
-    """Resolves a TrainingPeaks MCP tool by name for the active runner and invokes it."""
-    tool = await get_tp_tool(tool_name, await resolve_tp_cookie(tool_context.state))
-    return await tool_context.run_node(tool, node_input=node_input or None)
+    """Resolves a TrainingPeaks MCP tool by name for the active runner and invokes it directly.
+
+    Not via `tool_context.run_node`: an ADK tool node persists its full output (the raw TP payload)
+    as a session event, i.e. one blocking Firestore write per MCP call. The span carries no payload.
+    """
+    cookie = await resolve_tp_cookie(tool_context.state)
+    with _tracer.start_as_current_span(f"tp_mcp {tool_name}", attributes={"tp_mcp.tool": tool_name}):
+        async with tp_tool(tool_name, cookie) as tool:
+            return await tool.run_async(args=dict(node_input), tool_context=tool_context)
 
 
 def clear_session_tp_cache() -> None:

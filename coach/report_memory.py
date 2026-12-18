@@ -20,6 +20,8 @@ from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_request import LlmRequest
 from google.genai import types
 
+from ..shared.skill_protocol import strip_protocol
+
 REPORT_LABELS = {
     "fetch_plan_audit_data": "Plan audit",
     "get_schedule": "Schedule",
@@ -29,7 +31,6 @@ REPORT_LABELS = {
 }
 PLAN_APPLY = "apply_training_plan"
 PLAN_CONTEXT = "fetch_plan_context"
-LOAD_SKILL = "load_skill"
 MAX_SUMMARY_OUTPUT_TOKENS = 450
 
 REPORT_MEMORY_HEADER = (
@@ -135,7 +136,7 @@ def latest_report_blocks(events: list[Event]) -> list[str]:
             response = part.function_response
             if not response or response.name not in REPORT_LABELS:
                 continue
-            text = result_text(response)
+            text = strip_protocol(result_text(response))  # the rubric is not report data
             if _is_usable(text):
                 latest[response.name] = report_block(
                     response.name,
@@ -163,7 +164,7 @@ def _is_mid_plan_apply(events: list[Event]) -> bool:
 
 
 def _prepare_events_for_summary(events: list[Event]) -> list[Event]:
-    """Strips thoughts, legacy skill loads, and raw report dumps before LLM summarization."""
+    """Strips thoughts and raw report dumps before LLM summarization."""
     out: list[Event] = []
     for event in events:
         if not event.content or not event.content.parts or (event.actions and event.actions.compaction):
@@ -178,10 +179,7 @@ def _prepare_events_for_summary(events: list[Event]) -> list[Event]:
             if part.text and part.text.lstrip().startswith(REPORT_MEMORY_HEADER):
                 changed = True
                 continue
-            call, response = part.function_call, part.function_response
-            if (call and call.name == LOAD_SKILL) or (response and response.name == LOAD_SKILL):
-                changed = True
-                continue
+            response = part.function_response
             if response and (response.name in REPORT_LABELS or response.name == PLAN_CONTEXT):
                 part = part.model_copy(
                     update={
