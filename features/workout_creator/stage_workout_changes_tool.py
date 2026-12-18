@@ -12,7 +12,7 @@ from opentelemetry import trace
 
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.athlete_settings import sport_thresholds
-from ...shared.dates import get_today_date, iso_date, parse_date
+from ...shared.dates import get_today_date, parse_date
 from ...shared.session_codes.session_codes import code_sport, normalize as normalize_code
 from ...shared.session_state import count_invocation_attempts, wrote_text_this_turn
 from ...shared.sports import RUN_SPORTS
@@ -73,7 +73,6 @@ _NEEDS_STRUCTURE_MESSAGE = _STRUCTURE_SCHEMA_HINT + _NEEDS_RETRY_TAIL
 MAX_NEEDS_STRUCTURE_ATTEMPTS = 3
 MAX_STAGED_PREVIEW_LINES = 12
 _ATTEMPTS_STATE_KEY = "temp:needs_structure_attempts"
-_TP_CACHE_STATE_KEY = "temp:staging_tp_cache"
 _READY_DRAFT_STATE_KEY = "temp:staging_ready_draft"
 
 
@@ -119,72 +118,23 @@ def _slot_key(item: dict) -> tuple:
     return ("slot", day, sport)
 
 
-async def _planned_workouts(tool_context: ToolContext, days: list[date], cache: dict) -> Optional[list[dict]]:
+# TrainingPeaks reads go through tp_calls' session cache: a needs_structure retry (or a re-stage in the same
+# session) reads nothing twice until a write invalidates it.
+async def _calendar(fetch: Any, tool_context: ToolContext, days: list[date], what: str, on_error: Any) -> Any:
     if not days:
         return []
-    start_s, end_s = iso_date(min(days)), iso_date(max(days))
-    if (
-        isinstance(cache.get("workouts"), list)
-        and str(cache.get("w_start") or "") <= start_s
-        and str(cache.get("w_end") or "") >= end_s
-    ):
-        return cache["workouts"]
     try:
-        workouts = await tp_calls.fetch_workouts(tool_context, min(days), max(days))
-        cache.update({"workouts": workouts, "w_start": start_s, "w_end": end_s})
-        return workouts
-    except Exception as e:  # None: never diff against a calendar we could not read (apply would duplicate)
-        logger.warning("Planned workouts unavailable for staging: %s", e)
-        return None
+        return await fetch(tool_context, min(days), max(days))
+    except Exception as e:
+        logger.warning("%s unavailable for staging: %s", what, e)
+        return on_error
 
 
-async def _planned_notes(tool_context: ToolContext, days: list[date], cache: dict) -> list[dict]:
-    if not days:
-        return []
-    start_s, end_s = iso_date(min(days)), iso_date(max(days))
-    if (
-        isinstance(cache.get("notes"), list)
-        and str(cache.get("n_start") or "") <= start_s
-        and str(cache.get("n_end") or "") >= end_s
-    ):
-        return cache["notes"]
-    try:
-        notes = await tp_calls.fetch_notes(tool_context, min(days), max(days))
-        cache.update({"notes": notes, "n_start": start_s, "n_end": end_s})
-        return notes
-    except Exception as e:  # the note delete is then reported back as not found
-        logger.warning("Calendar notes unavailable for staging: %s", e)
-        return []
-
-
-async def _planned_events(tool_context: ToolContext, days: list[date], cache: dict) -> Optional[list[dict]]:
-    if not days:
-        return []
-    start_s, end_s = iso_date(min(days)), iso_date(max(days))
-    if (
-        isinstance(cache.get("events"), list)
-        and str(cache.get("e_start") or "") <= start_s
-        and str(cache.get("e_end") or "") >= end_s
-    ):
-        return cache["events"]
-    try:
-        events = await tp_calls.fetch_events(tool_context, min(days), max(days))
-        cache.update({"events": events, "e_start": start_s, "e_end": end_s})
-        return events
-    except Exception as e:  # None: an existing event would be created twice
-        logger.warning("Calendar events unavailable for staging: %s", e)
-        return None
-
-
-async def _athlete_settings(tool_context: ToolContext, wanted: bool, cache: dict) -> Any:
+async def _athlete_settings(tool_context: ToolContext, wanted: bool) -> Any:
     if not wanted:
         return None
-    if cache.get("has_settings"):
-        return cache.get("settings")
     try:
-        settings = await tp_calls.fetch_athlete_settings(tool_context)
-        cache.update({"has_settings": True, "settings": settings})
-        return settings
+        return await tp_calls.fetch_athlete_settings(tool_context)
     except Exception as e:  # pace targets then cannot be converted; those changes go back to the coach
         logger.warning("Athlete settings unavailable for staging: %s", e)
         return None
@@ -199,13 +149,9 @@ async def _current_workout(tool_context: ToolContext, workout_id: str) -> tuple[
     return workout_id, (data if isinstance(data, dict) and not data.get("isError") else None)
 
 
-async def _current_workouts(tool_context: ToolContext, workout_ids: list[str], cache: dict) -> dict[str, dict]:
-    cached_details: dict[str, dict] = cache.setdefault("details", {})
-    missing = [w for w in dict.fromkeys(workout_ids) if w not in cached_details]
-    if missing:
-        pairs = await run_throttled(missing, lambda w: _current_workout(tool_context, w))
-        cached_details.update({w: d for w, d in pairs if d})
-    return {w: cached_details[w] for w in dict.fromkeys(workout_ids) if w in cached_details}
+async def _current_workouts(tool_context: ToolContext, workout_ids: list[str]) -> dict[str, dict]:
+    pairs = await run_throttled(list(dict.fromkeys(workout_ids)), lambda w: _current_workout(tool_context, w))
+    return {w: d for w, d in pairs if d}
 
 
 def _compact_needs_structure(entries: list[dict]) -> list[dict]:
@@ -255,14 +201,6 @@ async def stage_workout_changes(
 `changes`: '2026-12-01: I 6x400 @4:10-4:15 w90"; delete strength' | '2026-12-25 -> 2026-12-26: run' | 'delete id=<wid>' | '2026-12-19: note Title | Text' | '2026-10-31: event B RunningRoad 10k Name | goal=42:30' (or {"date_str","title","structure":{"steps":[{"name","intensityClass":"warmUp|active|rest|coolDown","distance_m"|"duration_seconds","pace"}]}}).
 Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|@VO2),S (heavy-lower|full|core-hips|plyo|mobility),X (swim|walk); r2'|w90"; am|mid|pm; +create,-strides."""
     invocation = getattr(tool_context, "invocation_id", None)
-    saved_cache = tool_context.state.get(_TP_CACHE_STATE_KEY)
-    tp_cache: dict[str, Any] = (
-        dict(saved_cache)
-        if isinstance(saved_cache, dict) and saved_cache.get("invocation") == invocation
-        else {"invocation": invocation, "details": {}}
-    )
-    tp_cache["details"] = dict(tp_cache.get("details") or {})
-
     saved_draft = tool_context.state.get(_READY_DRAFT_STATE_KEY)
     draft = saved_draft if isinstance(saved_draft, dict) and saved_draft.get("invocation") == invocation else None
 
@@ -293,11 +231,13 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
         if str(c.get("workout_id") or "").strip() and not c.get("code")
     ]
     workouts, settings_raw, details, notes, existing_events = await asyncio.gather(
-        _planned_workouts(tool_context, days, tp_cache),
-        _athlete_settings(tool_context, wants_settings, tp_cache),
-        _current_workouts(tool_context, explicit_ids, tp_cache),
-        _planned_notes(tool_context, staged_dates(note_deletes), tp_cache),
-        _planned_events(tool_context, event_days, tp_cache),
+        # None: never diff against a calendar we could not read (apply would duplicate the workout / event).
+        _calendar(tp_calls.fetch_workouts, tool_context, days, "Planned workouts", None),
+        _athlete_settings(tool_context, wants_settings),
+        _current_workouts(tool_context, explicit_ids),
+        # A note delete is then reported back as not found.
+        _calendar(tp_calls.fetch_notes, tool_context, staged_dates(note_deletes), "Calendar notes", []),
+        _calendar(tp_calls.fetch_events, tool_context, event_days, "Calendar events", None),
     )
     if workouts is None or existing_events is None:
         reply(tool_context, CALENDAR_UNAVAILABLE_TEXT)
@@ -314,7 +254,7 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
                          and str(c.get("sport") or "").lower() in RUN_SPORTS)
                      or (change_label(c) == "Moved" and needs_builder(c.get("sport"))))]
     if to_check:
-        details = {**details, **await _current_workouts(tool_context, to_check, tp_cache)}
+        details = {**details, **await _current_workouts(tool_context, to_check)}
     staged, needs_structure, totals_notes = finalize_builders(
         staged, settings_raw, details, profile=profile, today=get_today_date()
     )
@@ -345,11 +285,9 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
         })
         if count_invocation_attempts(tool_context, _ATTEMPTS_STATE_KEY) >= MAX_NEEDS_STRUCTURE_ATTEMPTS:
             result["give_up"] = True
-            tool_context.state[_TP_CACHE_STATE_KEY] = None
             tool_context.state[_READY_DRAFT_STATE_KEY] = None
             reply(tool_context, builder_not_staged_text(needs_structure))  # stops the retries
         else:
-            tool_context.state[_TP_CACHE_STATE_KEY] = tp_cache
             tool_context.state[_READY_DRAFT_STATE_KEY] = {
                 "invocation": invocation,
                 "ready": staged,
@@ -357,7 +295,6 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
                 "message": message,
             }
     else:
-        tool_context.state[_TP_CACHE_STATE_KEY] = tp_cache if problems else None
         tool_context.state[_READY_DRAFT_STATE_KEY] = None
         prev_staged = tool_context.state.get(STAGED_CHANGES_STATE_KEY)
         staged, reverted_dates = drop_reverted_staged_updates(staged, prev_staged)

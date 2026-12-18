@@ -284,6 +284,7 @@ def test_targetless_non_active_steps_default_cleanly_and_post_stride_totals_pass
 
 def test_needs_structure_retry_reuses_tp_cache_and_merges_delta_only_fix(runner):
     ctx = runner.ctx()
+    ctx.session.id = "session-1"  # TrainingPeaks reads are cached per session (tp_calls)
     initial = [
         {"date_str": "2026-11-02", "code": "E 8"},
         {"date_str": "2026-11-03", "code": "T 3x2k r2'"},
@@ -662,8 +663,9 @@ def test_trace_6f2a_stale_id_walk_recovery_and_not_found_cache_reuse(runner):
     rep_steps = staged["2026-11-03"]["structured_workout"]["structure"][2]["steps"]
     assert rep_steps[1]["name"] == "Walk" and rep_steps[1]["intensityClass"] == "rest"
 
-    # 4. If a genuine `not_found` happens on an empty date, intra-turn `_TP_CACHE_STATE_KEY` stays warm (`0` TP calls on retry).
+    # 4. If a genuine `not_found` happens on an empty date, the session TP cache stays warm (`0` TP calls on retry).
     ctx_retry = runner.ctx()
+    ctx_retry.session.id = "session-retry"
     ctx_retry.invocation_id = "inv-not-found"
     first = _stage(
         ctx_retry,

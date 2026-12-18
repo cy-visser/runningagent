@@ -747,6 +747,7 @@ def test_bad_codes_stage_nothing_and_the_second_failure_stops_the_retries(runner
 
 def test_fetch_plan_context_is_compact_and_feeds_the_plan_window(runner):
     ctx = runner.ctx()
+    ctx.session.id = "session-1"  # TrainingPeaks reads are cached per session (tp_calls)
     text = asyncio.run(fetch_plan_context(ctx, "2026-11-02", "2027-04-18", "overhaul"))
     assert "PLAN CONTEXT (overhaul): 2026-11-02 → 2027-04-18 · 24 weeks" in text
     assert "T 4:42–4:54/km" in text and "@M 4:34–4:39/km (unbuffered Sub-3:15 Marathon)" in text
@@ -762,7 +763,7 @@ def test_fetch_plan_context_is_compact_and_feeds_the_plan_window(runner):
     cached = ctx.state["plan_context_cache"]
     assert (cached["start_date"], cached["end_date"], cached["mode"]) == ("2026-11-02", "2027-04-18", "overhaul")
     assert isinstance(cached["zones"], dict)
-    # Staging in the same turn reuses both cached zones and temp:plan_workouts (zero extra TP MCP calls),
+    # Staging in the same turn reuses the cached zones and the session TP cache (zero extra TP MCP calls),
     # and keeps plan_context_cache active for iterative Turn 3+ revisions until workouts are applied!
     runner.tp_calls.clear()
     result = _stage(ctx, {"weeks": [_week(1, "base")]})
@@ -830,6 +831,7 @@ def test_custom_bridge_block_context_preceding_volume_staging_and_guards(runner)
         {"id": "p-jun1", "date": "2027-06-12", "sport": "Run", "type": "planned", "title": "Race: Summer HM", "distance_planned_km": 21.1},
     ])
     ctx = runner.ctx(profile=multi_hm_profile)
+    ctx.session.id = "session-1"  # TrainingPeaks reads are cached per session (tp_calls)
     # Sun 2027-06-13 snaps to Mon 2027-06-14; Tue 2027-07-20 makes W6 partial (Mon-Tue).
     text = asyncio.run(fetch_plan_context(ctx, "2027-06-13", "2027-07-20", "new"))
     assert "PLAN CONTEXT (new): 2027-06-14 → 2027-07-20 · 6 weeks" in text
@@ -1274,3 +1276,13 @@ def test_resumed_week_counts_its_failures_once(runner, monkeypatch):
     runner.failing_tools = set()
     _apply(ctx, staged_id, 1)                                                     # Resume succeeds
     assert ctx.state["applied_training_plan"]["failed"] == 0
+
+
+def test_plan_staging_refuses_when_race_events_cannot_be_read(runner):
+    from running_coach.shared.workout_upsert import CALENDAR_UNAVAILABLE_TEXT
+
+    runner.failing_tools = {"tp_get_events"}
+    ctx = runner.ctx()
+    result = _stage(ctx, _plan(24))  # the block's goal race needs its TrainingPeaks event diffed
+    assert result["staged"] == 0 and "staged_training_plan" not in ctx.state
+    assert ctx.reply_text() == CALENDAR_UNAVAILABLE_TEXT

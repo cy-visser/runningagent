@@ -20,8 +20,6 @@ from ....shared.session_codes.pace_zones import zone_table_text
 from .plan_diff import MANAGED_SPORTS, sport_name
 from .plan_expand import MAX_WEEKS, block_goal_for_plan
 
-TEMP_PLAN_WORKOUTS_KEY = "temp:plan_workouts"
-TEMP_PLAN_EVENTS_KEY = "temp:plan_events"
 FREQUENCY_WEEKS = 8
 PRECEDING_RACE_LOOKBACK_DAYS = 42
 NOTE_CHARS = 60
