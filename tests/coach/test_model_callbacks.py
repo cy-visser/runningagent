@@ -128,8 +128,6 @@ def test_internal_tool_emits_zero_declarations_and_clean_tool_declarations_strip
                                 "title": "analyzeParams",
                                 "properties": {
                                     "date_str": {"type": "string", "title": "Date", "default": None, "nullable": True},
-                                    "include_weather": {"type": "boolean", "default": True},
-                                    "include_recovery": {"type": "boolean", "default": True},
                                 },
                             },
                             response_json_schema={"type": "string"},

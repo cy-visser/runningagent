@@ -90,14 +90,6 @@ def target_delta(ex: ExecutedStep, metric: Optional[str], thr: dict) -> Optional
     return 0.0, unit
 
 
-def format_target_delta(delta: Optional[tuple[float, str]]) -> str:
-    """'0' inside the range, '-4 s/km' / '+6 bpm' / '-12 W' outside it, '' when unknown."""
-    if delta is None:
-        return ""
-    value, unit = delta
-    return "0" if round(value) == 0 else f"{round(value):+d} {unit}"
-
-
 def _block_intensity(steps: list[ExecutedStep]) -> float:
     pairs = [((e.step.target_lo + e.step.target_hi) / 2, e.dur_s) for e in steps
              if e.step.target_lo is not None and e.step.target_hi is not None and e.dur_s > 0]

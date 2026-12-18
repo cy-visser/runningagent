@@ -92,7 +92,6 @@ _TERMINAL_STAGE_TOOLS = frozenset({"stage_workout_changes", "stage_training_plan
 
 # Python-only parameters used by direct callers / quick actions / tests, omitted from LLM JSON schemas.
 _HIDDEN_PARAMS: dict[str, frozenset[str]] = {
-    "analyze_workout": frozenset({"include_weather", "include_recovery"}),
     "fetch_checkin_data": frozenset({"refresh_analysis_cache"}),
     "fetch_plan_audit_data": frozenset({"weeks_forward", "weeks_back"}),
     "apply_staged_changes": frozenset({"staged_id"}),
