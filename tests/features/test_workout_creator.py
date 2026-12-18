@@ -730,7 +730,10 @@ def test_universal_step_tree_unrolls_nested_sets_parses_string_lengths_and_handl
     # Standing rest contributes 0 m (not None) so distance_km and tss_planned compute cleanly, and nested sets unrolled!
     assert track_sets["distance_km"] is not None and track_sets["tss_planned"] is not None
     assert '30" walk' in track_sets["structure_summary"] and "3' stand" in track_sets["structure_summary"]
-    begins = [b["begin"] for b in track_sets["structured_workout"]["structure"]]
+    from running_coach.shared.workout_builder import restore_geometry
+
+    native = restore_geometry(track_sets["structured_workout"], track_sets.get("builder_thr"))  # as written to TP
+    begins = [b["begin"] for b in native["structure"]]
     assert begins == sorted(begins) and len(set(begins)) >= 5  # distinct cumulative geometry per unrolled set
 
     ladder = staged["2026-11-10"]
@@ -957,3 +960,22 @@ def test_staging_never_diffs_against_an_unreadable_calendar(runner):
     assert _stage(_fresh(ok_ctx), [CHANGES[0]])["staged"] == 1
     (change,) = ok_ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]
     assert change["action"] == "update" and change["workout_id"]
+
+
+def test_staged_state_keeps_builders_without_derived_geometry_and_apply_restores_it(runner):
+    """B3: the chart polyline and block begin/end are derived data; state keeps the steps only (was 4.7 KB)."""
+    ctx = runner.ctx()
+    _stage(_fresh(ctx), CHANGES)
+    staged = ctx.state[STAGED_CHANGES_STATE_KEY]
+    builders = [c["structured_workout"] for c in staged["changes"] if c.get("structured_workout")]
+    assert len(builders) == 2 and all("polyline" not in b for b in builders)
+    assert all("begin" not in block for b in builders for block in b["structure"])
+    assert len(json.dumps(staged)) < 3700
+
+    asyncio.run(apply_staged_changes(_fresh(ctx)))
+    written = [kw["structured_workout"] for name, kw in runner.tp_calls
+               if name in ("tp_create_workout", "tp_update_workout") and kw.get("structured_workout")]
+    assert len(written) == 2
+    for native in written:  # TrainingPeaks still gets the full builder (geometry recomputed at write time)
+        assert native["polyline"] and all({"begin", "end"} <= block.keys() for block in native["structure"])
+        assert native["structure"][-1]["end"] > 0

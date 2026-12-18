@@ -11,13 +11,14 @@ from google.adk.tools import FunctionTool, ToolContext
 from opentelemetry import trace
 
 from ...integrations.trainingpeaks import tp_calls
+from ...shared.athlete_settings import sport_thresholds
 from ...shared.dates import get_today_date, iso_date, parse_date
 from ...shared.session_codes.session_codes import code_sport, normalize as normalize_code
 from ...shared.session_state import count_invocation_attempts, wrote_text_this_turn
 from ...shared.sports import RUN_SPORTS
 from ...shared.tp_payloads import coerce_mcp_payload
 from ...shared.ui_channel import reply
-from ...shared.workout_builder import needs_builder
+from ...shared.workout_builder import compact_builder, needs_builder
 from ...shared.workout_upsert import CALENDAR_UNAVAILABLE_TEXT, run_throttled
 from .helpers.compact_changes import expand_change_entries
 from .helpers.staged_changes import (
@@ -229,6 +230,16 @@ def _needs_structure_message(entries: list[dict]) -> str:
     return _NEEDS_CODE_FIX_MESSAGE if code_only else _NEEDS_STRUCTURE_MESSAGE
 
 
+def _compact_for_state(change: dict, settings_raw: Any) -> dict:
+    """Session state keeps builders without their derived geometry (restored at apply, see workout_upsert)."""
+    native = change.get("structured_workout")
+    if not isinstance(native, dict) or "polyline" not in native:
+        return change
+    thr = {"threshold_speed": sport_thresholds(settings_raw, change.get("sport")).get("threshold_speed")}
+    compact = compact_builder(native, thr)
+    return {**change, "structured_workout": compact, "builder_thr": thr} if compact else change
+
+
 def _preview_staged_lines(staged: list[dict]) -> list[str]:
     lines = [compact_staged_line(c) for c in staged[:MAX_STAGED_PREVIEW_LINES]]
     extra = len(staged) - MAX_STAGED_PREVIEW_LINES
@@ -307,6 +318,7 @@ Codes: E (+strides),R,L (+seg@pace),T,I,Rp,M,P,H,F,RACE,EVENT,REST,B (Z2|@SS|@T|
     staged, needs_structure, totals_notes = finalize_builders(
         staged, settings_raw, details, profile=profile, today=get_today_date()
     )
+    staged = [_compact_for_state(c, settings_raw) for c in staged]
 
     if draft and draft.get("ready"):
         touched = {_slot_key(c) for c in (*staged, *needs_structure, *problems)}

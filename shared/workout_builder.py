@@ -405,6 +405,19 @@ def with_geometry(native: dict, thr: dict) -> dict:
     return native
 
 
+def compact_builder(native: dict, thr: dict) -> Optional[dict]:
+    """The builder without its derived geometry (chart polyline, block begin/end; about a third of its size in
+    session state), or None when `restore_geometry(compact, thr)` would not reproduce `native` exactly."""
+    compact = {k: v for k, v in native.items() if k != "polyline"}
+    compact["structure"] = [{k: v for k, v in b.items() if k not in ("begin", "end")} for b in native.get("structure") or []]
+    return compact if restore_geometry(compact, thr) == native else None
+
+
+def restore_geometry(native: dict, thr: Optional[dict]) -> dict:
+    """The full builder TrainingPeaks needs: a compacted one (no polyline) gets its geometry back."""
+    return native if "polyline" in native else with_geometry(copy.deepcopy(native), thr or {})
+
+
 def builder_totals(native: dict, thr: dict) -> dict[str, Optional[float]]:
     """distance_km / duration_minutes / tss_planned from the builder (None where not derivable).
 

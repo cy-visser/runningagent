@@ -9,6 +9,7 @@ from google.adk.tools import ToolContext
 
 from ..integrations.trainingpeaks import tp_calls
 from .tp_payloads import coerce_mcp_payload
+from .workout_builder import restore_geometry
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +86,7 @@ async def write_workout(tool_context: ToolContext, change: dict) -> dict[str, An
     if change.get("tags"):
         node_input["tags"] = str(change["tags"])
     if change.get("structured_workout"):
-        node_input["structured_workout"] = change["structured_workout"]
+        node_input["structured_workout"] = restore_geometry(change["structured_workout"], change.get("builder_thr"))
     result = await _run(tool_context, spec["tool"], spec["verb"], "workout", node_input)
     if result["ok"] and change.get("workout_id"):
         result["id"] = change["workout_id"]
@@ -159,7 +160,7 @@ async def write_change(tool_context: ToolContext, change: dict) -> dict[str, Any
     else:
         writer = write_workout
     outcome = await writer(tool_context, change)
-    return {**{k: v for k, v in change.items() if k != "structured_workout"}, **outcome}
+    return {**{k: v for k, v in change.items() if k not in ("structured_workout", "builder_thr")}, **outcome}
 
 
 async def write_with_backoff(
