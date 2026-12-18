@@ -136,8 +136,6 @@ def test_internal_tool_emits_zero_declarations_and_clean_tool_declarations_strip
                                         "default": None,
                                     },
                                     "mixed": {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "null"}]},
-                                    "include_weather": {"type": "boolean", "default": True},
-                                    "include_recovery": {"type": "boolean", "default": True},
                                 },
                             },
                             response_json_schema={"type": "string"},

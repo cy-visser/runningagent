@@ -60,7 +60,8 @@ def test_staging_resolves_create_update_and_ambiguity_with_one_lookup_and_no_wri
     assert sorted(name for name, _ in runner.tp_calls) == ["tp_get_athlete_settings", "tp_get_workout", "tp_get_workouts"]
     assert _writes(runner) == []
     staged = ctx.state[STAGED_CHANGES_STATE_KEY]
-    assert result["staged"] == 4 and result["staged_id"] == staged["staged_id"]
+    assert result["staged"] == 4 and set(result) <= {"staged", "changes", "totals_from_builder", "strides_added",
+                                                     "ambiguous", "message"}
     by_title = {c["title"]: c for c in staged["changes"]}
     threshold = by_title["Threshold 4x2km"]
     assert threshold["action"] == "update" and threshold["replaces_title"] == "Threshold 2 x 15'"
@@ -90,14 +91,15 @@ def test_staging_resolves_create_update_and_ambiguity_with_one_lookup_and_no_wri
     assert {c["title"] for c in ambiguous["candidates"]} == {"Easy Run", "PM Shakeout"}
 
     # A new staging replaces the previous set.
-    again = _stage(ctx, [{"date_str": "2026-11-06", "title": "Fartlek 8x1'", "workout_id": "pm-run"}])
-    assert again["staged_id"] != result["staged_id"]
+    _stage(ctx, [{"date_str": "2026-11-06", "title": "Fartlek 8x1'", "workout_id": "pm-run"}])
+    assert ctx.state[STAGED_CHANGES_STATE_KEY]["staged_id"] != staged["staged_id"]
     assert [c["workout_id"] for c in ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]] == ["pm-run"]
 
 
 def test_apply_writes_every_staged_change_clears_staging_and_handles_stale_buttons(runner):
     ctx = runner.ctx()
-    staged_id = _stage(_fresh(ctx), CHANGES)["staged_id"]
+    _stage(_fresh(ctx), CHANGES)
+    staged_id = ctx.state[STAGED_CHANGES_STATE_KEY]["staged_id"]
 
     stale = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx), staged_id="00000000-0000-0000-0000-000000000000")))
     assert stale == {"success": False, "reason": "replaced"} and _writes(runner) == []
@@ -282,6 +284,7 @@ def test_targetless_non_active_steps_default_cleanly_and_post_stride_totals_pass
 
 def test_needs_structure_retry_reuses_tp_cache_and_merges_delta_only_fix(runner):
     ctx = runner.ctx()
+    ctx.session.id = "session-1"  # TrainingPeaks reads are cached per session (tp_calls)
     initial = [
         {"date_str": "2026-11-02", "code": "E 8"},
         {"date_str": "2026-11-03", "code": "T 3x2k r2'"},
@@ -660,8 +663,9 @@ def test_trace_6f2a_stale_id_walk_recovery_and_not_found_cache_reuse(runner):
     rep_steps = staged["2026-11-03"]["structured_workout"]["structure"][2]["steps"]
     assert rep_steps[1]["name"] == "Walk" and rep_steps[1]["intensityClass"] == "rest"
 
-    # 4. If a genuine `not_found` happens on an empty date, intra-turn `_TP_CACHE_STATE_KEY` stays warm (`0` TP calls on retry).
+    # 4. If a genuine `not_found` happens on an empty date, the session TP cache stays warm (`0` TP calls on retry).
     ctx_retry = runner.ctx()
+    ctx_retry.session.id = "session-retry"
     ctx_retry.invocation_id = "inv-not-found"
     first = _stage(
         ctx_retry,
@@ -730,7 +734,10 @@ def test_universal_step_tree_unrolls_nested_sets_parses_string_lengths_and_handl
     # Standing rest contributes 0 m (not None) so distance_km and tss_planned compute cleanly, and nested sets unrolled!
     assert track_sets["distance_km"] is not None and track_sets["tss_planned"] is not None
     assert '30" walk' in track_sets["structure_summary"] and "3' stand" in track_sets["structure_summary"]
-    begins = [b["begin"] for b in track_sets["structured_workout"]["structure"]]
+    from running_coach.shared.workout_builder import restore_geometry
+
+    native = restore_geometry(track_sets["structured_workout"], track_sets.get("builder_thr"))  # as written to TP
+    begins = [b["begin"] for b in native["structure"]]
     assert begins == sorted(begins) and len(set(begins)) >= 5  # distinct cumulative geometry per unrolled set
 
     ladder = staged["2026-11-10"]
@@ -928,3 +935,110 @@ def test_trace_2581f1_and_cc55a4_first_try_staging_and_lean_errors(runner):
     assert kept == [{"why": "missing", "date_str": "2027-01-05", "current_structure": {"steps": []}}]
 
 
+
+# ------------------------------------------------------------------------------
+# Review regressions (B1, B2, B3)
+# ------------------------------------------------------------------------------
+
+def test_staging_never_diffs_against_an_unreadable_calendar(runner):
+    """B1: with tp_get_workouts failing, a date-matched update must not silently become a create."""
+    from running_coach.shared.workout_upsert import CALENDAR_UNAVAILABLE_TEXT
+
+    runner.failing_tools.add("tp_get_workouts")
+    ctx = runner.ctx()
+    result = _stage(_fresh(ctx), [CHANGES[0]])
+    assert result["staged"] == 0 and result.get("reason") == "calendar_unavailable"
+    assert STAGED_CHANGES_STATE_KEY not in ctx.state
+    assert ctx.reply_text() == CALENDAR_UNAVAILABLE_TEXT and ctx.actions.skip_summarization is True
+
+    # Same for a race event when tp_get_events fails (the event would otherwise be created twice).
+    runner.failing_tools = {"tp_get_events"}
+    ev_ctx = runner.ctx()
+    ev = _stage(_fresh(ev_ctx), ["2026-11-21: event B RunningRoad 10k Turkey Trot | goal=42:30"])
+    assert ev["staged"] == 0 and STAGED_CHANGES_STATE_KEY not in ev_ctx.state
+    assert ev_ctx.reply_text() == CALENDAR_UNAVAILABLE_TEXT
+
+    # Readable again: the same change resolves to the planned workout (update, not create).
+    runner.failing_tools.clear()
+    ok_ctx = runner.ctx()
+    assert _stage(_fresh(ok_ctx), [CHANGES[0]])["staged"] == 1
+    (change,) = ok_ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]
+    assert change["action"] == "update" and change["workout_id"]
+
+
+def test_staged_state_keeps_builders_without_derived_geometry_and_apply_restores_it(runner):
+    """B3: the chart polyline and block begin/end are derived data; state keeps the steps only (was 4.7 KB)."""
+    ctx = runner.ctx()
+    _stage(_fresh(ctx), CHANGES)
+    staged = ctx.state[STAGED_CHANGES_STATE_KEY]
+    builders = [c["structured_workout"] for c in staged["changes"] if c.get("structured_workout")]
+    assert len(builders) == 2 and all("polyline" not in b for b in builders)
+    assert all("begin" not in block for b in builders for block in b["structure"])
+    assert len(json.dumps(staged)) < 3700
+
+    asyncio.run(apply_staged_changes(_fresh(ctx)))
+    written = [kw["structured_workout"] for name, kw in runner.tp_calls
+               if name in ("tp_create_workout", "tp_update_workout") and kw.get("structured_workout")]
+    assert len(written) == 2
+    for native in written:  # TrainingPeaks still gets the full builder (geometry recomputed at write time)
+        assert native["polyline"] and all({"begin", "end"} <= block.keys() for block in native["structure"])
+        assert native["structure"][-1]["end"] > 0
+
+
+def test_resume_after_an_ambiguous_create_timeout_never_duplicates_the_workout(runner, monkeypatch):
+    """B2: TrainingPeaks saved the create but the call errored; Resume re-reads the day and skips it."""
+    orig_run_tp = runner.run_tp_tool
+    timeouts = {"left": 1}
+
+    async def saved_then_timed_out(tool_context, name: str, **kw):
+        if name == "tp_create_workout" and timeouts["left"]:
+            timeouts["left"] -= 1
+            runner.workouts.append({"id": "w-saved", "date": kw["date"][:10], "start_time": kw["date"],
+                                    "title": kw["title"], "sport": kw["sport"], "type": "planned"})
+            raise TimeoutError("tp_create_workout timed out")
+        return await orig_run_tp(tool_context, name, **kw)
+
+    monkeypatch.setattr(tp_calls, "run_tp_tool", saved_then_timed_out)
+    ctx = runner.ctx()
+    _stage(_fresh(ctx), ["2026-11-04: E 6 +create", "2026-11-03: T 4x2k r2'"])
+    first = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx))))
+    assert first["partial"] is True and first["remaining"] == 1
+    (left,) = ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]
+    assert left["action"] == "create"
+
+    runner.tp_calls.clear()
+    resumed = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx))))
+    names = [n for n, _ in runner.tp_calls]
+    assert "tp_create_workout" not in names and names == ["tp_get_workouts"]  # one fresh (uncached) read
+    assert resumed["success"] is True and resumed["remaining"] == 0
+    assert sum(1 for w in runner.workouts if w["date"] == "2026-11-04" and w["sport"] == "Run") == 1
+    assert ctx.state[STAGED_CHANGES_STATE_KEY] is None
+    assert ctx.reply_text().startswith("✅ **TrainingPeaks updated:**")
+
+
+def test_resume_refuses_when_the_calendar_cannot_be_reread_and_concurrent_applies_are_refused(runner):
+    from running_coach.features.workout_creator import apply_staged_changes_tool
+    from running_coach.shared.workout_upsert import CALENDAR_UNAVAILABLE_TEXT
+
+    ctx = runner.ctx()
+    _stage(_fresh(ctx), ["2026-11-04: E 6 +create"])
+    runner.failing_tools = {"tp_create_workout"}
+    asyncio.run(apply_staged_changes(_fresh(ctx)))
+    assert len(ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]) == 1
+
+    runner.failing_tools = {"tp_get_workouts"}
+    runner.tp_calls.clear()
+    refused = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx))))
+    assert refused == {"success": False, "reason": "calendar_unavailable"}
+    assert ctx.reply_text() == CALENDAR_UNAVAILABLE_TEXT and _writes(runner) == []
+    assert len(ctx.state[STAGED_CHANGES_STATE_KEY]["changes"]) == 1  # still staged for the next Resume
+
+    # A second apply of the same staged set while the first is still writing is refused (two tabs).
+    staged_id = ctx.state[STAGED_CHANGES_STATE_KEY]["staged_id"]
+    apply_staged_changes_tool._APPLYING.add(staged_id)
+    try:
+        busy = json.loads(asyncio.run(apply_staged_changes(_fresh(ctx), staged_id=staged_id)))
+    finally:
+        apply_staged_changes_tool._APPLYING.discard(staged_id)
+    assert busy == {"success": False, "reason": "already_applying"}
+    assert ctx.reply_text() == apply_staged_changes_tool.ALREADY_APPLYING_TEXT

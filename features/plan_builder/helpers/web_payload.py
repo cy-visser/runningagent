@@ -72,7 +72,10 @@ def applied_after_week(
     for action, key in (("create", "created"), ("update", "updated"), ("delete", "deleted")):
         out[key] += ok.get(action, 0)
     out["deleted_events"] = int(out.get("deleted_events") or 0) + int(deleted_events)
-    out["failed"] += failed
+    # Failures are counted per week: a Resume replaces that week's count instead of adding to it.
+    failed_by_week = {**(applied.get("failed_by_week") or {}), str(week): failed}
+    out["failed_by_week"] = {k: v for k, v in failed_by_week.items() if v}
+    out["failed"] = sum(out["failed_by_week"].values())
     if failed:
         out["failed_weeks"] = sorted(set(out["failed_weeks"]) | {week})
     else:

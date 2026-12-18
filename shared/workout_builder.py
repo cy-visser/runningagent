@@ -24,8 +24,8 @@ MAX_DURATION_S = 86_400
 # Chart geometry only, for steps no threshold pace can convert (~6:00/km).
 NOMINAL_SPEED_MPS = 2.78
 
-_TIME_UNITS = {"second": 1.0, "minute": 60.0, "hour": 3600.0}
-_DIST_UNITS = {"meter": 1.0, "kilometer": 1000.0, "mile": 1609.344}
+TIME_UNITS = {"second": 1.0, "minute": 60.0, "hour": 3600.0}
+DIST_UNITS = {"meter": 1.0, "kilometer": 1000.0, "mile": 1609.344}
 _DEFAULT_NAMES = {"warmUp": "Warm up", "active": "Active", "rest": "Recovery", "coolDown": "Cool down",
                   "other": "Other"}
 _STEP_ZONE_BANDS: dict[str, tuple[int, int]] = {
@@ -154,10 +154,10 @@ def _resolve_step_length(raw: dict) -> tuple[Any, Any]:
         unit = str(raw["length"].get("unit") or "").strip().lower().rstrip("s")
         val = as_float(raw["length"].get("value"))
         if val is not None:
-            if unit in _DIST_UNITS:
-                dist_m = val * _DIST_UNITS[unit]
-            elif unit in _TIME_UNITS:
-                dur_s = val * _TIME_UNITS[unit]
+            if unit in DIST_UNITS:
+                dist_m = val * DIST_UNITS[unit]
+            elif unit in TIME_UNITS:
+                dur_s = val * TIME_UNITS[unit]
     return dist_m, dur_s
 
 
@@ -323,18 +323,18 @@ def parse_coach_structure(raw: Any, sport: Optional[str], thr: dict) -> tuple[Op
 # Lengths, geometry and totals
 # ------------------------------------------------------------------------------
 
-def _block_reps(block: dict) -> int:
+def block_reps(block: dict) -> int:
     length = block.get("length") or {}
     if length.get("unit") != "repetition":
         return 1
     return max(int(as_float(length.get("value")) or 1), 1)
 
 
-def _steps(block: dict) -> list[dict]:
+def block_steps(block: dict) -> list[dict]:
     return [s for s in (block.get("steps") or []) if isinstance(s, dict)]
 
 
-def _target(step: dict) -> tuple[Optional[float], Optional[float]]:
+def step_target(step: dict) -> tuple[Optional[float], Optional[float]]:
     """(low, high) of the first target; a reversed stored range (e.g. 50/40) is read in order."""
     targets = step.get("targets") or [{}]
     first = targets[0] if isinstance(targets[0], dict) else {}
@@ -342,6 +342,19 @@ def _target(step: dict) -> tuple[Optional[float], Optional[float]]:
     if lo is not None and hi is not None and lo > hi:
         lo, hi = hi, lo
     return lo, hi
+
+
+def step_length(step: dict) -> tuple[Optional[float], Optional[float]]:
+    """(seconds, metres) of a native step as written (only one is set; None, None when unreadable)."""
+    length = step.get("length") or {}
+    unit, value = str(length.get("unit") or "").lower(), as_float(length.get("value"))
+    if value is None:
+        return None, None
+    if unit in TIME_UNITS:
+        return value * TIME_UNITS[unit], None
+    if unit in DIST_UNITS:
+        return None, value * DIST_UNITS[unit]
+    return None, None
 
 
 def step_lengths(step: dict, metric: Optional[str], thr: dict) -> tuple[Optional[float], Optional[float]]:
@@ -352,15 +365,15 @@ def step_lengths(step: dict, metric: Optional[str], thr: dict) -> tuple[Optional
     value = as_float(length.get("value"))
     if value is None:
         return None, None
-    lo, hi = _target(step)
+    lo, hi = step_target(step)
     speed = thr["threshold_speed"] * lo / 100.0 if metric == PACE and thr.get("threshold_speed") and lo else None
-    if unit in _TIME_UNITS:
-        seconds = value * _TIME_UNITS[unit]
+    if unit in TIME_UNITS:
+        seconds = value * TIME_UNITS[unit]
         if metric == PACE and lo == 0 and hi == 0:
             return seconds, 0.0
         return seconds, (round(seconds * speed) if speed else None)
-    if unit in _DIST_UNITS:
-        metres = value * _DIST_UNITS[unit]
+    if unit in DIST_UNITS:
+        metres = value * DIST_UNITS[unit]
         return (metres / speed if speed else None), metres
     return None, None
 
@@ -386,11 +399,11 @@ def with_geometry(native: dict, thr: dict) -> dict:
     bars: list[tuple[float, float]] = []  # (length, maxValue) per executed step
     cumulative = 0.0
     for block in native.get("structure") or []:
-        lengths = [(_geometry_length(s, metric, thr, by_distance), _target(s)[1] or 0.0) for s in _steps(block)]
+        lengths = [(_geometry_length(s, metric, thr, by_distance), step_target(s)[1] or 0.0) for s in block_steps(block)]
         block["begin"] = round(cumulative)
-        cumulative += sum(length for length, _ in lengths) * _block_reps(block)
+        cumulative += sum(length for length, _ in lengths) * block_reps(block)
         block["end"] = round(cumulative)
-        bars += lengths * _block_reps(block)
+        bars += lengths * block_reps(block)
 
     total = sum(length for length, _ in bars)
     peak = max((value for _, value in bars), default=0.0)
@@ -405,6 +418,19 @@ def with_geometry(native: dict, thr: dict) -> dict:
     return native
 
 
+def compact_builder(native: dict, thr: dict) -> Optional[dict]:
+    """The builder without its derived geometry (chart polyline, block begin/end; about a third of its size in
+    session state), or None when `restore_geometry(compact, thr)` would not reproduce `native` exactly."""
+    compact = {k: v for k, v in native.items() if k != "polyline"}
+    compact["structure"] = [{k: v for k, v in b.items() if k not in ("begin", "end")} for b in native.get("structure") or []]
+    return compact if restore_geometry(compact, thr) == native else None
+
+
+def restore_geometry(native: dict, thr: Optional[dict]) -> dict:
+    """The full builder TrainingPeaks needs: a compacted one (no polyline) gets its geometry back."""
+    return native if "polyline" in native else with_geometry(copy.deepcopy(native), thr or {})
+
+
 def builder_totals(native: dict, thr: dict) -> dict[str, Optional[float]]:
     """distance_km / duration_minutes / tss_planned from the builder (None where not derivable).
 
@@ -414,10 +440,10 @@ def builder_totals(native: dict, thr: dict) -> dict[str, Optional[float]]:
     seconds_total, metres_total, weighted = 0.0, 0.0, 0.0
     seconds_ok = metres_ok = intensity_ok = True
     for block in native.get("structure") or []:
-        reps = _block_reps(block)
-        for step in _steps(block):
+        reps = block_reps(block)
+        for step in block_steps(block):
             seconds, metres = step_lengths(step, metric, thr)
-            lo, hi = _target(step)
+            lo, hi = step_target(step)
             if seconds is None:
                 seconds_ok = False
             else:
@@ -449,17 +475,17 @@ def _length_text(step: dict) -> str:
     length = step.get("length") or {}
     unit = str(length.get("unit") or "").lower()
     value = as_float(length.get("value")) or 0.0
-    if unit in _DIST_UNITS:
-        metres = value * _DIST_UNITS[unit]
+    if unit in DIST_UNITS:
+        metres = value * DIST_UNITS[unit]
         return f"{metres / 1000:g} km" if metres >= 1000 else f"{metres:g} m"
-    seconds = value * _TIME_UNITS.get(unit, 1.0)
+    seconds = value * TIME_UNITS.get(unit, 1.0)
     if seconds < 60:
         return f'{seconds:g}"'
     return f"{seconds / 60:g}'" if seconds % 60 == 0 else fmt_clock(seconds)
 
 
 def _target_text(step: dict, metric: Optional[str], thr: dict) -> str:
-    lo, hi = _target(step)
+    lo, hi = step_target(step)
     if lo is None or hi is None:
         return ""
     if metric == PACE and thr.get("threshold_speed") and lo > 0:
@@ -480,8 +506,8 @@ def main_target_text(native: Optional[dict], thr: dict) -> str:
     metric = native.get("primaryIntensityMetric")
     best, best_len = None, 0.0
     for block in native.get("structure") or []:
-        reps = _block_reps(block)
-        for step in _steps(block):
+        reps = block_reps(block)
+        for step in block_steps(block):
             if step.get("intensityClass") != "active":
                 continue
             total = _geometry_length(step, metric, thr, by_distance=False) * reps
@@ -493,7 +519,7 @@ def main_target_text(native: Optional[dict], thr: dict) -> str:
 def _rest_label_for_step(step: dict, metric: Optional[str]) -> str:
     """Derives the rest summary label from the numeric target band first (100% language-independent across
     localized step `name`s like 'Wandelpauze', 'Marche', 'ウォーク'), falling back to `name` only on custom metrics."""
-    lo, hi = _target(step)
+    lo, hi = step_target(step)
     if metric == PACE and lo is not None and hi is not None:
         if lo == 0 and hi == 0:
             return "stand"
@@ -540,10 +566,10 @@ def format_builder_steps(native: dict, thr: dict) -> list[str]:
     metric = native.get("primaryIntensityMetric")
     lines: list[str] = []
     for block in native.get("structure") or []:
-        texts = [_detailed_step_text(s, metric, thr) for s in _steps(block)]
+        texts = [_detailed_step_text(s, metric, thr) for s in block_steps(block)]
         if not texts:
             continue
-        reps = _block_reps(block)
+        reps = block_reps(block)
         inner = " / ".join(texts)
         idx = len(lines) + 1
         lines.append(f"{idx}. {reps}× ({inner})" if reps > 1 else f"{idx}. {inner}")
@@ -569,10 +595,10 @@ def builder_summary(native: dict, thr: dict) -> str:
     metric = native.get("primaryIntensityMetric")
     parts = []
     for block in native.get("structure") or []:
-        texts = [_step_text(s, metric, thr) for s in _steps(block)]
+        texts = [_step_text(s, metric, thr) for s in block_steps(block)]
         if not texts:
             continue
-        reps = _block_reps(block)
+        reps = block_reps(block)
         inner = " / ".join(texts)
         parts.append(f"{reps}× ({inner})" if reps > 1 and len(texts) > 1 else (f"{reps}× {inner}" if reps > 1 else inner))
     return " · ".join(parts)
@@ -583,11 +609,11 @@ def _coach_step(step: dict, metric: Optional[str], thr: dict) -> dict:
     unit = str(length.get("unit") or "").lower()
     value = as_float(length.get("value")) or 0.0
     out: dict[str, Any] = {"name": step.get("name"), "intensityClass": step.get("intensityClass") or "active"}
-    if unit in _DIST_UNITS:
-        out["distance_m"] = _exact(value * _DIST_UNITS[unit])
+    if unit in DIST_UNITS:
+        out["distance_m"] = _exact(value * DIST_UNITS[unit])
     else:
-        out["duration_seconds"] = _exact(value * _TIME_UNITS.get(unit, 1.0))
-    lo, hi = _target(step)
+        out["duration_seconds"] = _exact(value * TIME_UNITS.get(unit, 1.0))
+    lo, hi = step_target(step)
     out["intensity_min"], out["intensity_max"] = lo, hi
     if metric == PACE and thr.get("threshold_speed") and lo:
         out["pace"] = _target_text(step, metric, thr).removesuffix("/km")  # read-only hint
@@ -605,8 +631,8 @@ def coach_structure_from(native: dict, thr: dict) -> dict:
     metric = native.get("primaryIntensityMetric")
     steps: list[dict] = []
     for block in native.get("structure") or []:
-        inner = [_coach_step(s, metric, thr) for s in _steps(block)]
-        reps = _block_reps(block)
+        inner = [_coach_step(s, metric, thr) for s in block_steps(block)]
+        reps = block_reps(block)
         if reps > 1 or len(inner) > 1:
             steps.append({"type": "repetition", "reps": reps, "steps": inner})
         elif inner:

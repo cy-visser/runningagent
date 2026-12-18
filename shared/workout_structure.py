@@ -4,7 +4,9 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from .athlete_settings import sport_family
+from .strides import STRIDE_MAX_M, STRIDE_MAX_S, STRIDE_MIN_PCT, STRIDE_MIN_REPS  # neuromuscular strides
 from .units import as_float, fmt_clock, to_km
+from .workout_builder import DIST_UNITS, TIME_UNITS
 
 # Every session: skip the first 5 minutes (time HR needs to settle).
 PA_HR_SKIP_S = 300
@@ -15,16 +17,11 @@ MIN_WORK_BLOCK_S = 8 * 60
 # Time-series points slower than this are stops/walks and are excluded (km/h).
 MIN_RUN_SPEED_KPH = 3.0
 
-# Neuromuscular strides block detection (excluded from aerobic decoupling blocks).
-_STRIDE_MAX_S, _STRIDE_MAX_M = 30.0, 150.0
-_STRIDE_MIN_PCT, _STRIDE_MIN_REPS = 100.0, 3
 
 # Lap <-> step matching tolerances.
 TIME_TOL_ABS_S, TIME_TOL_REL = 10.0, 0.10
 DIST_TOL_ABS_M, DIST_TOL_REL = 50.0, 0.05
 
-_TIME_UNITS = {"second": 1.0, "minute": 60.0, "hour": 3600.0}
-_DIST_UNITS = {"meter": 1.0, "kilometer": 1000.0, "mile": 1609.344}
 WARMUP_INTENSITY, COOLDOWN_INTENSITY, REST_INTENSITY = "warmup", "cooldown", "rest"
 
 
@@ -115,8 +112,8 @@ def _planned_step(raw: dict, block: int, reps: int, rep: int, pos: int) -> Plann
         block=block, block_reps=reps, rep=rep, pos=pos,
         name=str(raw.get("name") or raw.get("intensityClass") or "Step"),
         intensity=str(raw.get("intensityClass") or "").lower(),
-        length_s=value * _TIME_UNITS[unit] if value is not None and unit in _TIME_UNITS else None,
-        length_m=value * _DIST_UNITS[unit] if value is not None and unit in _DIST_UNITS else None,
+        length_s=value * TIME_UNITS[unit] if value is not None and unit in TIME_UNITS else None,
+        length_m=value * DIST_UNITS[unit] if value is not None and unit in DIST_UNITS else None,
         target_lo=as_float(target.get("minValue")),
         target_hi=as_float(target.get("maxValue")),
         open_duration=bool(raw.get("openDuration")),
@@ -324,15 +321,15 @@ def _is_strides_execs(execs: list[ExecutedStep]) -> bool:
         return False
     if any("stride" in e.step.name.lower() for e in execs):
         return True
-    if execs[0].step.block_reps < _STRIDE_MIN_REPS:
+    if execs[0].step.block_reps < STRIDE_MIN_REPS:
         return False
     actives = [e.step for e in execs if e.step.intensity == "active"]
     if not actives:
         return False
     return all(
-        ((s.length_s is not None and s.length_s <= _STRIDE_MAX_S)
-         or (s.length_m is not None and s.length_m <= _STRIDE_MAX_M))
-        and s.target_lo is not None and s.target_lo >= _STRIDE_MIN_PCT
+        ((s.length_s is not None and s.length_s <= STRIDE_MAX_S)
+         or (s.length_m is not None and s.length_m <= STRIDE_MAX_M))
+        and s.target_lo is not None and s.target_lo >= STRIDE_MIN_PCT
         for s in actives
     )
 

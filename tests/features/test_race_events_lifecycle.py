@@ -216,7 +216,7 @@ def test_workout_creator_stages_and_applies_tp_events_create_and_update(runner):
         message="Adding missing TP events from plan audit.",
     )))
     assert res["staged"] == 2
-    staged_id = res["staged_id"]
+    staged_id = ctx.state["staged_workout_changes"]["staged_id"]
 
     # Apply staged events
     applied = json.loads(asyncio.run(apply_staged_changes(ctx, staged_id=staged_id)))
@@ -234,7 +234,7 @@ def test_workout_creator_stages_and_applies_tp_events_create_and_update(runner):
     assert staged_ev["action"] == "update"
     assert staged_ev["event_id"] is not None
 
-    applied2 = json.loads(asyncio.run(apply_staged_changes(ctx, staged_id=res2["staged_id"])))
+    applied2 = json.loads(asyncio.run(apply_staged_changes(ctx, staged_id=ctx.state["staged_workout_changes"]["staged_id"])))
     assert applied2["success"] is True
     assert len(runner.events) == 2  # updated in-place, still 2 events
 
@@ -299,7 +299,7 @@ def test_event_update_syncs_goal_distance_and_detects_stale_goal_distance(runner
     )))
     assert res["staged"] == 1
     runner.tp_calls.clear()
-    applied = json.loads(asyncio.run(apply_staged_changes(ctx, staged_id=res["staged_id"])))
+    applied = json.loads(asyncio.run(apply_staged_changes(ctx, staged_id=ctx.state["staged_workout_changes"]["staged_id"])))
     assert applied["success"] is True
 
     updates = [kw for n, kw in runner.tp_calls if n == "tp_update_event"]

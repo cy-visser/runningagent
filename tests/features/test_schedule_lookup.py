@@ -449,3 +449,17 @@ def test_get_schedule_strips_generic_easy_prose_and_dedups_repeated_prescription
     wk2_sessions = ctx.state[SCHEDULE_DATA_STATE_KEY]["weeks"][1]["sessions"]
     assert all(s["description"] == sc_desc for s in wk2_sessions if s["title"] == "General S&C Work")
 
+
+
+def test_schedule_and_workout_analysis_pick_the_same_primary_session():
+    """One shared ranking (sport tier, TSS, duration, then the earlier start) for both features."""
+    from running_coach.shared.sports import select_primary_workout
+
+    am = {"id": "am", "sport": "Run", "type": "completed", "tss_actual": 50, "duration_actual": 1.0,
+          "start_time": "2026-10-20T07:00:00"}
+    pm = {**am, "id": "pm", "start_time": "2026-10-20T18:00:00"}
+    bike = {"id": "b", "sport": "Bike", "type": "completed", "tss_actual": 90, "duration_actual": 2.0}
+    primary, others, matched = select_primary_workout([pm, bike, am])
+    assert primary["id"] == "am" and {w["id"] for w in others} == {"pm", "b"} and matched
+    assert select_primary_workout([pm, bike, am], "bike")[0]["id"] == "b"
+    assert select_primary_workout([pm, am], "strength")[2] is False

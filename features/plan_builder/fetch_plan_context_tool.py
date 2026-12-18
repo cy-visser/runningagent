@@ -14,8 +14,6 @@ from ...shared.tp_payloads import coerce_mcp_payload
 from ...shared.session_codes.pace_zones import resolve_zones
 from .helpers.plan_context_text import (
     PLAN_CONTEXT_STATE_KEY,
-    TEMP_PLAN_EVENTS_KEY,
-    TEMP_PLAN_WORKOUTS_KEY,
     latest_fitness,
     plan_context_text,
 )
@@ -113,18 +111,6 @@ async def fetch_plan_context(
         "today": iso_date(today),
         "zones": zones,
     }
-    if raw["workouts"] is not None:
-        tool_context.state[TEMP_PLAN_WORKOUTS_KEY] = {
-            "start": fetch_w_start_s,
-            "end": w_end,
-            "workouts": raw["workouts"],
-        }
-    if raw["events"] is not None:
-        tool_context.state[TEMP_PLAN_EVENTS_KEY] = {
-            "start": w_start,
-            "end": w_end,
-            "events": raw["events"],
-        }
     return plan_context_text(
         profile, start, end, mode, zones, history_entries, raw["workouts"],
         raw["notes"], fitness, events=raw["events"],
