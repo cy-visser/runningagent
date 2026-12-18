@@ -21,6 +21,7 @@ from .trainingpeaks import (
     ValidatedTpAccount,
     build_credential_document,
     encrypt_tp_cookie_sync,
+    resolve_connect_account,
 )
 
 CREDENTIAL_DOC_ID = "trainingpeaks"
@@ -143,12 +144,8 @@ class ProfileStore:
         if not self._settings.tp_cookie_kms_key:
             raise RuntimeError("TP_COOKIE_KMS_KEY is not configured.")
 
-        existing_by_email = await self.find_by_email(clean_email)
-        if existing_by_email and existing_by_email[0] != account.runner_id:
-            raise ConnectConflictError(
-                f"Account {clean_email} is already linked to runner '{existing_by_email[0]}', "
-                f"which does not match TrainingPeaks athlete '{account.tp_name}' ({account.runner_id})."
-            )
+        # KMS AAD and every path below use the resolved doc id (legacy name id or opaque id).
+        account = resolve_connect_account(account, await self.find_by_email(clean_email))
 
         user_ref = self._db().document(f"users/{account.runner_id}")
         user_snap = await user_ref.get()
@@ -174,6 +171,7 @@ class ProfileStore:
                 "firstname": account.firstname,
                 "lastname": account.lastname,
                 "email": clean_email,
+                "runner_id": account.runner_id,
                 "onboarding_pending": True,
             }
             await user_ref.set(skeleton)

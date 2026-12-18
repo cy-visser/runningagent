@@ -136,6 +136,8 @@ def merge_profile_data(
     email = normalize_email(temp_data.get("email"))
     if email:
         profile["email"] = email
+    if temp_data.get("runner_id"):
+        profile["runner_id"] = temp_data["runner_id"]
     if answers.get("goal_type") == GOAL_TYPE_PLAN:
         profile.update(_plan_fields(answers, temp_data.get("sub_goals"), temp_data.get("north_star")))
     for field in _MERGED_FIELDS:
@@ -177,6 +179,8 @@ async def create_profile_step(ctx: Context) -> str:
     )
     if incoming_email:
         temp_data["email"] = incoming_email
+    if runner_id := (ctx.state.get("user_profile") or {}).get("runner_id"):
+        temp_data["runner_id"] = runner_id  # opaque doc id of a new runner (kept in the saved profile)
 
     user_id = profile_user_id(temp_data)
     if not user_id:
