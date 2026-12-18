@@ -32,18 +32,15 @@ from ...shared.long_run_facts import LONG_RUN_HISTORY_WEEKS, format_history
 from ...shared.workout_status import is_workout_completed
 from .helpers.goal_progress import format_goal_context, goal_progress
 from .helpers.load_capacity import (
-    add_load_ratio,
     capacity_outlook,
     format_levels_table,
     format_outlook,
     goal_volume_targets,
-    ratio_vs_next_hrv,
     volume_levels,
 )
 from .helpers.pacing import analyse_pacing, format_pacing_details, format_pacing_tables
 from .helpers.progress import format_progress_table, progress_summary
 from .helpers.training_log_gapfill import GAPFILL_CONCURRENCY, GAPFILL_MAX_PER_CALL, gapfill_one
-from .helpers.training_patterns import format_patterns, training_patterns
 from .helpers.web_report import TREND_REPORT_STATE_KEY, trend_report_data
 from .helpers.weekly_rows import (
     LLM_RECENT_WEEKS,
@@ -180,10 +177,9 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     threshold_speed = thresholds.get("threshold_speed")
     lt1_hr = zones[1]["max"] if len(zones) >= 2 else None          # LT1 = top of TP HR zone 2
     ref_speed = reference_easy_speed(records)
-    rows = add_load_ratio(weekly_rows(records, daily_pmc, dated_metrics, start, today, unrecorded,
-                                      workouts=raw["workouts"],
-                                      goal_label=goal_label, lthr=lthr, lt1_hr=lt1_hr,
-                                      ref_speed_ms=ref_speed, threshold_speed=threshold_speed))
+    rows = weekly_rows(records, daily_pmc, dated_metrics, start, today, unrecorded,
+                       workouts=raw["workouts"], goal_label=goal_label, lthr=lthr, lt1_hr=lt1_hr,
+                       ref_speed_ms=ref_speed, threshold_speed=threshold_speed)
     run_dates = [
         d for r in records
         if str(r.get("sport") or "").lower() in RUN_SPORTS and (d := parse_date(r.get("date"))) is not None
@@ -194,9 +190,7 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     proven_km = max((lv["level"] for lv in levels if lv["proven"]), default=None)
     targets_km = goal_volume_targets(profile, today, proven_km, median_speed_ms=ref_speed)
     outlook = capacity_outlook(rows, levels, targets=targets_km)
-    rho, n_pairs = ratio_vs_next_hrv(rows)
     pacing = analyse_pacing(records, thresholds, zones, today)
-    patterns = training_patterns(rows)
     band_info = dynamics_by_band(records, thresholds.get("threshold_speed"), today)
     fade_info = late_fade_summary(records)
     dynamics_summary = (
@@ -241,7 +235,7 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     with_laps = sum(1 for r in records if r.get("laps"))
     comments = llm_comments(rows)
     long_run_line = format_long_run_history(rows)
-    capacity = format_outlook(outlook, rho, n_pairs) + (f"\n\n{long_run_line}" if long_run_line else "")
+    capacity = format_outlook(outlook) + (f"\n\n{long_run_line}" if long_run_line else "")
     recent = rows[-LLM_RECENT_WEEKS:]
     sections = [
         f"## Trend data: {iso_date(start)} to {iso_date(today)} ({weeks} weeks)",
@@ -251,21 +245,20 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
         + (f", {len(deferred)} older ones still waiting (gap-fill is capped at {GAPFILL_MAX_PER_CALL} per call; "
            "filled on the next calls)" if deferred else "")
         + ". Weeks with unrecorded workouts are marked and excluded from lap-based conclusions (EF, LT paces, "
-        "progress, patterns); weekly km/TSS come from the complete TrainingPeaks list.",
+        "progress); weekly km/TSS come from the complete TrainingPeaks list.",
         "### Goal context\n" + format_goal_context(goal, profile),
         tables,
         f"### Weekly rows (last {len(recent)} of {len(rows)} weeks; the summaries above cover all weeks "
         "and the web charts show every week)\n" + format_weekly_table(recent),
         "### Load capacity\n" + capacity,
         "### Pacing\n" + format_pacing_details(pacing),
-        "### Training patterns\n" + format_patterns(patterns),
     ]
     dyn_section = _format_dynamics_section(dynamics_summary, band_info, pending_dynamics)
     if dyn_section:
         sections.append("### Running dynamics & form\n" + dyn_section)
     if comments:
         sections.append(
-            f"### Athlete comments (raw; last {LLM_RECENT_WEEKS} weeks plus older niggles)\n"
+            f"### Athlete comments (raw; latest of the last {LLM_RECENT_WEEKS} weeks plus all niggles; xN = repeated)\n"
             + "\n".join(f"- {c}" for c in comments)
         )
     return "\n\n".join(sections)

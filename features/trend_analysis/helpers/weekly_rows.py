@@ -1,6 +1,5 @@
 from datetime import date, timedelta
 import re
-from statistics import mean, median
 from typing import Optional
 
 from ....shared.calendar_notes import truncate_note
@@ -11,7 +10,7 @@ from ....shared.health_metrics import HEALTH_BASELINE_DAYS
 from ....shared.hr_pace_fit import is_race_record, is_run, lt_paces, week_aerobic_ef
 from ....shared.running_dynamics import form_at_speed
 from ....shared.sports import NON_TRAINING_SPORTS, RUN_SPORTS
-from ....shared.units import as_float, fmt_clock
+from ....shared.units import as_float, fmt_clock, fmt_or_dash, mean_or_none, median_or_none
 from ....shared.workout_status import is_workout_completed
 
 SHORT_GOALS = frozenset({"5K", "10K"})   # key run = tempo/threshold steps (longer goals: the long run)
@@ -21,6 +20,7 @@ NIGGLE_RE = re.compile(r"\b(pain|painful|sore|soreness|niggle|tight|tightness|ca
 # The coach sees weekly rows and comments for the most recent weeks only; progress, capacity,
 # pacing and patterns are computed over the full window, and the web charts show every week.
 LLM_RECENT_WEEKS = 8
+LLM_MAX_COMMENTS = 8          # non-niggle comments shown (niggle / pain comments are always kept)
 
 # Key-run Pa:Hr: which sessions carry the goal-specific durability signal.
 KEY_BAND_PCT = (87.0, 102.0)                     # tempo/marathon + threshold bands (% threshold pace)
@@ -29,26 +29,26 @@ KEY_BLOCK_MIN_S = 600                            # HM/marathon: race-specific bl
 TEMPO_TITLE_RE = re.compile(r"tempo|threshold|cruise|\blt\b", re.IGNORECASE)
 
 
-def llm_comments(rows: list[dict], recent_weeks: int = LLM_RECENT_WEEKS) -> list[str]:
-    """Athlete comments for the coach: every comment from the recent weeks plus older niggle
-    comments (injury context), each capped like a calendar note."""
+def llm_comments(rows: list[dict], recent_weeks: int = LLM_RECENT_WEEKS, max_recent: int = LLM_MAX_COMMENTS) -> list[str]:
+    """Athlete comments for the coach: niggle comments (injury context) from any week plus the latest
+    `max_recent` other comments from the recent weeks; repeated texts appear once (latest date, count)."""
     cutoff = len(rows) - recent_weeks
+    latest: dict[str, tuple[str, int, bool]] = {}   # text -> (latest dated line, count, niggle)
+    for i, r in enumerate(rows):
+        for c in r["comments"]:
+            day, _, text = c.partition(": ")
+            niggle = bool(NIGGLE_RE.search(text))
+            if i < cutoff and not niggle:
+                continue
+            key = text.strip().casefold()
+            _, n, _ = latest.pop(key, ("", 0, niggle))
+            latest[key] = (c, n + 1, niggle)       # re-insert: dict order = latest occurrence
+    items = list(latest.values())
+    others = [it for it in items if not it[2]][-max_recent:]
     return [
-        truncate_note(c)
-        for i, r in enumerate(rows)
-        for c in r["comments"]
-        if i >= cutoff or NIGGLE_RE.search(c)
+        truncate_note(line) + (f" (x{n})" if n > 1 else "")
+        for line, n, niggle in items if niggle or (line, n, niggle) in others
     ]
-
-
-def _avg(values: list) -> Optional[float]:
-    values = [v for v in values if v is not None]
-    return mean(values) if values else None
-
-
-def _median(values: list) -> Optional[float]:
-    values = [v for v in values if v is not None]
-    return median(values) if values else None
 
 
 def _window(dated: list[tuple[date, float]], start: date, end: date) -> list[float]:
@@ -180,8 +180,8 @@ def weekly_rows(
         base_start, base_end = week - timedelta(days=HEALTH_BASELINE_DAYS), week - timedelta(days=1)
         health = {}
         for key in ("hrv", "rhr", "sleep"):
-            now = _avg(_window(metrics.get(key, []), week, min(week_end, end)))
-            base = _avg(_window(metrics.get(key, []), base_start, base_end))
+            now = mean_or_none(_window(metrics.get(key, []), week, min(week_end, end)))
+            base = mean_or_none(_window(metrics.get(key, []), base_start, base_end))
             health[key] = now
             health[f"{key}_base"] = base
         unrecorded = sum(week.isoformat() <= d[:10] <= week_end.isoformat() for d in unrecorded_dates or [])
@@ -213,7 +213,7 @@ def weekly_rows(
             "easy_ef": clean_ef,
             "ef_confounded": ef_confounded,
             "ef_confound_reason": ef_reason,
-            "key_decoupling": _median(key_decs),
+            "key_decoupling": median_or_none(key_decs),
             "key_sessions": len(key_decs),
             **lt_paces(records, capped_end, lthr, lt1_hr, threshold_speed=threshold_speed),
             "rd_gct_ms": form["gct_ms"] if form else None,
@@ -223,16 +223,12 @@ def weekly_rows(
             "rd_stride_m": form["stride_m"] if form else None,
             "rd_fade_runs": sum(1 for f in fades if f.get("fatigue_flag")),
             "rd_fade_checked": len(fades),
-            "rpe": _avg([(r.get("athlete") or {}).get("rpe") for r in recs]),
+            "rpe": mean_or_none([(r.get("athlete") or {}).get("rpe") for r in recs]),
             "niggle": any(NIGGLE_RE.search(c) for c in comments),
             "comments": comments,
         })
         week += timedelta(days=7)
     return rows
-
-
-def _f(value: Optional[float], fmt: str = "{:.0f}", suffix: str = "") -> str:
-    return fmt.format(value) + suffix if value is not None else "-"
 
 
 def _ef(r: dict) -> str:
@@ -245,19 +241,35 @@ def _lt(r: dict, key: str) -> str:
     return fmt_clock(pace) if pace else "-"
 
 
+_WEEKLY_COLUMNS = (
+    ("km", lambda r: f"{r['km']:.0f}"),
+    ("TSS", lambda r: f"{r['tss']:.0f}"),
+    ("Runs (Q)", lambda r: f"{r['runs']} ({r['quality']})"),
+    ("Long km", lambda r: f"{r['long_km']:.0f}"),
+    ("CTL", lambda r: fmt_or_dash(r["ctl"], "{:.1f}")),
+    ("EF", _ef),
+    ("HRV Δ", lambda r: fmt_or_dash(r["hrv_delta_pct"], "{:+.0f}", "%")),
+    ("RHR Δ", lambda r: fmt_or_dash(r["rhr_delta"], "{:+.0f}")),
+    ("Sleep", lambda r: fmt_or_dash(r["sleep_h"], "{:.1f}", "h")),
+    ("LT1", lambda r: _lt(r, "lt1")),
+    ("LT2", lambda r: _lt(r, "lt2")),
+    ("Key Pa:Hr", lambda r: fmt_or_dash(r.get("key_decoupling"), "{:.1f}", "%")),
+    ("RPE", lambda r: fmt_or_dash(r["rpe"], "{:.1f}")),
+    ("Niggle", lambda r: "yes" if r["niggle"] else ""),
+)
+
+
 def format_weekly_table(rows: list[dict]) -> str:
-    lines = ["| Week | km | TSS | Runs (Q) | Long km | CTL | EF | HRV Δ | RHR Δ | Sleep | LT1 | LT2 | Key Pa:Hr | RPE | Niggle |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-    for r in rows:
+    """Weekly rows for the coach; columns empty in every shown week are dropped."""
+    cells = [[fn(r) for _, fn in _WEEKLY_COLUMNS] for r in rows]
+    keep = [i for i in range(len(_WEEKLY_COLUMNS)) if any(c[i] not in ("-", "") for c in cells)]
+    lines = ["| Week | " + " | ".join(_WEEKLY_COLUMNS[i][0] for i in keep) + " |",
+             "|---|" + "---|" * len(keep)]
+    for r, c in zip(rows, cells):
         tag = (" (layoff)" if r.get("is_layoff") else
                f" ({r['unrecorded']} unrecorded)" if r.get("unrecorded") else
                "" if r["complete"] else " (partial)")
-        lines.append(
-            f"| {r['week'].isoformat()}{tag} | {r['km']:.0f} | {r['tss']:.0f} | {r['runs']} ({r['quality']}) "
-            f"| {r['long_km']:.0f} | {_f(r['ctl'], '{:.1f}')} | {_ef(r)} | {_f(r['hrv_delta_pct'], '{:+.0f}', '%')} "
-            f"| {_f(r['rhr_delta'], '{:+.0f}')} | {_f(r['sleep_h'], '{:.1f}', 'h')} "
-            f"| {_lt(r, 'lt1')} | {_lt(r, 'lt2')} | {_f(r.get('key_decoupling'), '{:.1f}', '%')} "
-            f"| {_f(r['rpe'], '{:.1f}')} | {'yes' if r['niggle'] else ''} |")
+        lines.append(f"| {r['week'].isoformat()}{tag} | " + " | ".join(c[i] for i in keep) + " |")
     lines += ["", "EF = median aerobic efficiency (m/min per bpm; * = windy, warm, or < 2 runs). "
               "LT1/LT2 = strictly interpolated pace at top of zone 2 / at LTHR (rolling 4-wk calm/cool fit; "
               "no extrapolation)."]

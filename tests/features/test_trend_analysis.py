@@ -8,7 +8,6 @@ from datetime import date
 
 from running_coach.features.trend_analysis.fetch_trend_data_tool import fetch_trend_data
 from running_coach.features.trend_analysis.helpers.load_capacity import (
-    add_load_ratio,
     capacity_outlook,
     goal_volume_targets,
     week_tolerated,
@@ -36,7 +35,7 @@ def test_trend_analysis_gap_fills_flags_rate_limited_runs_and_builds_web_payload
     assert "Long-run history (longest run of each of the last " in out
     assert "no computed long-run target" in out and "Long-run target" not in out
     assert "### Pacing" in out
-    assert "### Training patterns" in out
+    assert "### Training patterns" not in out and "Load ratio" not in out and "R²" not in out
     assert "Felt strong and controlled" in out
     assert "### Goal context" in out
     assert "- Current block (upcoming block, not started yet): Sub-43 10K, race 2027-02-14" in out
@@ -65,6 +64,7 @@ def test_trend_analysis_gap_fills_flags_rate_limited_runs_and_builds_web_payload
     assert len(ctx26.state["trend_report_data"]["weeks"]) == 27
     comments = out26.split("### Athlete comments", 1)[1]
     assert "2026-09-01" not in comments and "2026-10-27" in comments   # older non-niggle comments dropped
+    assert comments.count("Felt strong and controlled") == 1 and "(x" in comments  # repeated text once
 
     # Tables are rendered by the web UI from the payload, never spliced into the coach's text.
     assert ctx.state.get("trend_tables") is None
@@ -320,7 +320,7 @@ def test_progress_summary_scopes_post_layoff_keeps_full_best_and_uses_neutral_ar
     assert by_key["km"]["arrow"] == "↑" and "verdict" not in by_key["km"]
 
 
-def test_load_capacity_goal_targets_statuses_confounded_ef_and_complete_load_ratio():
+def test_load_capacity_goal_targets_statuses_and_confounded_ef():
     profile = {
         "goal_type": "plan",
         "north_star": {"goal": "Sub-3:20 Marathon", "race_date": "2027-04-18"},
@@ -337,10 +337,6 @@ def test_load_capacity_goal_targets_statuses_confounded_ef_and_complete_load_rat
         {"complete": True, "km": 50.0, "tss": 200.0},
         {"complete": True, "km": 70.0, "tss": 250.0},
     ]
-    add_load_ratio(rows)
-    assert rows[4]["load_ratio"] is None
-    assert rows[5]["load_ratio"] == 1.25
-
     outlook = capacity_outlook(rows, [{"level": 50, "proven": True}], targets=[50, 65, 85])
     assert [t["status"] for t in outlook["targets"]] == ["proven", "run, not sustained", "untested"]
 

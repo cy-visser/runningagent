@@ -573,11 +573,7 @@ def _prepare_runs(
         elif thr_blocks:
             tier = "threshold"
             ef = _weighted_ef(thr_blocks)
-        elif s:
-            ef = run_aerobic_ef(s)
-            if ef is not None:
-                tier = "aerobic"
-
+        # Plain runs, and interval/threshold runs without a usable EF, fall back to the aerobic tier.
         if ef is None and s and not is_race:
             ef = run_aerobic_ef(s)
             if ef is not None:

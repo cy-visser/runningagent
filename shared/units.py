@@ -148,3 +148,23 @@ def longest_streak(flags: list[bool]) -> int:
         if cur > best:
             best = cur
     return best
+
+
+def mean_or_none(values: list) -> Optional[float]:
+    """Mean of the non-None values, or None."""
+    vals = [v for v in values if v is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def median_or_none(values: list) -> Optional[float]:
+    """Median of the non-None values, or None."""
+    vals = sorted(v for v in values if v is not None)
+    if not vals:
+        return None
+    mid = len(vals) // 2
+    return vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
+
+
+def fmt_or_dash(value: Optional[float], fmt: str = "{:.0f}", suffix: str = "") -> str:
+    """`fmt.format(value) + suffix`, or '-' when the value is missing (table cells)."""
+    return fmt.format(value) + suffix if value is not None else "-"

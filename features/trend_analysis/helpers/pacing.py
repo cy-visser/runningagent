@@ -94,14 +94,6 @@ def easy_pace_range(
     }
 
 
-def slope_s_per_pct_lthr(model: Optional[dict], lthr: Optional[float]) -> Optional[float]:
-    """Pace change (s/km, negative = faster) for +1% LTHR around the model's mean HR."""
-    if not model or not lthr:
-        return None
-    base, faster = model["my"], model["my"] + model["slope"] * 0.01 * lthr
-    return 1000.0 / faster - 1000.0 / base if base > 0 and faster > 0 else None
-
-
 def easy_discipline(runs: list[dict], zones: list[dict]) -> Optional[dict]:
     """Share of easy-run lap time above the zone-2 ceiling, and median easy-run HR as %LTHR."""
     if len(zones) < 2 or not zones[1].get("max"):
@@ -272,7 +264,6 @@ def analyse_pacing(records: list[dict], thresholds: dict, zones: list[dict], tod
         "threshold": thr,
         "lthr_check": lthr_check,
         "calibration": cal,
-        "slope_s_per_pct": slope_s_per_pct_lthr(model, lthr),
         "paces": training_paces(thr["observed_speed"] if thr else None, easy),
         "paces_note": _build_paces_note(thr, eff_start, layoff_days),
     }
@@ -323,10 +314,8 @@ def format_pacing_details(p: dict) -> str:
     lines = [f"Pacing evidence: {p['runs']} runs with laps since {p['effective_start']}{layoff_txt}."]
     m = p.get("model")
     if m:
-        slope = p.get("slope_s_per_pct")
-        slope_txt = f"; ≈ {slope:+.1f} s/km per +1% LTHR around {fmt_pace(1000.0 / m['my'])}" if slope else ""
-        lines.append(f"- HR->pace fit: {m['n']} calm/cool steady laps (R²={m['r_squared']:.2f}), observed HR range "
-                     f"{m['hr_min']:.0f}-{m['hr_max']:.0f} bpm{slope_txt}")
+        lines.append(f"- HR->pace fit: {m['n']} calm/cool steady laps, observed HR range "
+                     f"{m['hr_min']:.0f}-{m['hr_max']:.0f} bpm")
     e = p["easy"]
     if e:
         lines.append(

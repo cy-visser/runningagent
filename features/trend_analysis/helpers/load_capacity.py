@@ -6,10 +6,8 @@ from ....shared.goal_distance import resolve_goal_distance
 from ....shared.goal_plan import current_goal, north_star
 from ....shared.goal_projection.health_flag import HRV_DROP, RHR_RISE, SLEEP_DROP_H
 from ....shared.goal_projection.predictor import resolve_category_targets
-from ....shared.units import longest_streak
+from ....shared.units import fmt_or_dash, longest_streak
 
-# Load ratio: weekly TSS / mean of the previous 4 complete weeks.
-RATIO_WEEKS = 4
 # Negative health markers reused directly from shared health_readiness.
 HRV_DROP_PCT = -HRV_DROP * 100.0
 RHR_RISE_BPM = RHR_RISE
@@ -21,44 +19,9 @@ MIN_STREAK_WEEKS = 3
 MIN_TOLERATED_SHARE = 0.75
 
 
-def spearman(xs: list[float], ys: list[float]) -> Optional[float]:
-    """Spearman rank correlation (average ranks for ties); None when n < 5 or no variance."""
-    if len(xs) != len(ys) or len(xs) < 5:
-        return None
-
-    def ranks(values: list[float]) -> list[float]:
-        order = sorted(range(len(values)), key=lambda i: values[i])
-        out = [0.0] * len(values)
-        i = 0
-        while i < len(order):
-            j = i
-            while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
-                j += 1
-            for k in range(i, j + 1):
-                out[order[k]] = (i + j) / 2 + 1
-            i = j + 1
-        return out
-
-    rx, ry = ranks(xs), ranks(ys)
-    mx, my = mean(rx), mean(ry)
-    sxy = sum((a - mx) * (b - my) for a, b in zip(rx, ry))
-    sxx = sum((a - mx) ** 2 for a in rx)
-    syy = sum((b - my) ** 2 for b in ry)
-    return round(sxy / (sxx * syy) ** 0.5, 2) if sxx and syy else None
-
-
 def _volume_complete(row: dict) -> bool:
     """Week whose km/TSS are complete (TP list: every past week; training log only: no unrecorded runs)."""
     return bool(row.get("volume_complete", row.get("complete")))
-
-
-def add_load_ratio(rows: list[dict]) -> list[dict]:
-    """Adds `load_ratio` (weekly TSS / mean of the prior 4 complete weeks); None when fewer exist."""
-    for i, r in enumerate(rows):
-        prior = [p["tss"] for p in rows[:i] if _volume_complete(p) and p.get("tss") is not None][-RATIO_WEEKS:]
-        base = mean(prior) if len(prior) == RATIO_WEEKS else None
-        r["load_ratio"] = round(r["tss"] / base, 2) if base else None
-    return rows
 
 
 def health_markers(row: dict) -> int:
@@ -169,16 +132,6 @@ def capacity_outlook(
             "complete_weeks": len(complete)}
 
 
-def ratio_vs_next_hrv(rows: list[dict]) -> tuple[Optional[float], int]:
-    pairs = [(r["load_ratio"], n["hrv_delta_pct"]) for r, n in zip(rows, rows[1:])
-             if r.get("load_ratio") is not None and n.get("hrv_delta_pct") is not None]
-    return spearman([p[0] for p in pairs], [p[1] for p in pairs]), len(pairs)
-
-
-def _f(value, fmt="{:.0f}", suffix=""):
-    return fmt.format(value) + suffix if value is not None else "-"
-
-
 def format_levels_table(levels: list[dict]) -> str:
     if not levels:
         return ""
@@ -188,12 +141,12 @@ def format_levels_table(levels: list[dict]) -> str:
              "|---|---|---|---|---|---|---|"]
     for lv in levels:
         lines.append(f"| >= {lv['level']} km | {lv['weeks']} | {lv['streak']} | {lv['niggle_weeks']} "
-                     f"| {_f(lv['hrv_delta_pct'], '{:+.0f}', '%')} | {_f(lv['rhr_delta'], '{:+.0f}')} "
-                     f"| {_f(lv['rpe'], '{:.1f}')} |")
+                     f"| {fmt_or_dash(lv['hrv_delta_pct'], '{:+.0f}', '%')} | {fmt_or_dash(lv['rhr_delta'], '{:+.0f}')} "
+                     f"| {fmt_or_dash(lv['rpe'], '{:.1f}')} |")
     return "\n".join(lines)
 
 
-def format_outlook(outlook: dict, rho: Optional[float], n_pairs: int) -> str:
+def format_outlook(outlook: dict) -> str:
     if not outlook.get("complete_weeks", 1):
         return "Load capacity: not enough complete weeks yet."
     lines = [f"Load capacity: highest week {outlook['max_km']:.0f} km; "
@@ -202,6 +155,4 @@ def format_outlook(outlook: dict, rho: Optional[float], n_pairs: int) -> str:
         gap = f", +{t['gap_km']:.1f} km/week above current" if t["gap_km"] > 0 else ""
         lines.append(f"- {t['target']} km/week: {t['weeks_at']} weeks at or above "
                      f"(longest streak {t['streak']}){gap}")
-    lines.append(f"Load ratio (weekly TSS / prior 4-week complete mean) vs next-week HRV: "
-                 f"{'rho ' + str(rho) if rho is not None else 'insufficient'} (n={n_pairs})")
     return "\n".join(lines)

@@ -154,9 +154,9 @@ def has_running_dynamics(dyn: Optional[dict]) -> bool:
 
 
 def _lap_speed_kph(lap: dict) -> Optional[float]:
-    spd = as_float(lap.get("AverageSpeed"))
+    spd = as_float(lap.get("AverageSpeed"))  # TrainingPeaks lap speed is m/s
     if spd is not None and spd > 0:
-        return spd if spd > 5.0 else spd * 3.6
+        return spd * 3.6
     pace = pace_seconds(lap.get("AveragePace"))
     if pace and pace > 0:
         return 3600.0 / pace
