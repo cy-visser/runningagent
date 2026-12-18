@@ -74,3 +74,29 @@ def test_profile_is_in_every_model_call_exactly_once_and_never_in_history(runner
         assert "None" not in si.split(PROFILE_CONTEXT_START)[1]                           # no empty fields
         # The profile is per-call system context only: it never piles up in conversation history.
         assert "RUNNER PROFILE" not in _contents_text(req)
+
+
+def test_missing_profile_is_reloaded_into_this_request_once_or_answers_with_fixed_reply(runner, monkeypatch):
+    from running_coach.coach.profile_lookup import PROFILE_UNAVAILABLE_MESSAGE
+
+    llm = RecordingLlm(model="fake")
+    llm.requests = []
+    monkeypatch.setattr(coaching_agent, "model", llm)
+
+    async def scenario(state: dict) -> list:
+        r = InMemoryRunner(agent=coaching_agent, app_name="running_coach")
+        s = await r.session_service.create_session(app_name="running_coach", user_id="u", state=state)
+        return [
+            ev async for ev in r.run_async(
+                user_id="u", session_id=s.id, new_message=types.Content(role="user", parts=[types.Part(text="Hi")])
+            )
+        ]
+
+    asyncio.run(scenario({AUTH_EMAIL_STATE_KEY: EMAIL}))
+    assert len(llm.requests) == 1
+    si = _system_text(llm.requests[0])
+    assert si.count(PROFILE_CONTEXT_START) == 1 and "Alex Runner (Age 38," in si
+
+    events = asyncio.run(scenario({AUTH_EMAIL_STATE_KEY: "stranger@x.com"}))
+    assert len(llm.requests) == 1  # no model call
+    assert any(PROFILE_UNAVAILABLE_MESSAGE in (p.text or "") for e in events if e.content for p in e.content.parts or [])
