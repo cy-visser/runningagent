@@ -1199,3 +1199,38 @@ def test_overhaul_plan_context_notes_already_completed_workout_on_start_day(runn
     assert "already done: Thu Run 9.5 km" in text
 
 
+
+
+# ------------------------------------------------------------------------------
+# Review regressions (B4, B8, Resume counters)
+# ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("line", [
+    "W1 | Wed/Thu: E 6 | Sun: L 14",
+    "W1 | base | Wed,Thu: E 6 | Sun: L 14",
+    "W1 | Wednesday/Thursday: E 6 | Sunday: L 14",
+])
+def test_week_strings_accept_multi_day_groups_like_the_workout_creator(line):
+    """B4: 'Wed/Thu:' used to become the phase and two runs were silently dropped."""
+    from running_coach.features.workout_creator.helpers.compact_changes import expand_change_entries
+
+    spec, errors = normalize_plan({"start_date": "2026-11-30", "weeks": [line]})
+    assert errors == []
+    assert spec["weeks"][0]["days"] == {"Wed": ["E 6"], "Thu": ["E 6"], "Sun": ["L 14"]}
+    assert spec["weeks"][0]["phase"] in ("", "base")
+    # The workout creator reads the same day groups (one shared parser) to the same dates.
+    dated = expand_change_entries([line.replace("W1 |", "W1 2026-11-30 |", 1)])
+    assert [(e["date_str"], e["code"]) for e in dated] == [
+        ("2026-12-02", "E 6"), ("2026-12-03", "E 6"), ("2026-12-06", "L 14")]
+
+
+def test_week_day_ranges_and_dict_day_groups_expand():
+    spec, errors = normalize_plan({"start_date": "2026-11-30", "weeks": [
+        "W1 | Mon-Wed: E 6 | Sun: REST",
+        {"week": 2, "days": {"Tue/Thu": "E 8", "Sat": "L 16"}},
+    ]})
+    assert errors == []
+    assert spec["weeks"][0]["days"] == {"Mon": ["E 6"], "Tue": ["E 6"], "Wed": ["E 6"], "Sun": ["REST"]}
+    assert spec["weeks"][1]["days"] == {"Tue": ["E 8"], "Thu": ["E 8"], "Sat": ["L 16"]}
+    _, bad = normalize_plan({"start_date": "2026-11-30", "weeks": [{"week": 1, "days": {"Wed/Funday": "E 6"}}]})
+    assert bad and bad[0]["why"].startswith("day must be")
