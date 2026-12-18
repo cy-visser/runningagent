@@ -81,7 +81,7 @@ running_coach/
 │   ├── analysis_summary  workout_status  workout_structure  runner_weather  web_report_payload  ui_channel  skill_protocol
 │   ├── workout_builder  strides  workout_upsert   # exact TP builder + totals, strides rule, TP writes (workout_creator + plan_builder)
 │   ├── session_codes/               # session_codes, week_days (shared day-group grammar), pace_zones, strength_templates
-│   └── training_log/                # record_builder, record_writer, telemetry_file
+│   └── training_log/                # record_builder, record_writer, sync, telemetry_file
 ├── integrations/                    # external I/O only
 │   ├── config  package_paths  firestore  session_service  open_meteo  shoe_search
 │   └── trainingpeaks/               # credentials, mcp_toolsets, tp_calls
@@ -116,7 +116,7 @@ running_coach/
 - **Firestore (`running-coach` Enterprise DB, `integrations/firestore.py`):**
   - `users/{runner_id}`: runner profile + `email` (indexed via `google_firestore_index.users_by_email`).
   - `users/{runner_id}/private/trainingpeaks`: KMS ciphertext + metadata (`tp_athlete_id`, `tp_name`, `kms_key_version`).
-  - `users/{runner_id}/training_log/{workout_id}`: structured workout history indexed by date (`google_firestore_index.training_log_by_date`).
+  - `users/{runner_id}/training_log/{workout_id}`: structured workout history indexed by date (`google_firestore_index.training_log_by_date`). Written by `analyze_workout` and incrementally synced from TrainingPeaks via `shared/training_log/sync.py` (up to 20 missing completed workouts per call, newest-first) when Race Predictor, check-in, trend analysis, or year review runs.
   - `users/{runner_id}/cache/{volume_history, race_projection, year_review_{year}}`: 12-week completed weekly volume & long-run totals refreshed every ISO week (`volume_history`, shared by `plan_audit` and `plan_builder`), the cached Race Predictor payload (`race_projection`, written by check-in / analysis only), and computed year-review payloads (finished years reused; the current year is recomputed in full). Legacy `year_review_raw_{year}` docs are no longer read or written.
   - `adk-session/running_coach/users/{user_id}/sessions/{session_id}` (+ `events` subcollection): ADK sessions with 7-day TTL (`google_firestore_field.sessions_ttl`, `google_firestore_field.session_events_ttl`). Ephemeral background sessions (`/api/race-predictor`) are deleted immediately on completion.
   - `user_states/running_coach/users/web_<email>`: ADK user-scoped state storing `auth_email`.

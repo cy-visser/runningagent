@@ -66,7 +66,7 @@ Behavioural feature tests and architectural structure checks cover the agent (`t
 # Dev tools (import-linter enforces the import boundaries in .importlinter)
 pip install -r requirements-dev.txt
 
-# Agent behavioural + structure tests (325 tests)
+# Agent behavioural + structure tests (337 tests)
 python -m pytest tests/ -q
 
 # Web backend tests (28 tests)
