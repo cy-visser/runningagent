@@ -21,6 +21,8 @@ _tracer = trace.get_tracer(__name__)
 
 TP_MAX_RANGE_DAYS = 89  # TP list endpoints reject ranges > 90 days
 SESSION_TP_CACHE_TTL_S = 900.0  # 15 minutes per active coaching session
+# Bounded by count, not bytes: an entry holds one session's TP lists (typically <1 MB), so 64 caps memory at
+# tens of MB per replica; entries also expire after SESSION_TP_CACHE_TTL_S of inactivity.
 MAX_SESSION_TP_CACHES = 64
 _SESSION_TP_CACHE: "OrderedDict[tuple[str, str], dict[str, Any]]" = OrderedDict()
 
