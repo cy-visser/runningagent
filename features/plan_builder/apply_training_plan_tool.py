@@ -114,10 +114,8 @@ async def apply_training_plan(tool_context: ToolContext, staged_id: str, week: i
         applied = new_applied(staged)
     if week in applied["weeks_done"]:
         tool_context.actions.skip_summarization = True  # idempotent: a resumed loop may resend a week
-        return json.dumps(
-            {"success": True, "week": week, "skipped": "already applied", APPLIED_PLAN_STATE_KEY: applied},
-            ensure_ascii=False, separators=(",", ":"),
-        )
+        return json.dumps({"success": True, "week": week, "skipped": "already applied"},
+                          ensure_ascii=False, separators=(",", ":"))
 
     spec = staged["spec"]
     is_delete = spec.get("mode") == MODE_DELETE
@@ -147,16 +145,16 @@ async def apply_training_plan(tool_context: ToolContext, staged_id: str, week: i
         applied = applied_after_week(applied, staged, week, {}, 1)
         state[APPLIED_PLAN_STATE_KEY] = applied
         _finish(tool_context, staged, applied, week, week_failed_text(week, [f"calendar not readable: {e}"]))
-        return json.dumps(
-            {"success": False, "week": week, "reason": "calendar_unavailable", APPLIED_PLAN_STATE_KEY: applied},
-            ensure_ascii=False, separators=(",", ":"),
-        )
+        return json.dumps({"success": False, "week": week, "reason": "calendar_unavailable"},
+                          ensure_ascii=False, separators=(",", ":"))
 
     diffs = diff_week(expanded, workouts, spec["mode"])
-    if is_delete:
-        # Only delete exact workout IDs shown in the preview (still skipping any newly completed ones).
+    if is_delete or "delete_workout_ids" in spec:
+        # Only delete exact workout IDs shown in the preview (still skipping any newly completed ones): a session
+        # added to TrainingPeaks after staging is never removed. (Plans staged before the allowlist: no filter.)
         allowed_workout_ids = {str(wid) for wid in (spec.get("delete_workout_ids") or []) if wid}
-        diffs = [d for d in diffs if d["action"] == ACTION_DELETE and d.get("workout_id") in allowed_workout_ids]
+        diffs = [d for d in diffs if (d["action"] == ACTION_DELETE and d.get("workout_id") in allowed_workout_ids)
+                 or (not is_delete and d["action"] != ACTION_DELETE)]
     changes = [c for c in (plan_write_change(d) for d in diffs) if c]
     if is_delete and allowed_event_ids:
         in_scope_days = set(expanded["days"])
@@ -196,8 +194,9 @@ async def apply_training_plan(tool_context: ToolContext, staged_id: str, week: i
     if applied["done"]:
         await mark_goals_planned(tool_context, staged, planned=not is_delete)
     _finish(tool_context, staged, applied, week, week_failed_text(week, errors) if errors else "")
-    result: dict[str, Any] = {"success": not errors, "week": week, "written": ok, "failed": len(errors),
-                              APPLIED_PLAN_STATE_KEY: applied}
+    # Minimal model-facing result: the card follows `applied_training_plan` in state.
+    result: dict[str, Any] = {"success": not errors, "week": week, "written": sum(ok.values()) + deleted_events,
+                              "failed": len(errors)}
     if errors:
         result["errors"] = errors
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))

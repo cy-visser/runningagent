@@ -1150,7 +1150,7 @@ def test_stage_plan_deletion_and_apply_respect_safety_guards_and_unmark_goal(run
 
     runner.failing_tools = set()
     ok_w1 = _apply(ctx, staged["staged_id"], 1)
-    assert ok_w1["success"] is True and ok_w1["written"] == {"delete": 1}  # only w-fri; w-str done, w-new not allowlisted
+    assert ok_w1["success"] is True and ok_w1["written"] == 1  # only w-fri; w-str done, w-new not allowlisted
     assert _apply(ctx, staged["staged_id"], 1)["skipped"] == "already applied"
     ok_w2 = _apply(ctx, staged["staged_id"], 2)
     assert ok_w2["success"] is True and ctx.state["applied_training_plan"]["done"] is True
@@ -1234,3 +1234,42 @@ def test_week_day_ranges_and_dict_day_groups_expand():
     assert spec["weeks"][1]["days"] == {"Tue": ["E 8"], "Thu": ["E 8"], "Sat": ["L 16"]}
     _, bad = normalize_plan({"start_date": "2026-11-30", "weeks": [{"week": 1, "days": {"Wed/Funday": "E 6"}}]})
     assert bad and bad[0]["why"].startswith("day must be")
+
+
+def test_overhaul_apply_deletes_only_the_previewed_workouts(runner, monkeypatch):
+    """B8: a session added to TrainingPeaks after the preview is never deleted by the overhaul re-diff."""
+    async def no_sleep(seconds):
+        return None
+
+    monkeypatch.setattr(apply_module, "_sleep", no_sleep)
+    ctx = runner.ctx()
+    staged_id = _stage(ctx, _plan(2, mode="overhaul"))["staged_id"]
+    previewed = set(ctx.state["staged_training_plan"]["spec"]["delete_workout_ids"])
+    assert previewed  # the overhaul preview removes e.g. the Fri run on a REST day and the Thu bike
+    runner.workouts.append({"id": "w-added-later", "date": "2026-11-10", "start_time": "2026-11-10T18:00:00",
+                            "title": "Gym session", "sport": "Strength", "type": "planned"})
+    runner.tp_calls.clear()
+    result = _apply(ctx, staged_id, 2)
+    deleted = {kw["workout_id"] for n, kw in _writes(runner) if n == "tp_delete_workout"}
+    assert deleted and deleted <= previewed and "w-added-later" not in deleted
+    assert any(w["id"] == "w-added-later" for w in runner.workouts)
+    # The model-facing reply is minimal: the card follows `applied_training_plan` in state.
+    assert set(result) == {"success", "week", "written", "failed"} and result["written"] > 0
+
+
+def test_resumed_week_counts_its_failures_once(runner, monkeypatch):
+    async def no_sleep(seconds):
+        return None
+
+    monkeypatch.setattr(apply_module, "_sleep", no_sleep)
+    ctx = runner.ctx()
+    staged_id = _stage(ctx, _plan(2))["staged_id"]
+    runner.failing_tools = {"tp_create_workout"}
+    first = _apply(ctx, staged_id, 1)
+    assert first["success"] is False and first["failed"] > 0 and first["errors"]
+    failed_once = ctx.state["applied_training_plan"]["failed"]
+    _apply(ctx, staged_id, 1)                                                     # Resume, still failing
+    assert ctx.state["applied_training_plan"]["failed"] == failed_once
+    runner.failing_tools = set()
+    _apply(ctx, staged_id, 1)                                                     # Resume succeeds
+    assert ctx.state["applied_training_plan"]["failed"] == 0

@@ -14,7 +14,7 @@ from ...shared.parallel_fetch import gather_labeled
 from ...shared.session_state import count_invocation_attempts, wrote_text_this_turn
 from ...shared.training_times import default_session_times
 from ...shared.ui_channel import reply
-from ...shared.workout_upsert import CALENDAR_UNAVAILABLE_TEXT
+from ...shared.workout_upsert import ACTION_DELETE, CALENDAR_UNAVAILABLE_TEXT
 from ...shared.session_codes.pace_zones import resolve_zones
 from .helpers.plan_context_text import PLAN_CONTEXT_STATE_KEY, TEMP_PLAN_EVENTS_KEY, TEMP_PLAN_WORKOUTS_KEY
 from .helpers.plan_diff import diff_events, diff_week
@@ -166,7 +166,11 @@ async def stage_training_plan(
         return _rejected(tool_context, errors)
     spec["events"] = resolved_events
 
-    payload_weeks = [week_payload(w, diff_week(w, workouts, spec["mode"])) for w in weeks]
+    diffs = [diff_week(w, workouts, spec["mode"]) for w in weeks]
+    # Apply deletes only these previewed workouts (as the deletion preview does).
+    spec["delete_workout_ids"] = sorted(
+        {d["workout_id"] for week_diffs in diffs for d in week_diffs if d["action"] == ACTION_DELETE and d.get("workout_id")})
+    payload_weeks = [week_payload(w, d) for w, d in zip(weeks, diffs)]
     payload_events = diff_events(resolved_events, existing_events)
     staged_id = str(uuid.uuid4())
     staged = staged_plan_payload(
