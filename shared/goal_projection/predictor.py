@@ -1361,10 +1361,7 @@ def format_prediction_row(
     target_col = f"Goal: `{format_seconds_hms(goal_s)}`{weeks_str}" if goal_s else (weeks_str.strip() or "-")
     est_s = projection.get("estimate_s")
     if est_s is None:
-        missing = [c["label"] for c in (projection.get("categories") or []) if not c.get("met")]
         note = f"Building evidence (`{projection.get('met_count', 0)}/5` in {win} wk)"
-        if missing:
-            note += f" | missing: {', '.join(missing)}"
         if projection.get("layoff_days"):
             note += f" | reset after {projection['layoff_days']}d layoff"
         return f"| **{goal_label} Prediction** | `Locked` | {target_col} | {note} |\n"

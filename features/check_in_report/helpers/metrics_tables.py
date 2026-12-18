@@ -88,9 +88,8 @@ def format_fitness_pmc(
     range_str = f" (Range: `{ref_range[0]}-{ref_range[1]}`)" if ref_range and len(ref_range) == 2 else ""
 
     race_projection = race_projection or {}
-    projection_row = format_prediction_row(
-        race_projection.get("projection"), race_projection.get("goal_label"), weeks_str
-    )
+    # Weeks-out is on the CTL row; the drivers table below lists every category (met or %).
+    projection_row = format_prediction_row(race_projection.get("projection"), race_projection.get("goal_label"))
     drivers = format_drivers_table(race_projection.get("projection"))
     drivers_str = f"\n{drivers}\n" if drivers else ""
 
