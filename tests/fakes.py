@@ -167,10 +167,9 @@ class FakeRunnerEnv:
         self.year_review_raw_cache: dict[tuple[str, int], dict] = {}
         self.year_review_index: dict[str, dict] = {}
         self.shoe_specs_cache: dict[str, dict] = {}
-        # Grounded shoe search fake: `(models, query)` per call; payload/sources override the default response.
-        self.shoe_search_calls: list[tuple[list[str], str | None]] = []
-        self.shoe_search_payload: dict | None = None
-        self.shoe_search_sources: list[str] = ["RunRepeat", "Doctors of Running"]
+        self.shoe_search_calls: list[tuple[str, Any]] = []
+        self.shoe_spec_overrides: dict[str, dict] = {}
+        self.shoe_discovery_response: dict | None = None
         self.shoe_search_error: Exception | None = None
         self.events: list[dict] = []
         self.peaks: dict[tuple, list[dict]] = {}
