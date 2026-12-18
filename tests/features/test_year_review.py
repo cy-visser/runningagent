@@ -370,13 +370,15 @@ def test_refresh_year_review_computes_calendar_year_payload_and_caches_in_firest
     idx_years = runner.year_review_index["alex_runner"]["years"]
     assert [y["year"] for y in idx_years] == [2026]
 
-    # Exact date-bounded tp_get_peaks used (never days=3650 or tp_analyze_workout)
+    # Exact date-bounded tp_get_peaks used (never days=3650); cold current-year sync only covers the last 28 days.
     peak_calls = [kw for n, kw in runner.tp_calls if n == "tp_get_peaks"]
     assert peak_calls and all(
         kw.get("start_date") == "2026-01-01" and kw.get("end_date") == "2026-10-27"
         for kw in peak_calls
     )
-    assert not any(name == "tp_analyze_workout" for name, _ in runner.tp_calls)
+    by_id = {str(w["id"]): w for w in runner.workouts}
+    analyzed = [kw["workout_id"] for name, kw in runner.tp_calls if name == "tp_analyze_workout"]
+    assert analyzed and all(by_id[wid]["date"] >= "2026-09-29" for wid in analyzed)
 
 
 def test_year_review_quick_action_runs_with_zero_llm_calls(runner, monkeypatch):
@@ -461,6 +463,16 @@ def test_refresh_year_review_recomputes_current_year_and_caches_finished_years(r
         "tss_actual": 120.0,
     })
     runner.daily_pmc.append({"date": "2026-11-08", "ctl": 66.5, "atl": 70.0, "tsb": -3.5})
+    for w in runner.workouts:
+        km = w.get("distance_actual_km") or 0.0
+        if w.get("sport") == "Run" and km > 14.0:  # default CANOVA fixture is 12.93 km (< 90% of 20-22 km)
+            dur_s = round((w.get("duration_actual") or 1.8) * 3600)
+            runner.analysis_overrides[w["id"]] = {
+                "lapData": [{"TotalTimerTime": dur_s, "TotalDistance": km, "AverageHeartRate": 142, "AveragePace": 5.4}],
+                "totals": {"Avg heart rate": {"value": 142}, "NGP": {"value": 5.4}, "Duration": {"value": dur_s}},
+                "startTimestamp": f"{w['date']}T07:30:00",
+                "data_file": runner.data_file_path,
+            }
     runner.tp_calls.clear()
 
     second = json.loads(asyncio.run(refresh_year_review(runner.ctx(), year=2026, force_full=False)))
@@ -471,17 +483,19 @@ def test_refresh_year_review_recomputes_current_year_and_caches_finished_years(r
     assert runner.year_review_cache[("alex_runner", 2026)]["as_of_date"] == "2026-11-10"
     assert runner.year_review_raw_cache == {}
 
-    # 3. Explicit force_full=True re-pulls Jan 1..today
+    # 3. Explicit force_full=True re-pulls Jan 1..today (already-synced log -> 0 tp_analyze_workout calls)
     runner.tp_calls.clear()
     forced = json.loads(asyncio.run(refresh_year_review(runner.ctx(), year=2026, force_full=True)))
     assert forced["mode"] == "full"
     assert sum(1 for n, _ in runner.tp_calls if n == "tp_get_workouts") >= 4
+    assert not any(n == "tp_analyze_workout" for n, _ in runner.tp_calls)
 
-    # 4. Finished historical year (2025): full build once, then cached with 0 TP calls unless force_full=True
+    # 4. Finished historical year (2025): full build once, never backfills empty training_log, then cached
     runner.tp_calls.clear()
     hist_first = json.loads(asyncio.run(refresh_year_review(runner.ctx(), year=2025)))
     assert hist_first["mode"] == "full"
     assert hist_first["is_complete"] is True
+    assert not any(n == "tp_analyze_workout" for n, _ in runner.tp_calls)
     cached_2025 = runner.year_review_cache[("alex_runner", 2025)]
     assert cached_2025["window"]["start"] == "2025-01-01"
     assert cached_2025["window"]["end"] == "2025-12-31"
@@ -496,6 +510,7 @@ def test_refresh_year_review_recomputes_current_year_and_caches_finished_years(r
     hist_forced = json.loads(asyncio.run(refresh_year_review(runner.ctx(), year=2025, force_full=True)))
     assert hist_forced["mode"] == "full"
     assert sum(1 for n, _ in runner.tp_calls if n == "tp_get_workouts") >= 5
+    assert not any(n == "tp_analyze_workout" for n, _ in runner.tp_calls)
 
 
 def test_aggregate_year_uses_peak_ctl_for_monthly_and_weekly_series():
@@ -616,3 +631,52 @@ def test_failed_year_refresh_keeps_the_cached_year_and_replies_try_again(runner)
             assert "try again" in (ctx.reply_text() or "").lower()
             assert runner.year_review_cache[("alex_runner", 2026)]["kpis"] == saved["kpis"]
             assert runner.year_review_index["alex_runner"] == index
+
+
+def test_year_review_syncs_since_earliest_record_and_seals_prior_year(runner):
+    runner.workouts.append({
+        "id": "w_prelog_jan",
+        "date": "2026-01-15",
+        "start_time": "2026-01-15T08:00:00",
+        "title": "Pre-log January Run",
+        "sport": "Run",
+        "type": "completed",
+        "distance_actual_km": 10.0,
+        "duration_actual": 0.85,
+        "tss_actual": 50.0,
+    })
+    # Log begins 2026-10-10 and is current through 2026-10-18 (gap: 2026-10-19..2026-10-27).
+    for w in runner.workouts:
+        if w["type"] == "completed" and "2026-10-10" <= w["date"] <= "2026-10-18":
+            runner.training_records[w["id"]] = {
+                "workout_id": w["id"], "date": w["date"], "sport": w["sport"], "title": w["title"],
+            }
+
+    res = json.loads(asyncio.run(refresh_year_review(runner.ctx(), year=2026)))
+    assert res["status"] == "ready" and res["is_complete"] is False
+    assert "w_prelog_jan" not in runner.training_records
+    assert "w_race_5k" in runner.training_records
+    assert not any(
+        n == "tp_analyze_workout" and kw.get("workout_id") == "w_prelog_jan"
+        for n, kw in runner.tp_calls
+    )
+
+    # Sealing 2026 on 2027-01-02 syncs late-December runs before marking is_complete=True.
+    runner.now = datetime(2027, 1, 2, 9, 0, 0)
+    runner.today = runner.now.date()
+    runner.workouts.append({
+        "id": "w_dec26_run",
+        "date": "2026-12-26",
+        "start_time": "2026-12-26T09:00:00",
+        "title": "Boxing Day Easy Run",
+        "sport": "Run",
+        "type": "completed",
+        "distance_actual_km": 10.0,
+        "duration_actual": 0.9,
+        "tss_actual": 50.0,
+    })
+    runner.tp_calls.clear()
+    sealed = json.loads(asyncio.run(refresh_year_review(runner.ctx(), year=2026)))
+    assert sealed["is_complete"] is True
+    assert "w_dec26_run" in runner.training_records
+    assert "w_prelog_jan" not in runner.training_records

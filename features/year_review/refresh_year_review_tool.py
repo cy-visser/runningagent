@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, timedelta
 import json
 import logging
 from typing import Any, Awaitable, Callable, Optional
@@ -13,10 +13,11 @@ from google.adk.tools import FunctionTool, ToolContext
 from ...integrations import firestore
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.athlete_settings import extract_hr_zones, extract_thresholds
-from ...shared.dates import get_now_utc, get_today_date, iso_date
+from ...shared.dates import get_now_utc, get_today_date, iso_date, parse_date
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.tp_payloads import coerce_mcp_payload
+from ...shared.training_log.sync import sync_training_log
 from ...shared.ui_channel import reply
 from .helpers.aggregation import aggregate_year, calendar_year_window
 from .helpers.fitness_progress import (
@@ -42,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 PEAKS_CONCURRENCY = 3
 RACE_DETAIL_CONCURRENCY = 3
+YEAR_REVIEW_COLD_SYNC_DAYS = 28
 
 
 async def _safe_fetch_events(
@@ -112,6 +114,20 @@ async def compile_and_cache_annual_review(
     fetch_settings_fn: Callable[[], Awaitable[Any]],
     fetch_peak_fn: Callable[[str, str, str], Awaitable[Any]],
     fetch_workout_fn: Callable[[str], Awaitable[Any]],
+    sync_records_fn: Optional[
+        Callable[
+            [
+                list[dict[str, Any]],
+                list[dict[str, Any]],
+                dict[str, Any],
+                list[dict[str, Any]],
+                dict[str, Any],
+                date,
+                date,
+            ],
+            Awaitable[list[dict[str, Any]]],
+        ]
+    ] = None,
 ) -> dict[str, Any]:
     """Computes and persists `year_review_{year}` and `year_review_index` (only computed payloads are cached).
 
@@ -160,8 +176,23 @@ async def compile_and_cache_annual_review(
     daily_pmc = window_daily_pmc(coerce_mcp_payload(raw["fitness"]).get("daily_data") or [], start, end)
     fresh_peaks = raw.get("peaks") or {}
 
-    records = raw.get("records") or []
+    raw_records = raw.get("records")
+    records = raw_records or []
     thresholds = extract_thresholds(raw.get("athlete_settings"))
+    if sync_records_fn is not None and raw_records is not None:
+        rec_dates = [d for r in records if isinstance(r, dict) and (d := parse_date(r.get("date"))) is not None]
+        if rec_dates:
+            # Catch up from the earliest logged record in this year (incl. sealing late Dec in Jan),
+            # without backfilling pre-log historical months.
+            sync_since: Optional[date] = max(start, min(rec_dates))
+        elif not is_complete:
+            sync_since = max(start, today - timedelta(days=YEAR_REVIEW_COLD_SYNC_DAYS))
+        else:
+            sync_since = None
+        if sync_since is not None:
+            records = await sync_records_fn(
+                workouts, records, thresholds, daily_pmc, dated_metrics, sync_since, end
+            )
     zones = extract_hr_zones(raw.get("athlete_settings"))
     lthr = thresholds.get("lthr")
     lt1_hr = zones[1]["max"] if len(zones) >= 2 else None
@@ -252,6 +283,29 @@ async def refresh_year_review(
     if target_year < 2000 or target_year > today.year:
         return json.dumps({"status": "invalid_year", "year": target_year})
 
+    async def _sync_records(
+        ws: list[dict[str, Any]],
+        recs: list[dict[str, Any]],
+        thr: dict[str, Any],
+        pmc: list[dict[str, Any]],
+        health: dict[str, Any],
+        since: date,
+        until: date,
+    ) -> list[dict[str, Any]]:
+        return (
+            await sync_training_log(
+                tool_context,
+                profile,
+                ws,
+                recs,
+                thresholds=thr,
+                daily_pmc=pmc,
+                dated_metrics=health,
+                since=since,
+                until=until,
+            )
+        ).records
+
     result = await compile_and_cache_annual_review(
         user_id=user_id,
         profile=profile,
@@ -267,6 +321,7 @@ async def refresh_year_review(
             tool_context, "tp_get_peaks", sport="Run", pr_type=pr_type, start_date=s, end_date=e
         ),
         fetch_workout_fn=lambda wid: tp_calls.fetch_workout_detail(tool_context, wid),
+        sync_records_fn=_sync_records,
     )
     if result["status"] == "fetch_failed":
         reply(tool_context, f"I couldn't refresh your {target_year} annual review: TrainingPeaks didn't return "

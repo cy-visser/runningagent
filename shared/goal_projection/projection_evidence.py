@@ -1,7 +1,7 @@
 import asyncio
 from datetime import date
 import logging
-from typing import Any, Optional
+from typing import Any, Collection, Optional
 
 from google.adk.tools import ToolContext
 
@@ -17,11 +17,11 @@ from ..parallel_fetch import result_or_none
 from ..sports import RUN_SPORTS, is_quality_title, is_race_title
 from ..tp_payloads import coerce_mcp_payload
 from ..training_log import telemetry_file
+from ..training_log.sync import ANALYSIS_CONCURRENCY
 
 logger = logging.getLogger(__name__)
 
 MAX_ANALYSES = 14             # uncached key-session cap (cached/logged runs are free)
-ANALYSIS_CONCURRENCY = 2      # concurrent tp_analyze_workout calls: TP's analysis API rate-limits (429) bursts
 # Runs this long are long runs whatever the goal (their MP blocks are not threshold work).
 ABSOLUTE_LONG_KM = 20.0
 
@@ -229,6 +229,7 @@ async def load_workout_summaries(
     training_records: Optional[list[dict]] = None,
     goal_label: Optional[str] = None,
     race_dates: Any = (),
+    skip_ids: Collection[str] = (),
 ) -> list[dict]:
     """Training-log-first workout summaries across the rolling evidence window.
 
@@ -248,7 +249,12 @@ async def load_workout_summaries(
             if s:
                 by_id[wid] = s
 
-    pending = [w for w in workouts if str(w.get("id") or "") and str(w.get("id")) not in by_id]
+    from_log = len(by_id)
+    skipped = set(skip_ids) if (skip_ids and not refresh) else set()
+    pending = [
+        w for w in workouts
+        if (wid := str(w.get("id") or "")) and wid not in by_id and wid not in skipped
+    ]
     ids = [str(w.get("id")) for w in pending]
     sem = asyncio.Semaphore(ANALYSIS_CONCURRENCY)
 
@@ -276,6 +282,6 @@ async def load_workout_summaries(
     out.sort(key=lambda s: str(s.get("date") or ""), reverse=True)
     logger.info(
         "Workout summaries: %d from training_log, %d analysed live",
-        len(out) - len(pending), len(pending),
+        from_log, len(pending),
     )
     return out

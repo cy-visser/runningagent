@@ -349,12 +349,12 @@ def test_load_capacity_goal_targets_statuses_and_confounded_ef():
 
 
 def test_trend_gapfill_is_capped_per_call_newest_first_and_does_not_write_projection_cache(runner):
-    from running_coach.features.trend_analysis.fetch_trend_data_tool import GAPFILL_MAX_PER_CALL
+    from running_coach.shared.training_log.sync import SYNC_MAX_PER_CALL
 
-    assert GAPFILL_MAX_PER_CALL == 20
+    assert SYNC_MAX_PER_CALL == 20
     out = asyncio.run(fetch_trend_data(runner.ctx(), weeks=12))
     detail_ids = [kw["workout_id"] for n, kw in runner.tp_calls if n == "tp_get_workout"]
-    assert len(set(detail_ids)) == GAPFILL_MAX_PER_CALL
+    assert len(set(detail_ids)) == SYNC_MAX_PER_CALL
     newest = max(runner.training_records.values(), key=lambda r: r["date"])["date"]
     assert newest == "2026-10-27" or newest >= "2026-10-25"
     assert "still waiting (gap-fill is capped at 20 per call" in out
@@ -366,6 +366,18 @@ def test_trend_gapfill_is_capped_per_call_newest_first_and_does_not_write_projec
     before = len(runner.training_records)
     asyncio.run(fetch_trend_data(runner.ctx(), weeks=12))
     assert len(runner.training_records) > before
+
+
+def test_trend_shares_per_call_budget_between_gapfill_and_dynamics_backfill(runner):
+    from running_coach.shared.training_log.sync import SYNC_MAX_PER_CALL
+
+    asyncio.run(fetch_trend_data(runner.ctx(), weeks=12))
+    for rec in runner.training_records.values():
+        rec.pop("dynamics_version", None)
+    runner.tp_calls.clear()
+    asyncio.run(fetch_trend_data(runner.ctx(), weeks=12))
+    detail_ids = [kw["workout_id"] for n, kw in runner.tp_calls if n == "tp_get_workout"]
+    assert len(set(detail_ids)) <= SYNC_MAX_PER_CALL
 
 
 def test_trend_load_capacity_uses_tp_volume_when_workouts_are_unrecorded(runner):

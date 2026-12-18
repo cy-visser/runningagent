@@ -10,6 +10,7 @@ from google.adk.tools import ToolContext
 
 from ...integrations import firestore
 from ...integrations.trainingpeaks import tp_calls
+from ..athlete_settings import extract_thresholds
 from ..dates import get_now_utc, iso_date, parse_date
 from ..goal_distance import resolve_goal_distance
 from ..goal_plan import (
@@ -25,6 +26,8 @@ from ..health_metrics import HEALTH_BASELINE_DAYS, extract_health_metrics_dated
 from ..parallel_fetch import gather_labeled
 from ..race_equivalents import goal_target_s
 from ..runner_identity import profile_user_id
+from ..tp_payloads import coerce_mcp_payload
+from ..training_log.sync import sync_training_log
 from .goal_trajectory import summarize_fitness
 from .predictor import build_goal_prediction, required_history_start, window_weeks_for
 
@@ -244,6 +247,25 @@ async def recompute_and_cache_race_projection(
     dated_metrics = (
         extract_health_metrics_dated(raw["recovery metrics"]) if raw.get("recovery metrics") else None
     )
+    daily_pmc = coerce_mcp_payload(raw["fitness PMC"]).get("daily_data") or [] if raw.get("fitness PMC") else []
+    raw_records = raw.get("training records")
+    if raw_records is not None:
+        sync = await sync_training_log(
+            tool_context,
+            profile,
+            raw["workouts"],
+            raw_records,
+            thresholds=extract_thresholds(resolved_settings),
+            daily_pmc=daily_pmc,
+            dated_metrics=dated_metrics,
+            since=history_start,
+            until=today,
+        )
+        training_records: Optional[list[dict]] = sync.records
+        skip_ids = sync.failed_ids
+    else:
+        training_records = None
+        skip_ids = frozenset()
     fitness_data = summarize_fitness(raw.get("fitness PMC"), profile, today)
     race_projection = await build_goal_prediction(
         tool_context,
@@ -255,7 +277,8 @@ async def recompute_and_cache_race_projection(
         dated_metrics,
         today,
         refresh_cache=refresh_analysis_cache,
-        training_records=raw.get("training records"),
+        training_records=training_records,
+        skip_workout_ids=skip_ids,
     )
     return await save_projection_to_cache(
         profile,

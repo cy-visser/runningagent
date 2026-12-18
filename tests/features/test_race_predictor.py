@@ -433,3 +433,43 @@ def test_refresh_race_projection_tool_writes_v3_doc(runner):
     assert cached is not None
     assert cached["version"] == 3
     assert "equivalent_s" not in (cached.get("north_star") or {})
+
+
+def test_refresh_race_projection_syncs_unlogged_runs_and_skips_double_analyze_on_429(runner):
+    # Keep a 10-day gap of completed workouts (easy + quality + race + bike) so all fit in one sync call.
+    runner.workouts = [w for w in runner.workouts if w["date"] >= "2026-10-18"]
+    for w in runner.workouts:
+        km = w.get("distance_actual_km") or 0.0
+        if w.get("sport") == "Run" and km > 14.0:  # default CANOVA fixture is 12.93 km (< 90% of 20 km)
+            dur_s = round((w.get("duration_actual") or 1.8) * 3600)
+            runner.analysis_overrides[w["id"]] = {
+                "lapData": [{"TotalTimerTime": dur_s, "TotalDistance": km, "AverageHeartRate": 142, "AveragePace": 5.4}],
+                "totals": {"Avg heart rate": {"value": 142}, "NGP": {"value": 5.4}, "Duration": {"value": dur_s}},
+                "startTimestamp": f"{w['date']}T07:30:00",
+                "data_file": runner.data_file_path,
+            }
+    easy = next(w for w in runner.workouts if w["type"] == "completed" and w["title"] == "Easy Run")
+    quality = next(w for w in runner.workouts if w["type"] == "completed" and "Threshold" in w["title"])
+
+    asyncio.run(refresh_race_projection(runner.ctx()))
+    for w in (easy, quality):
+        rec = runner.training_records.get(w["id"])
+        assert rec is not None, f"{w['id']} was not persisted to training_log"
+        assert rec.get("weather") is not None
+        assert rec.get("ef") is not None
+
+    # Second refresh hits training_log cleanly with zero per-workout TP fetches.
+    runner.tp_calls.clear()
+    asyncio.run(refresh_race_projection(runner.ctx()))
+    assert not [n for n, _ in runner.tp_calls if n in ("tp_analyze_workout", "tp_get_workout")]
+
+    # A key run that 429s during sync is not immediately re-analyzed in the same call.
+    runner.training_records.clear()
+    runner.rate_limited_workout_ids.add("w_race_5k")
+    runner.tp_calls.clear()
+    asyncio.run(refresh_race_projection(runner.ctx()))
+    race_analyses = [
+        kw for n, kw in runner.tp_calls
+        if n == "tp_analyze_workout" and kw.get("workout_id") == "w_race_5k"
+    ]
+    assert len(race_analyses) == 1

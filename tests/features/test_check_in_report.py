@@ -385,3 +385,61 @@ def test_projection_analyses_delete_their_tp_mcp_data_files(runner, monkeypatch,
     runs = [w for w in runner.workouts if w["sport"] == "Run" and w["type"] == "completed"][:3]
     out = asyncio.run(pe.load_workout_summaries(runner.ctx(), runs))
     assert len(out) == 3 and written and not any(f.exists() for f in written)
+
+
+def test_check_in_syncs_unlogged_gap_uses_gps_weather_and_avoids_false_layoff(runner, monkeypatch):
+    from running_coach.integrations import open_meteo
+    from running_coach.tests.fakes import PLAN_PROFILE
+
+    # Seed training_log up to 2026-10-17 (10 days before 2026-10-27 -> LAYOFF_RUN_FREE_DAYS threshold).
+    for w in runner.workouts:
+        km = w.get("distance_actual_km") or 0.0
+        if w.get("sport") == "Run" and km > 14.0:  # default CANOVA fixture is 12.93 km (< 90% of 20 km)
+            dur_s = round((w.get("duration_actual") or 1.8) * 3600)
+            runner.analysis_overrides[w["id"]] = {
+                "lapData": [{"TotalTimerTime": dur_s, "TotalDistance": km, "AverageHeartRate": 142, "AveragePace": 5.4}],
+                "totals": {"Avg heart rate": {"value": 142}, "NGP": {"value": 5.4}, "Duration": {"value": dur_s}},
+                "startTimestamp": f"{w['date']}T07:30:00",
+                "data_file": runner.data_file_path,
+            }
+        if w["type"] == "completed" and w["date"] <= "2026-10-17":
+            runner.training_records[w["id"]] = {
+                "workout_id": w["id"], "date": w["date"], "sport": w["sport"], "title": w["title"],
+            }
+    gap_run_ids = {
+        w["id"] for w in runner.workouts
+        if w["type"] == "completed" and w["sport"] == "Run" and "2026-10-18" <= w["date"] <= "2026-10-27"
+    }
+    assert gap_run_ids
+
+    seen_coords = []
+    real_wx = open_meteo.get_weather_conditions
+
+    def spy_wx(location="", dates=None, lat=None, lon=None, utc=False):
+        seen_coords.append((lat, lon, list(dates or [])))
+        return real_wx(location=location, dates=dates, lat=lat, lon=lon, utc=utc)
+
+    monkeypatch.setattr(open_meteo, "get_weather_conditions", spy_wx)
+
+    # Home city differs from telemetry GPS fix (45.5152, -122.6784 -> rounded 45.52, -122.68).
+    travel_profile = {**PLAN_PROFILE, "location": "Amsterdam, NL", "latitude": 52.37, "longitude": 4.90}
+    ctx = runner.ctx(profile=travel_profile)
+    out = asyncio.run(fetch_checkin_data(ctx))
+    assert gap_run_ids <= set(runner.training_records)
+    report = ctx.report("checkin_report_data")
+    assert report["layoff"] is None
+    assert any(lat == 45.52 and lon == -122.68 for lat, lon, _ in seen_coords)
+    oct19 = next(w for w in report["weeks"] if w["week"] == "2026-10-19")
+    assert oct19["aerobic_ef"] is not None
+    assert "Training-log sync note:" not in out
+
+    # Even when every gap run 429s during sync, TP's completed runs prevent a false 10-day layoff.
+    for wid in gap_run_ids:
+        runner.training_records.pop(wid, None)
+    runner.rate_limited_workout_ids.update(gap_run_ids)
+    ctx2 = runner.ctx(profile=travel_profile)
+    out2 = asyncio.run(fetch_checkin_data(ctx2))
+    assert ctx2.report("checkin_report_data")["layoff"] is None
+    assert "Training-log sync note:" in out2
+    for emoji in ("🟢", "🟡", "🔴", "⚪", "✅", "⚠️"):
+        assert emoji not in out2

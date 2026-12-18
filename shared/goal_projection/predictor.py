@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from statistics import median
-from typing import Any, Optional
+from typing import Any, Collection, Optional
 
 from google.adk.tools import ToolContext
 
@@ -1303,6 +1303,7 @@ async def build_goal_prediction(
     *,
     refresh_cache: bool = False,
     training_records: Optional[list[dict]] = None,
+    skip_workout_ids: Collection[str] = (),
 ) -> dict[str, Any]:
     """Loads training-log-first lap summaries and computes the evidence-based goal prediction."""
     if not goal_label or goal_label not in DISTANCE_PROFILES:
@@ -1323,6 +1324,7 @@ async def build_goal_prediction(
         training_records=training_records,
         goal_label=goal_label,
         race_dates=race_dates,
+        skip_ids=skip_workout_ids,
     )
     prediction = predict_race(
         goal_label, profile, runs, summaries, fitness_data, settings_raw, dated_metrics, today

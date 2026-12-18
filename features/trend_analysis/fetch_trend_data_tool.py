@@ -8,7 +8,7 @@ from google.adk.tools import FunctionTool, ToolContext
 from ...integrations import firestore
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.athlete_settings import extract_hr_zones, extract_thresholds
-from ...shared.dates import get_today_date, iso_date, parse_date
+from ...shared.dates import get_today_date, iso_date
 from ...shared.goal_distance import resolve_goal_distance
 from ...shared.goal_plan import current_goal
 from ...shared.goal_projection.goal_trajectory import summarize_fitness
@@ -26,11 +26,17 @@ from ...shared.running_dynamics import (
     late_fade_summary,
     reference_easy_speed,
 )
-from ...shared.sports import NON_TRAINING_SPORTS, RUN_SPORTS
+from ...shared.sports import RUN_SPORTS
 from ...shared.tp_payloads import coerce_mcp_payload
+from ...shared.training_log.sync import (
+    ANALYSIS_CONCURRENCY,
+    SYNC_MAX_PER_CALL,
+    completed_run_dates,
+    gapfill_one,
+    sync_training_log,
+)
 from ...shared.health_metrics import HEALTH_BASELINE_DAYS
 from ...shared.long_run_facts import LONG_RUN_HISTORY_WEEKS, format_history
-from ...shared.workout_status import is_workout_completed
 from .helpers.goal_progress import format_goal_context, goal_progress
 from .helpers.load_capacity import (
     capacity_outlook,
@@ -41,7 +47,6 @@ from .helpers.load_capacity import (
 )
 from .helpers.pacing import analyse_pacing, format_pacing_details, format_pacing_tables
 from .helpers.progress import format_progress_table, progress_summary
-from .helpers.training_log_gapfill import GAPFILL_CONCURRENCY, GAPFILL_MAX_PER_CALL, gapfill_one
 from .helpers.web_report import TREND_REPORT_STATE_KEY, trend_report_data
 from .helpers.weekly_rows import (
     LLM_RECENT_WEEKS,
@@ -118,25 +123,18 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     thresholds = extract_thresholds(raw["athlete settings"])
 
     # Gap-fill: completed workouts without a record go through the same write path as analyze_workout.
-    known = {r.get("workout_id") for r in records}
-    missing = sorted((
-        w for w in raw["workouts"] or []
-        if is_workout_completed(w) and (w.get("sport") or "") not in NON_TRAINING_SPORTS
-        and str(w.get("id")) not in known
-    ), key=lambda w: str(w.get("date") or ""), reverse=True)    # newest first: recent weeks matter most
-    batch, deferred = missing[:GAPFILL_MAX_PER_CALL], missing[GAPFILL_MAX_PER_CALL:]
-    sem = asyncio.Semaphore(GAPFILL_CONCURRENCY)
-    filled = await asyncio.gather(*(
-        gapfill_one(tool_context, sem, profile, w, thresholds=thresholds,
-                    daily_pmc=daily_pmc, dated_metrics=dated_metrics)
-        for w in batch
-    ))
-    new = [r for r in filled if r]
-    records = sorted(records + new, key=lambda r: (r.get("date") or "", r.get("workout_id") or ""))
-    failed = [str(w.get("date") or "") for w, r in zip(batch, filled) if not r]
+    sync = await sync_training_log(
+        tool_context, profile, raw["workouts"], records,
+        thresholds=thresholds, daily_pmc=daily_pmc, dated_metrics=dated_metrics,
+        since=start, until=today,
+    )
+    records = sync.records
+    new = sync.added
+    failed = [str(w.get("date") or "") for w in sync.failed]
+    deferred = sync.deferred
     unrecorded = failed + [str(w.get("date") or "") for w in deferred]
 
-    # Opportunistically upgrade up to MAX_DYNAMICS_BACKFILL newest stale run records missing running dynamics.
+    # Opportunistically upgrade newest stale run records missing running dynamics using the remaining call budget.
     by_id = {str(w.get("id")): w for w in (raw["workouts"] or []) if w.get("id") is not None}
     stale_runs = sorted(
         (
@@ -148,9 +146,11 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
         key=lambda r: str(r.get("date") or ""),
         reverse=True,
     )
-    stale_batch = stale_runs[:MAX_DYNAMICS_BACKFILL]
+    dyn_budget = max(0, MAX_DYNAMICS_BACKFILL - len(new) - len(sync.failed))
+    stale_batch = stale_runs[:dyn_budget]
     backfilled_count = 0
     if stale_batch:
+        sem = asyncio.Semaphore(ANALYSIS_CONCURRENCY)
         upgraded = await asyncio.gather(*(
             gapfill_one(tool_context, sem, profile, by_id[str(r["workout_id"])],
                         thresholds=thresholds, daily_pmc=daily_pmc, dated_metrics=dated_metrics)
@@ -171,10 +171,7 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
     rows = weekly_rows(records, daily_pmc, dated_metrics, start, today, unrecorded,
                        workouts=raw["workouts"], goal_label=goal_label, lthr=lthr, lt1_hr=lt1_hr,
                        ref_speed_ms=ref_speed, threshold_speed=threshold_speed)
-    run_dates = [
-        d for r in records
-        if str(r.get("sport") or "").lower() in RUN_SPORTS and (d := parse_date(r.get("date"))) is not None
-    ]
+    run_dates = completed_run_dates(records, raw["workouts"], until=today)
     layoff_info = effective_window_start(run_dates, today, (today - start).days + 1)
     progress, progress_basis = progress_summary(rows, goal_label, layoff_info=layoff_info)
     levels = volume_levels(rows)
@@ -201,6 +198,7 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
         race_projection = await build_goal_prediction(
             tool_context, goal_label, profile, raw["workouts"] or [], fitness,
             raw["athlete settings"], dated_metrics, today, training_records=records,
+            skip_workout_ids=sync.failed_ids,
         )
     except Exception:  # the projection must never break the trend report
         logger.exception("Goal projection failed in fetch_trend_data")
@@ -233,7 +231,7 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
         f"Coverage: {len(records)} workouts in the training log ({runs} runs, {with_laps} with lap data); "
         f"{len(new)} added by gap-fill now, {len(failed)} could not be recorded now (no data, still syncing, "
         "or a TrainingPeaks error such as a rate limit; retried on the next call)"
-        + (f", {len(deferred)} older ones still waiting (gap-fill is capped at {GAPFILL_MAX_PER_CALL} per call; "
+        + (f", {len(deferred)} older ones still waiting (gap-fill is capped at {SYNC_MAX_PER_CALL} per call; "
            "filled on the next calls)" if deferred else "")
         + ". Weeks with unrecorded workouts are marked and excluded from lap-based conclusions (EF, LT paces, "
         "progress); weekly km/TSS come from the complete TrainingPeaks list.",

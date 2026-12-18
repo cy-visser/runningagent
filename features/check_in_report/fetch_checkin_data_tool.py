@@ -1,7 +1,7 @@
 import asyncio
 from datetime import date, timedelta
 import logging
-from typing import Optional
+from typing import Collection, Optional
 
 from google.adk.tools import FunctionTool, ToolContext
 
@@ -23,6 +23,8 @@ from ...shared.running_dynamics import (
     late_fade_summary,
     reference_easy_speed,
 )
+from ...shared.tp_payloads import coerce_mcp_payload
+from ...shared.training_log.sync import SYNC_MAX_PER_CALL, completed_run_dates, sync_training_log
 from ...shared.weekly_buckets import build_week_buckets, split_missed
 from ...shared.workout_status import partition_workouts_by_date
 from .helpers.checkin_summary_text import compile_checkin_summary
@@ -43,12 +45,14 @@ logger = logging.getLogger(__name__)
 async def _goal_prediction(
     tool_context: ToolContext, goal_label: Optional[str], profile: dict, workouts: list[dict],
     fitness_data: Optional[dict], raw: dict, dated_metrics: Optional[dict], today: date, refresh: bool,
+    training_records: Optional[list[dict]], skip_workout_ids: Collection[str] = (),
 ) -> dict:
     """The goal projection; a predictor failure degrades only the projection row, never the check-in."""
     try:
         return await build_goal_prediction(
             tool_context, goal_label, profile, workouts, fitness_data, raw.get("athlete settings"),
-            dated_metrics, today, refresh_cache=refresh, training_records=raw.get("training records"),
+            dated_metrics, today, refresh_cache=refresh, training_records=training_records,
+            skip_workout_ids=skip_workout_ids,
         )
     except Exception:
         logger.exception("Goal projection failed in fetch_checkin_data")
@@ -74,8 +78,8 @@ async def fetch_checkin_data(
     start_str, end_str = iso_date(q_start), iso_date(q_end)
     recovery_end_str = iso_date(min(q_end, today_date))
     workouts_start = min(q_start, required_history_start(profile, today_date))
-    metrics_start = min(q_start, today_date - timedelta(days=HEALTH_BASELINE_DAYS))
-    history_start = min(q_start, today_date - timedelta(days=PROJECTION_LOOKBACK_DAYS))
+    metrics_start = min(workouts_start, today_date - timedelta(days=HEALTH_BASELINE_DAYS))
+    history_start = min(workouts_start, today_date - timedelta(days=PROJECTION_LOOKBACK_DAYS))
 
     # Phase 1: gather calendar, notes, metrics, PMC and athlete thresholds.
     fetches = {
@@ -142,24 +146,35 @@ async def fetch_checkin_data(
         recent_effort,
     )["facts"] if dated_metrics else None
 
+    # Sync unlogged completed workouts before projection, GPS-based run weather, and lap metrics.
+    thresholds = extract_thresholds(raw["athlete settings"])
+    daily_pmc = coerce_mcp_payload(raw["fitness PMC"]).get("daily_data") or [] if raw.get("fitness PMC") else []
+    raw_records = raw.get("training records")
+    sync = (
+        await sync_training_log(
+            tool_context, profile, all_workouts, raw_records,
+            thresholds=thresholds, daily_pmc=daily_pmc, dated_metrics=dated_metrics,
+            since=workouts_start, until=window_end,
+        )
+        if user_id and raw_records is not None
+        else None
+    )
+    records = sync.records if sync is not None else (raw_records or [])
+    skip_ids = sync.failed_ids if sync is not None else frozenset()
+
     # Phase 2: project the goal race (cache-first analyses) while fetching run-time weather.
     race_projection, weather_map = await asyncio.gather(
         _goal_prediction(tool_context, goal_label, profile, all_workouts, fitness_data, raw, dated_metrics,
-                         today_date, refresh_analysis_cache),
-        fetch_checkin_weather_map(profile, workouts_past, raw.get("training records")),
+                         today_date, refresh_analysis_cache, records if raw_records is not None else None, skip_ids),
+        fetch_checkin_weather_map(profile, workouts_past, records),
     )
     if not race_projection.get("failed"):  # never replace a good cached projection with a failure
         await save_projection_to_cache(profile, race_projection, today_date, trigger="check_in")
 
     # LT1 (top of TP HR zone 2) / LT2 (LTHR) paces and weekly aerobic EF, shared with Trend Analysis.
-    records = raw.get("training records") or []
-    run_dates = [
-        d for r in records
-        if is_run(r) and (d := parse_date(r.get("date"))) is not None and d <= today_date
-    ]
+    run_dates = completed_run_dates(records, all_workouts, until=today_date)
     layoff_info = effective_window_start(run_dates, today_date, 2 * LT_FIT_WEEKS * 7)
     layoff_days = layoff_info[1]
-    thresholds = extract_thresholds(raw["athlete settings"])
     lthr = thresholds.get("lthr")
     threshold_speed = thresholds.get("threshold_speed")
     zones = extract_hr_zones(raw["athlete settings"])
@@ -217,7 +232,20 @@ async def fetch_checkin_data(
         layoff_info=layoff_info,
     )
     ns_progress = north_star_progress(profile, race_projection, today_date)
-    return with_protocol(f"{summary}\n\n{ns_progress}" if ns_progress else summary, CHECK_IN_SKILL)
+    tail_parts = [summary]
+    if sync is not None and (sync.failed or sync.deferred):
+        note_bits = []
+        if sync.failed:
+            note_bits.append(f"{len(sync.failed)} could not be recorded now (retried on the next call)")
+        if sync.deferred:
+            note_bits.append(f"{len(sync.deferred)} older workouts still waiting (sync capped at {SYNC_MAX_PER_CALL} per call)")
+        tail_parts.append(
+            "Training-log sync note: " + "; ".join(note_bits)
+            + ". Weekly km/TSS come from the complete TrainingPeaks list; lap-based metrics (EF, LT paces, dynamics) cover recorded runs only."
+        )
+    if ns_progress:
+        tail_parts.append(ns_progress)
+    return with_protocol("\n\n".join(tail_parts), CHECK_IN_SKILL)
 
 
 fetch_checkin_data_tool = FunctionTool(fetch_checkin_data)
