@@ -9,12 +9,13 @@ DEFAULT_PEAK_CTL = 65.0
 
 # Per-distance profiles: goal km, typical race HR as a fraction of LTHR, minimum
 # goal-pace segment length, threshold->race speed ratio per durability tier, and
-# what counts as a "long run" for that distance.
+# what counts as a "long run" for that distance. The 5K / 10K ratios are the single source of truth for
+# the race predictor's threshold anchor (`ANCHOR_VLT2_RATIO`) as well as session-code race paces.
 DISTANCE_PROFILES: dict[str, dict[str, Any]] = {
     "5K": {"km": 5.0, "race_hr": 1.03, "min_seg_s": 120, "long_km": 12.0,
-           "ratios": {"strong": 1.07, "moderate": 1.07, "weak": 1.07}},
+           "ratios": {"strong": 1.05, "moderate": 1.05, "weak": 1.05}},
     "10K": {"km": 10.0, "race_hr": 1.00, "min_seg_s": 240, "long_km": 14.0,
-            "ratios": {"strong": 1.025, "moderate": 1.025, "weak": 1.025}},
+            "ratios": {"strong": 1.00, "moderate": 1.00, "weak": 1.00}},
     "10 Mile": {"km": 16.0934, "race_hr": 0.97, "min_seg_s": 480, "long_km": 16.0,
                 "ratios": {"strong": 0.985, "moderate": 0.985, "weak": 0.975}},
     "Half Marathon": {"km": 21.0975, "race_hr": 0.95, "min_seg_s": 480, "long_km": 18.0,

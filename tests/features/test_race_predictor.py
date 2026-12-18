@@ -313,7 +313,7 @@ def test_layoff_clips_window_at_ten_run_free_days_only():
     assert eff_5 == today - timedelta(days=41) and gap_5 is None
 
 
-def test_asymmetric_weekly_ef_progression_and_confounder_holds():
+def test_symmetric_weekly_ef_progression_and_confounder_holds():
     start = date(2026, 10, 5)
     ws, ss = _build_qualifying_5k_block(start, n_weeks=6, aero_hr=142.0, thr_pace=260.0)
 
@@ -331,32 +331,37 @@ def test_asymmetric_weekly_ef_progression_and_confounder_holds():
         ws.append(w)
         ss.append(s)
 
-    # W7: cleaner aerobic HR (139 vs 142 -> ~+2.2% EF) -> improves.
+    # W7: cleaner aerobic HR (139 vs 142 -> ~+2.2% EF): one improving week is not enough -> held.
     add_week(6, 139.0)
-    # W8: windy worse week (146 bpm, 24 km/h wind) -> held flat, baseline untouched.
-    add_week(7, 146.0, weather={"wind_kmh": 24.0})
-    # W9: return to 139 bpm -> stays equal to W7 (no false bounce gain).
-    add_week(8, 139.0)
-    # W10: 1st unconfounded build dip (144 bpm) -> held flat.
-    add_week(9, 144.0)
-    # W11: 2nd consecutive unconfounded build dip (144 bpm) -> steps slower (clamped <= 3%).
-    add_week(10, 144.0)
-    # W12: warm confounded dip (148 bpm, feels_like 24 C) -> held flat.
-    add_week(11, 148.0, weather={"feels_like_c": 24.0})
+    # W8: 2nd consecutive unconfounded improving week -> steps faster (mean delta, <= 3%).
+    add_week(7, 139.0)
+    # W9: windy week with a big "gain" (133 bpm, 24 km/h) -> confounded: held, streak reset.
+    add_week(8, 133.0, weather={"wind_kmh": 24.0})
+    # W10-W12: flat fitness with noise (+-0.7% EF, alternating direction) -> no net drift.
+    add_week(9, 138.0)
+    add_week(10, 140.0)
+    add_week(11, 138.0)
+    # W13-W14: two consecutive unconfounded declines (144 bpm, ~-3.5%) -> steps slower (clamped <= 3%).
+    add_week(12, 144.0)
+    add_week(13, 144.0)
+    # W15: warm confounded dip (148 bpm, feels_like 24 C) -> held flat.
+    add_week(14, 148.0, weather={"feels_like_c": 24.0})
 
-    today = start + timedelta(weeks=12) - timedelta(days=1)
+    today = start + timedelta(weeks=15) - timedelta(days=1)
     prof = _profile("Sub-21 5K", start_date=start.isoformat(), race_date="2027-02-07")
     res = predict_race("5K", prof, ws, ss, None, SETTINGS, None, today)
     by_wk = {p["week_label"]: p for p in res["timeline"]}
+    est = {k: v["estimate_s"] for k, v in by_wk.items()}
 
-    assert by_wk["W6"]["estimate_s"] is not None
-    assert by_wk["W7"]["estimate_s"] < by_wk["W6"]["estimate_s"]
-    assert by_wk["W8"]["estimate_s"] == by_wk["W7"]["estimate_s"] and by_wk["W8"]["held"] is True
-    assert "windy" in by_wk["W8"]["status"]
-    assert by_wk["W9"]["estimate_s"] == by_wk["W7"]["estimate_s"]
-    assert by_wk["W10"]["estimate_s"] == by_wk["W9"]["estimate_s"] and by_wk["W10"]["held"] is True
-    assert by_wk["W11"]["estimate_s"] > by_wk["W10"]["estimate_s"]
-    assert by_wk["W12"]["estimate_s"] == by_wk["W11"]["estimate_s"] and by_wk["W12"]["held"] is True
+    assert est["W6"] is not None
+    assert est["W7"] == est["W6"] and by_wk["W7"]["held"] is True
+    assert est["W8"] < est["W7"] and "2-wk less effort" in by_wk["W8"]["status"]
+    assert est["W9"] == est["W8"] and by_wk["W9"]["held"] is True and "windy" in by_wk["W9"]["status"]
+    assert est["W10"] == est["W11"] == est["W12"] == est["W8"]
+    assert est["W13"] == est["W12"] and by_wk["W13"]["held"] is True
+    assert est["W14"] > est["W13"] and "2-wk higher effort" in by_wk["W14"]["status"]
+    assert est["W14"] <= round(est["W13"] / 0.97) + 1
+    assert est["W15"] == est["W14"] and by_wk["W15"]["held"] is True
 
 
 def test_taper_lock_guard_keeps_unlocked_prediction_through_low_volume_taper():
@@ -381,7 +386,8 @@ def test_taper_lock_guard_keeps_unlocked_prediction_through_low_volume_taper():
     by_wk = {p["week_label"]: p for p in res["timeline"]}
     assert by_wk["W8"]["is_taper"] is True
     assert res["status"] == "ready"
-    assert by_wk["W8"]["estimate_s"] < by_wk["W7"]["estimate_s"]
+    # Taper freshness confounds EF both ways: the unlocked estimate is held, never stepped.
+    assert by_wk["W8"]["estimate_s"] == by_wk["W7"]["estimate_s"] and by_wk["W8"]["held"] is True
 
 
 def test_short_interval_uses_raw_pace_ignoring_corrupt_ngp_and_cache_v3_omits_riegel():
