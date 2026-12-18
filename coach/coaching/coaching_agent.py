@@ -28,7 +28,7 @@ from ...features.year_review.refresh_year_review_tool import refresh_year_review
 from ..model_config import build_coach_model
 from ..onboarding.request_new_goal_tool import request_new_goal_tool
 from .instruction import build_coach_instruction
-from .model_callbacks import InternalTool, after_coach_model, prepare_coach_request
+from .model_callbacks import InternalTool, prepare_coach_request
 from .profile_context import ensure_profile_context
 from .quick_actions import dispatch_quick_action
 
@@ -63,7 +63,6 @@ coaching_agent = Agent(
         dispatch_quick_action,
         prepare_coach_request,
     ],
-    after_model_callback=[after_coach_model],
     mode="chat",
 )
 

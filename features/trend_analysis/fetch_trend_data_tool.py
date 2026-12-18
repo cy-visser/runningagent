@@ -17,6 +17,7 @@ from ...shared.goal_projection.projection_cache import save_projection_to_cache
 from ...shared.goal_projection.predictor import build_goal_prediction, effective_window_start
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
+from ...shared.skill_protocol import TREND_ANALYSIS, with_protocol
 from ...shared.running_dynamics import (
     DYNAMICS_SCHEMA_VERSION,
     dynamics_by_band,
@@ -263,7 +264,7 @@ async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
             f"### Athlete comments (raw; last {LLM_RECENT_WEEKS} weeks plus older niggles)\n"
             + "\n".join(f"- {c}" for c in comments)
         )
-    return "\n\n".join(sections)
+    return with_protocol("\n\n".join(sections), TREND_ANALYSIS)
 
 
 def format_long_run_history(rows: list[dict]) -> str:

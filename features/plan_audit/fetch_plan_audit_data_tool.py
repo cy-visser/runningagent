@@ -11,6 +11,7 @@ from ...shared.dates import get_today_date, iso_date, monday_of, parse_date
 from ...shared.long_run_facts import get_or_fetch_volume_history, read_cached_volume_history
 from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
+from ...shared.skill_protocol import PLAN_AUDIT_SKILL, with_protocol
 from ...shared.tp_payloads import coerce_mcp_payload
 from ...shared.weekly_buckets import build_week_buckets
 from .helpers.audit_summary_text import format_events_audit_section, format_plan_audit_summary
@@ -85,7 +86,7 @@ async def fetch_plan_audit_data(
     if raw["calendar notes"] is None:
         summary += ("\n\n⚠️ Calendar notes unavailable (TrainingPeaks error): travel, illness or other "
                     "calendar notes for this window are not shown above.")
-    return summary
+    return with_protocol(summary, PLAN_AUDIT_SKILL)
 
 
 fetch_plan_audit_data_tool = FunctionTool(fetch_plan_audit_data)

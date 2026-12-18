@@ -9,7 +9,9 @@ system_instruction, tools, tool_config)` 100% identical across turns for Vertex 
 
 import json
 import logging
+import re
 import uuid
+from datetime import date
 from typing import Any, Optional
 
 from google.adk.agents.callback_context import CallbackContext
@@ -33,6 +35,8 @@ from ...features.trend_analysis.fetch_trend_data_tool import fetch_trend_data_to
 from ...features.workout_analysis.analyze_workout_tool import analyze_workout_tool
 from ...features.workout_creator.apply_staged_changes_tool import apply_staged_changes_tool
 from ...features.year_review.refresh_year_review_tool import refresh_year_review_tool
+from ...shared.skill_protocol import RUN_WORKOUT_SKILL, TREND_ANALYSIS
+from ..model_config import SKIP_SIGNATURE
 
 logger = logging.getLogger(__name__)
 
@@ -40,12 +44,9 @@ logger = logging.getLogger(__name__)
 QUICK_ACTION_STATE_KEY = "temp:quick_action"
 QUICK_ACTION_PART_PREFIX = "[[running_coach:quick_action]]"
 
-BIKE_WORKOUT_SKILL = "bike-workout-analysis"
-RUN_WORKOUT_SKILL = "workout-analysis"
 PLAN_INTAKE = "plan-builder:intake"
 PLAN_DELETE = "plan-builder:delete"
 PROJECT_RACE = "check-in-report:project"
-TREND_ANALYSIS = "trend-analysis"
 YEAR_REVIEW = "year-review"
 
 # skill -> (data tool, arguments the web app may set)
@@ -72,9 +73,6 @@ SKILL_FREE_ACTIONS = frozenset({
     PLAN_DELETE,
     PROJECT_RACE,
 })
-
-SYNTHETIC_THOUGHT_SIGNATURE = b"skip_thought_signature_validator"
-
 
 def _is_turn_start(llm_request: LlmRequest) -> bool:
     if not llm_request.contents:
@@ -107,7 +105,7 @@ def quick_action_calls(action: Any) -> list[types.Part]:
                 name=tool.name,
                 args=args,
             ),
-            thought_signature=SYNTHETIC_THOUGHT_SIGNATURE,
+            thought_signature=SKIP_SIGNATURE,
         )
     ]
 
@@ -129,23 +127,78 @@ def dispatch_quick_action(
     return LlmResponse(content=types.Content(role="model", parts=parts))
 
 
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_STAGED_ID_RE = re.compile(r"^[0-9a-f-]{36}$")
+
+
+def _iso_date(v: Any) -> bool:
+    if not isinstance(v, str) or not _ISO_DATE_RE.match(v):
+        return False
+    try:
+        date.fromisoformat(v)
+    except ValueError:
+        return False
+    return True
+
+
+def _int_in(lo: int, hi: int) -> Any:
+    return lambda v: type(v) is int and lo <= v <= hi
+
+
+# Same types/ranges as the web BFF contract (`webapp/backend/app/quick_actions.py`).
+_ARG_VALIDATORS = {
+    "start_date": _iso_date,
+    "end_date": _iso_date,
+    "date_str": lambda v: v == "today" or _iso_date(v),
+    "sport": lambda v: v in ("run", "bike"),
+    "weeks": _int_in(6, 52),
+    "week": _int_in(1, 52),
+    "year": _int_in(2000, 2100),
+    "refresh_analysis_cache": lambda v: isinstance(v, bool),
+    "force_full": lambda v: isinstance(v, bool),
+    "delete_events": lambda v: isinstance(v, bool),
+    "staged_id": lambda v: isinstance(v, str) and bool(_STAGED_ID_RE.match(v)),
+    "mode": lambda v: v in ("new", "overhaul"),
+}
+
+
+def _invalid_args(action: dict) -> list[str]:
+    """Names of set, allowed arguments whose value fails its type/range check (unknown skill -> ["skill"])."""
+    if action.get("skill") not in QUICK_ACTIONS:
+        return ["skill"]
+    args = action.get("args")
+    if args is None:
+        return []
+    if not isinstance(args, dict):
+        return ["args"]
+    allowed = QUICK_ACTIONS[action["skill"]][1]
+    return [k for k, v in args.items() if k in allowed and v is not None and not _ARG_VALIDATORS[k](v)]
+
+
 def extract_quick_action(message: Optional[types.Content]) -> Optional[dict]:
-    """Removes the quick-action part(s) from `message` in place; returns the action (None if absent/invalid)."""
+    """Strips a trailing quick-action part from `message` in place; returns the validated action.
+
+    Only the LAST part may carry the marker (the web BFF appends it after the runner's text); invalid
+    actions (unknown skill, bad argument types/ranges) are rejected with a log line.
+    """
     if not message or not message.parts:
         return None
-    action, kept = None, []
-    for part in message.parts:
-        text = part.text or ""
-        if text.startswith(QUICK_ACTION_PART_PREFIX):
-            try:
-                parsed = json.loads(text[len(QUICK_ACTION_PART_PREFIX):])
-                action = parsed if isinstance(parsed, dict) else action
-            except json.JSONDecodeError:
-                logger.warning("Ignoring malformed quick-action part")
-            continue
-        kept.append(part)
-    if len(kept) != len(message.parts):
-        message.parts = kept
+    text = message.parts[-1].text or ""
+    if not text.startswith(QUICK_ACTION_PART_PREFIX):
+        return None
+    message.parts = message.parts[:-1]
+    try:
+        action = json.loads(text[len(QUICK_ACTION_PART_PREFIX):])
+    except json.JSONDecodeError:
+        logger.warning("Ignoring malformed quick-action part")
+        return None
+    if not isinstance(action, dict):
+        logger.warning("Ignoring non-object quick-action part")
+        return None
+    invalid = _invalid_args(action)
+    if invalid:
+        logger.warning("Rejecting quick action %s: invalid %s", action.get("skill"), ", ".join(invalid))
+        return None
     return action
 
 

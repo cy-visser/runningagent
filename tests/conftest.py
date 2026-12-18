@@ -105,6 +105,9 @@ def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> FakeRunnerEnv:
     def fake_geocode(location: str) -> tuple[float, float]:
         return (45.52, -122.68)
 
+    def fake_geocode_place(location: str) -> dict:
+        return {"latitude": 45.52, "longitude": -122.68, "timezone": "America/Los_Angeles"}
+
     async def fake_get_volume_history(user_id: str) -> dict | None:
         doc = env.volume_history_cache.get(user_id)
         return json.loads(json.dumps(doc)) if doc else None
@@ -236,6 +239,7 @@ def runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> FakeRunnerEnv:
     monkeypatch.setattr(open_meteo, "get_weather_for_dates", fake_weather_for_dates)
     monkeypatch.setattr(open_meteo, "get_conditions_at", fake_conditions_at)
     monkeypatch.setattr(open_meteo, "geocode_location", fake_geocode)
+    monkeypatch.setattr(open_meteo, "geocode_place", fake_geocode_place)
 
     async def fake_warm_tp(runner_id: str | None) -> None:
         return None
