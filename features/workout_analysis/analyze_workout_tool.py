@@ -38,7 +38,7 @@ from ...shared.running_dynamics import (
 from ...shared.runner_identity import profile_user_id
 from ...shared.runner_weather import fetch_weather_text, weather_at
 from ...shared.session_state import STANDALONE_WORKOUT_ALLOWED_TOOLS, invocation_tool_calls
-from ...shared.sports import RUN_SPORTS
+from ...shared.sports import RUN_SPORTS, select_primary_workout
 from ...shared.tp_payloads import coerce_mcp_payload, parse_mcp_response
 from ...shared.ui_channel import reply
 from ...shared.training_log.record_writer import record_workout
@@ -61,7 +61,6 @@ from .helpers.session_selection import (
     format_recent_notes,
     is_hard_prior_day,
     match_completed_workout,
-    select_primary_workout,
 )
 from .helpers.sub_goal_race_result import goal_plan_context
 from .helpers.web_report import WORKOUT_REPORT_STATE_KEY, workout_report_data
@@ -268,7 +267,7 @@ async def _pick_by_date(
     workouts_list = [w for w in day_raw if _day(w) == target_date]
     completed = [w for w in workouts_list if is_workout_completed(w)]
     if completed:
-        target, others = select_primary_workout(completed, sport_hint)
+        target, others, _ = select_primary_workout(completed, sport_hint)
         return _Pick.of(target, target_date, others, day_raw, (fetch_start, target_date))
 
     prior_seen = [w for w in day_raw if (d := _day(w)) is not None and d < target_date]

@@ -10,7 +10,6 @@ from ....shared.sports import (
     RUN_SPORTS,
     STRENGTH_SPORTS,
     is_quality_title,
-    sport_tier,
 )
 from ....shared.units import as_float
 from ....shared.workout_status import is_workout_completed
@@ -33,28 +32,6 @@ def _sport_key(workout: dict) -> str:
 def _start_ordinal(workout: dict) -> float:
     ts = parse_iso_timestamp(workout.get("start_time") or workout.get("date"))
     return ts.timestamp() if ts else 0.0
-
-
-def select_primary_workout(
-    completed: list[dict], sport: Optional[str] = None
-) -> tuple[Optional[dict], list[dict]]:
-    """Returns (primary, others) for a day's completed workouts.
-
-    `sport` ('run' / 'bike') restricts the choice to that family when one exists.
-    Ranking: sport tier (run > bike > other endurance > strength > non-training),
-    then highest actual TSS, longest duration, latest start.
-    """
-    if not completed:
-        return None, []
-    family = _SPORT_FAMILIES.get((sport or "").strip().lower())
-    pool = [w for w in completed if family and _sport_key(w) in family] or completed
-    primary = min(pool, key=lambda w: (
-        sport_tier(w),
-        -(as_float(w.get("tss_actual")) or 0.0),
-        -(as_float(w.get("duration_actual")) or 0.0),
-        -_start_ordinal(w),
-    ))
-    return primary, [w for w in completed if w is not primary]
 
 
 def format_other_sessions(others: list[dict], date_iso: str) -> str:

@@ -3,6 +3,9 @@
 import re
 from typing import Any, Iterable, Optional
 
+from .dates import parse_iso_timestamp
+from .workout_status import is_workout_completed
+
 RUN_SPORTS = {"run", "running", "trail run", "treadmill"}
 BIKE_SPORTS = {"bike", "cycling", "mtnbike", "gravel", "virtualride"}
 STRENGTH_SPORTS = {"strength", "gym", "weighttraining", "s&c"}
@@ -97,3 +100,36 @@ def sport_tier(workout: dict, *, default_sport: str = "") -> int:
         if sport in family:
             return tier
     return 2
+
+
+_SPORT_FAMILIES = {"run": RUN_SPORTS, "bike": BIKE_SPORTS, "strength": STRENGTH_SPORTS}
+
+
+def select_primary_workout(
+    workouts: list[dict], sport: Optional[str] = None
+) -> tuple[Optional[dict], list[dict], bool]:
+    """(primary, others, sport_matched) of one day's workouts, shared by the schedule and workout analysis.
+
+    `sport` ('run' | 'bike' | 'strength' or a sport name) narrows the choice when such a workout exists
+    (sport_matched is False when none does). Ranking: sport tier (run > bike > other > strength >
+    non-training), highest TSS, longest duration (actual when completed, else planned), earliest start.
+    """
+    if not workouts:
+        return None, [], True
+    want = (sport or "").strip().lower()
+
+    def sport_of(w: dict) -> str:
+        return (w.get("sport") or "Run").strip().lower()
+
+    pool = [w for w in workouts if (sport_of(w) in _SPORT_FAMILIES[want] if want in _SPORT_FAMILIES
+                                    else sport_of(w) == want)] if want else workouts
+
+    def rank(w: dict) -> tuple:
+        kind = "actual" if is_workout_completed(w) else "planned"
+        tss = _to_float(w.get(f"tss_{kind}")) or _to_float(w.get("tss")) or 0.0
+        ts = parse_iso_timestamp(w.get("start_time") or w.get("date"))
+        return (sport_tier(w, default_sport="Run"), -tss, -(_to_float(w.get(f"duration_{kind}")) or 0.0),
+                ts.timestamp() if ts else 0.0)
+
+    primary = min(pool or workouts, key=rank)
+    return primary, [w for w in workouts if w is not primary], bool(pool) or not want
