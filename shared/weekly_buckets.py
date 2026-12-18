@@ -203,6 +203,22 @@ def tally_workout(bucket: dict, workout: dict, w_date: date) -> None:
     })
 
 
+def split_missed(workouts: Optional[list[dict]], today: date) -> tuple[list[dict], list[dict]]:
+    """Splits workouts into (kept, missed): a training session dated before `today` that was never
+    executed is missed and must not count as done volume; everything else (completed, today, future) is kept.
+    """
+    kept: list[dict] = []
+    missed: list[dict] = []
+    for w in workouts or []:
+        w_date = parse_date(w.get("date") or w.get("start_time"))
+        if w_date and w_date < today and not is_workout_completed(w):
+            if (w.get("sport") or "Run").strip() not in NON_TRAINING_SPORTS:
+                missed.append(w)
+            continue
+        kept.append(w)
+    return kept, missed
+
+
 def build_week_buckets(workouts: Optional[list[dict]], start: date, end: date) -> dict[str, dict]:
     """Returns {iso_week_key: bucket} for every ISO week touching [start, end], with workouts tallied."""
     weeks: dict[str, dict] = {}

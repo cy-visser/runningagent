@@ -15,6 +15,8 @@ from ..dates import parse_date
 from ..goal_distance import DISTANCE_PROFILES
 from ..parallel_fetch import result_or_none
 from ..sports import RUN_SPORTS, is_quality_title, is_race_title
+from ..tp_payloads import coerce_mcp_payload
+from ..training_log import telemetry_file
 
 logger = logging.getLogger(__name__)
 
@@ -258,6 +260,8 @@ async def load_workout_summaries(
     for w, wid, raw in zip(pending, ids, raws):
         raw = result_or_none(raw, f"analysis {wid}")
         summary = summarize_analysis(raw, w) if raw else None
+        if isinstance(raw, dict):  # tp-mcp writes a telemetry file per analysis; only laps are used here
+            telemetry_file.delete_analysis_file(coerce_mcp_payload(raw).get("data_file"))
         if summary and wid:
             by_id[wid] = summary
 

@@ -359,3 +359,29 @@ def test_projection_analyses_run_with_bounded_concurrency(runner, monkeypatch):
     runs = [w for w in runner.workouts if w["sport"] == "Run" and w["type"] == "completed"][:8]
     out = asyncio.run(pe.load_workout_summaries(runner.ctx(), runs))
     assert len(out) == 8 and peak == pe.ANALYSIS_CONCURRENCY
+
+
+def test_projection_analyses_delete_their_tp_mcp_data_files(runner, monkeypatch, tmp_path):
+    from running_coach.integrations.trainingpeaks import tp_calls
+    from running_coach.shared.goal_projection import projection_evidence as pe
+    from running_coach.shared.training_log import telemetry_file
+
+    monkeypatch.setattr(telemetry_file, "ANALYSIS_DATA_DIR", tmp_path)
+    real = tp_calls.run_tp_tool
+    written = []
+
+    async def with_file(ctx, name, /, **kw):
+        res = await real(ctx, name, **kw)
+        if name == "tp_analyze_workout":
+            f = tmp_path / f"{kw['workout_id']}.json"
+            f.write_text("{}")
+            written.append(f)
+            data = json.loads(res["content"][0]["text"])
+            data["data_file"] = str(f)
+            res = {"content": [{"type": "text", "text": json.dumps(data)}]}
+        return res
+
+    monkeypatch.setattr(tp_calls, "run_tp_tool", with_file)
+    runs = [w for w in runner.workouts if w["sport"] == "Run" and w["type"] == "completed"][:3]
+    out = asyncio.run(pe.load_workout_summaries(runner.ctx(), runs))
+    assert len(out) == 3 and written and not any(f.exists() for f in written)

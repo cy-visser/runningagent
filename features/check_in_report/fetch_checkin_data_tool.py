@@ -23,8 +23,8 @@ from ...shared.running_dynamics import (
     late_fade_summary,
     reference_easy_speed,
 )
-from ...shared.weekly_buckets import build_week_buckets
-from ...shared.workout_status import partition_workouts_by_date, split_missed
+from ...shared.weekly_buckets import build_week_buckets, split_missed
+from ...shared.workout_status import partition_workouts_by_date
 from .helpers.checkin_summary_text import compile_checkin_summary
 from ...shared.goal_projection.goal_trajectory import summarize_fitness
 from ...shared.goal_projection.health_flag import health_readiness, recent_hard_effort

@@ -14,8 +14,7 @@ from ...shared.parallel_fetch import gather_labeled
 from ...shared.runner_identity import profile_user_id
 from ...shared.skill_protocol import PLAN_AUDIT_SKILL, with_protocol
 from ...shared.tp_payloads import coerce_mcp_payload
-from ...shared.weekly_buckets import build_week_buckets
-from ...shared.workout_status import split_missed
+from ...shared.weekly_buckets import build_week_buckets, split_missed
 from .helpers.audit_summary_text import format_events_audit_section, format_plan_audit_summary
 from .helpers.long_run_annotations import (
     annotate_long_runs,

@@ -4,7 +4,6 @@ from datetime import date
 from typing import Any, Optional
 
 from .dates import parse_date
-from .sports import NON_TRAINING_SPORTS
 
 
 def _is_positive(value: Any) -> bool:
@@ -32,22 +31,6 @@ def is_workout_completed(workout: dict) -> bool:
     if workout.get("type") == "completed":
         return True
     return any(_is_positive(workout.get(field)) for field in _ACTUALS_FIELDS)
-
-
-def split_missed(workouts: Optional[list[dict]], today: date) -> tuple[list[dict], list[dict]]:
-    """Splits workouts into (kept, missed): a training session dated before `today` that was never
-    executed is missed and must not count as done volume; everything else (completed, today, future) is kept.
-    """
-    kept: list[dict] = []
-    missed: list[dict] = []
-    for w in workouts or []:
-        w_date = parse_date(w.get("date") or w.get("start_time"))
-        if w_date and w_date < today and not is_workout_completed(w):
-            if (w.get("sport") or "Run").strip() not in NON_TRAINING_SPORTS:
-                missed.append(w)
-            continue
-        kept.append(w)
-    return kept, missed
 
 
 def partition_workouts_by_date(
