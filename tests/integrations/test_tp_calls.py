@@ -1,6 +1,7 @@
 """The real `run_tp_tool` calls the MCP tool directly (no ADK node, so no persisted session event)."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from typing import Any
 
 from opentelemetry.sdk.trace import TracerProvider
@@ -41,15 +42,16 @@ def test_run_tp_tool_calls_mcp_tool_directly_without_node_event(monkeypatch):
     async def fake_resolve(state: Any) -> str:
         return "cookie-ada"
 
-    async def fake_get_tool(name: str, cookie: str) -> Any:
+    @asynccontextmanager
+    async def fake_tp_tool(name: str, cookie: str) -> Any:
         resolved.append((name, cookie))
-        return tool
+        yield tool
 
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     monkeypatch.setattr(tp_calls, "resolve_tp_cookie", fake_resolve)
-    monkeypatch.setattr(tp_calls, "get_tp_tool", fake_get_tool)
+    monkeypatch.setattr(tp_calls, "tp_tool", fake_tp_tool)
     monkeypatch.setattr(tp_calls, "_tracer", provider.get_tracer("test"))
 
     ctx = _FakeToolContext()
@@ -71,10 +73,11 @@ def test_run_tp_tool_without_args_passes_empty_dict(monkeypatch):
     async def fake_resolve(state: Any) -> str:
         return "c"
 
-    async def fake_get_tool(name: str, cookie: str) -> Any:
-        return tool
+    @asynccontextmanager
+    async def fake_tp_tool(name: str, cookie: str) -> Any:
+        yield tool
 
     monkeypatch.setattr(tp_calls, "resolve_tp_cookie", fake_resolve)
-    monkeypatch.setattr(tp_calls, "get_tp_tool", fake_get_tool)
+    monkeypatch.setattr(tp_calls, "tp_tool", fake_tp_tool)
     asyncio.run(tp_calls.run_tp_tool(_FakeToolContext(), "tp_get_athlete_settings"))
     assert tool.calls[0][0] == {}

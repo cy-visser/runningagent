@@ -11,7 +11,7 @@ from google.adk.tools import ToolContext
 from opentelemetry import trace
 
 from .credentials import get_runner_tp_cookie, resolve_tp_cookie
-from .mcp_toolsets import get_tp_tool, warm_tp_toolset
+from .mcp_toolsets import tp_tool, warm_tp_toolset
 from ...shared.dates import ISO_DATE_FMT, parse_date
 from ...shared.health_metrics import extract_health_metrics_dated
 from ...shared.tp_payloads import coerce_mcp_payload
@@ -47,9 +47,10 @@ async def run_tp_tool(tool_context: ToolContext, tool_name: str, /, **node_input
     Not via `tool_context.run_node`: an ADK tool node persists its full output (the raw TP payload)
     as a session event, i.e. one blocking Firestore write per MCP call. The span carries no payload.
     """
-    tool = await get_tp_tool(tool_name, await resolve_tp_cookie(tool_context.state))
+    cookie = await resolve_tp_cookie(tool_context.state)
     with _tracer.start_as_current_span(f"tp_mcp {tool_name}", attributes={"tp_mcp.tool": tool_name}):
-        return await tool.run_async(args=dict(node_input), tool_context=tool_context)
+        async with tp_tool(tool_name, cookie) as tool:
+            return await tool.run_async(args=dict(node_input), tool_context=tool_context)
 
 
 def clear_session_tp_cache() -> None:
