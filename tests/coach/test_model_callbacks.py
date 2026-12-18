@@ -17,7 +17,7 @@ from running_coach.coach.coaching.model_callbacks import (
     inject_active_skill_protocol,
     strip_stale_thoughts,
 )
-from running_coach.coach.coaching.quick_actions import SYNTHETIC_THOUGHT_SIGNATURE
+from running_coach.coach.model_config import SKIP_SIGNATURE
 from running_coach.integrations.session_service import CoachFirestoreSessionService
 from running_coach.integrations.trainingpeaks import credentials
 
@@ -48,7 +48,7 @@ def test_strip_stale_thoughts_drops_thought_and_empty_parts_while_preserving_sig
         _user("audit my plan"),
         _model(
             types.Part(text="thinking...", thought=True),
-            _call("fetch_plan_audit_data", sig=SYNTHETIC_THOUGHT_SIGNATURE),
+            _call("fetch_plan_audit_data", sig=SKIP_SIGNATURE),
         ),
         _resp("fetch_plan_audit_data"),
         _model(types.Part(text="### Assessment", thought_signature=SIG), types.Part(text="", thought_signature=SIG)),
@@ -65,7 +65,7 @@ def test_strip_stale_thoughts_drops_thought_and_empty_parts_while_preserving_sig
     assert len(out) == 7
     first_model, second_model, active_model = out[1], out[3], out[5]
     assert [p.function_call.name for p in first_model.parts] == ["fetch_plan_audit_data"]
-    assert first_model.parts[0].thought_signature == SYNTHETIC_THOUGHT_SIGNATURE
+    assert first_model.parts[0].thought_signature == SKIP_SIGNATURE
     assert all(not p.thought for p in first_model.parts + second_model.parts + active_model.parts)
     assert [p.text for p in second_model.parts] == ["### Assessment"]
     assert second_model.parts[0].thought_signature == SIG
@@ -917,79 +917,3 @@ def test_fallback_gemini_hedge_race_edge_cases_and_contextvars(monkeypatch):
 
 async def _collect(agen):
     return [item async for item in agen]
-
-
-def test_after_coach_model_records_uncached_and_output_tokens(monkeypatch):
-    from google.adk.models.llm_response import LlmResponse
-    from running_coach.coach.coaching import model_callbacks
-
-    attrs: dict[str, object] = {}
-
-    class FakeSpan:
-        def set_attribute(self, k: str, v: object) -> None:
-            attrs[k] = v
-
-    monkeypatch.setattr(model_callbacks.trace, "get_current_span", lambda: FakeSpan())
-    state: dict[str, object] = {}
-    ctx1 = SimpleNamespace(invocation_id="inv-1", state=state)
-
-    # Partial chunks are ignored.
-    model_callbacks.after_coach_model(
-        ctx1,
-        LlmResponse(partial=True, usage_metadata=types.GenerateContentResponseUsageMetadata(prompt_token_count=100)),
-    )
-    assert attrs == {}
-
-    # Call 1 + Call 2 in the same invocation accumulate cleanly.
-    model_callbacks.after_coach_model(
-        ctx1,
-        LlmResponse(
-            usage_metadata=types.GenerateContentResponseUsageMetadata(
-                prompt_token_count=5000,
-                cached_content_token_count=2400,
-                thoughts_token_count=120,
-                candidates_token_count=80,
-            )
-        ),
-    )
-    model_callbacks.after_coach_model(
-        ctx1,
-        LlmResponse(
-            usage_metadata=types.GenerateContentResponseUsageMetadata(
-                prompt_token_count=6000,
-                tool_use_prompt_token_count=50,
-                cached_content_token_count=3500,
-                thoughts_token_count=300,
-                candidates_token_count=400,
-            )
-        ),
-    )
-    assert attrs == {
-        "coach.input_tokens": 11050,
-        "coach.cached_tokens": 5900,
-        "coach.uncached_tokens": 5150,
-        "coach.thoughts_tokens": 420,
-        "coach.output_tokens": 900,
-        "coach.llm_calls": 2,
-    }
-
-    # New invocation resets counters and clamps uncached >= 0.
-    ctx2 = SimpleNamespace(invocation_id="inv-2", state=state)
-    model_callbacks.after_coach_model(
-        ctx2,
-        LlmResponse(
-            usage_metadata=types.GenerateContentResponseUsageMetadata(
-                prompt_token_count=100,
-                cached_content_token_count=150,
-                candidates_token_count=40,
-            )
-        ),
-    )
-    assert attrs == {
-        "coach.input_tokens": 100,
-        "coach.cached_tokens": 150,
-        "coach.uncached_tokens": 0,
-        "coach.thoughts_tokens": 0,
-        "coach.output_tokens": 40,
-        "coach.llm_calls": 1,
-    }

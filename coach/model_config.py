@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 COACH_MODEL = config.coach_model()
 COACH_THINKING_LEVEL = os.getenv("COACH_THINKING_LEVEL", "MEDIUM").upper()
 COACH_FALLBACK_MODEL = config.coach_fallback_model()
-COACH_FALLBACK_THINKING_LEVEL = os.getenv("COACH_FALLBACK_THINKING_LEVEL", "MEDIUM").upper()
+COACH_FALLBACK_THINKING_LEVEL = os.getenv("COACH_FALLBACK_THINKING_LEVEL", "LOW").upper()
 ONBOARDING_MODEL = config.onboarding_model()
 
 # Pre-first-chunk (TTFC) hedge delays guard against Vertex AI capacity queue stalls (55s-218s) without
@@ -37,7 +37,7 @@ SKIP_SIGNATURE = b"skip_thought_signature_validator"
 SKILL_PROTOCOL_START = "<skill_protocol"
 
 
-def _is_transient_skill_message(content: types.Content) -> bool:
+def is_skill_protocol_message(content: types.Content) -> bool:
     parts = content.parts or []
     return (
         content.role == "user"
@@ -53,7 +53,7 @@ def _is_synthesis_request(llm_request: LlmRequest) -> bool:
     if not contents:
         return False
     last = contents[-1]
-    return _is_transient_skill_message(last) or any(
+    return is_skill_protocol_message(last) or any(
         p.function_response is not None for p in (last.parts or [])
     )
 

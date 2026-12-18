@@ -43,7 +43,7 @@ from ...shared.session_state import (
     WORKOUT_REPORT_STATE_KEY,
 )
 from ...shared.sports import BIKE_SPORTS, RUN_SPORTS
-from ..model_config import COACH_THINKING_LEVEL, SKILL_PROTOCOL_START
+from ..model_config import COACH_THINKING_LEVEL, SKILL_PROTOCOL_START, is_skill_protocol_message
 from .quick_actions import (
     BIKE_WORKOUT_SKILL,
     RUN_WORKOUT_SKILL,
@@ -63,7 +63,6 @@ SKILL_FEATURES = (
 
 PLAN_BUILDER_SKILL = "plan-builder"
 SKILL_PROTOCOL_END = "</skill_protocol>"
-SPAN_USAGE_STATE_KEY = "temp:span_usage"
 
 DEFAULT_THINKING = types.ThinkingConfig(
     thinking_level=types.ThinkingLevel[COACH_THINKING_LEVEL],
@@ -282,18 +281,8 @@ def strip_stale_thoughts(
     return None
 
 
-def _is_skill_protocol_content(content: types.Content) -> bool:
-    parts = content.parts or []
-    return (
-        content.role == "user"
-        and bool(parts)
-        and all(p.function_response is None for p in parts)
-        and any((p.text or "").lstrip().startswith(SKILL_PROTOCOL_START) for p in parts)
-    )
-
-
 def _is_pinned_skill_protocol(content: types.Content) -> bool:
-    if not _is_skill_protocol_content(content):
+    if not is_skill_protocol_message(content):
         return False
     text = "\n".join(p.text or "" for p in (content.parts or []))
     return any(f'{SKILL_PROTOCOL_START} name="{name}"' in text for name in _PINNED_SKILLS)
@@ -302,7 +291,7 @@ def _is_pinned_skill_protocol(content: types.Content) -> bool:
 def _is_runner_message(content: types.Content) -> bool:
     return (
         content.role == "user"
-        and not _is_skill_protocol_content(content)
+        and not is_skill_protocol_message(content)
         and any(not p.function_response for p in content.parts or [])
     )
 
@@ -420,7 +409,7 @@ def _pin_skill_protocols(contents: list[types.Content], state: Any = None) -> li
             continue
         following_texts: list[str] = []
         j = idx + 1
-        while j < len(contents) and _is_skill_protocol_content(contents[j]):
+        while j < len(contents) and is_skill_protocol_message(contents[j]):
             following_texts.extend(p.text or "" for p in (contents[j].parts or []))
             j += 1
         following_blob = "\n".join(following_texts)
@@ -458,7 +447,7 @@ def inject_active_skill_protocol(
 
     turn_start = max((i for i, c in enumerate(contents) if _is_runner_message(c)), default=-1)
     active_slice = contents[turn_start + 1 :]
-    if _is_skill_protocol_content(contents[-1]) or any(
+    if is_skill_protocol_message(contents[-1]) or any(
         SKILL_PROTOCOL_START in (p.text or "")
         for c in active_slice
         if not _is_pinned_skill_protocol(c)
@@ -529,65 +518,4 @@ def prepare_coach_request(
     clean_tool_declarations(llm_request)
     strip_stale_thoughts(callback_context, llm_request)
     inject_active_skill_protocol(callback_context, llm_request)
-    return None
-
-
-# ------------------------------------------------------------------------------
-# OpenTelemetry span token tracking
-# ------------------------------------------------------------------------------
-
-def _int_metric(val: Any) -> int:
-    return val if isinstance(val, int) and not isinstance(val, bool) else 0
-
-
-def after_coach_model(
-    callback_context: CallbackContext, llm_response: LlmResponse
-) -> Optional[LlmResponse]:
-    """Records cumulative per-invocation input, cached, and thinking token counts on the active OTel span."""
-    if llm_response.partial:
-        return None
-    usage = getattr(llm_response, "usage_metadata", None)
-    if usage is None:
-        return None
-    inv_id = getattr(callback_context, "invocation_id", None) if callback_context is not None else None
-    state = getattr(callback_context, "state", None) if callback_context is not None else None
-    step_input = _int_metric(getattr(usage, "prompt_token_count", None)) + _int_metric(
-        getattr(usage, "tool_use_prompt_token_count", None)
-    )
-    step_cached = _int_metric(getattr(usage, "cached_content_token_count", None))
-    step_uncached = max(0, step_input - step_cached)
-    step_thoughts = _int_metric(getattr(usage, "thoughts_token_count", None))
-    step_output = _int_metric(getattr(usage, "candidates_token_count", None)) + step_thoughts
-
-    prev = state.get(SPAN_USAGE_STATE_KEY) if state is not None else None
-    if isinstance(prev, dict) and inv_id and prev.get("invocation") == inv_id:
-        totals = {
-            "invocation": inv_id,
-            "input_tokens": prev.get("input_tokens", 0) + step_input,
-            "cached_tokens": prev.get("cached_tokens", 0) + step_cached,
-            "uncached_tokens": prev.get("uncached_tokens", 0) + step_uncached,
-            "thoughts_tokens": prev.get("thoughts_tokens", 0) + step_thoughts,
-            "output_tokens": prev.get("output_tokens", 0) + step_output,
-            "llm_calls": prev.get("llm_calls", 0) + 1,
-        }
-    else:
-        totals = {
-            "invocation": inv_id,
-            "input_tokens": step_input,
-            "cached_tokens": step_cached,
-            "uncached_tokens": step_uncached,
-            "thoughts_tokens": step_thoughts,
-            "output_tokens": step_output,
-            "llm_calls": 1,
-        }
-    if state is not None and inv_id:
-        state[SPAN_USAGE_STATE_KEY] = totals
-
-    span = trace.get_current_span()
-    span.set_attribute("coach.input_tokens", totals["input_tokens"])
-    span.set_attribute("coach.cached_tokens", totals["cached_tokens"])
-    span.set_attribute("coach.uncached_tokens", totals["uncached_tokens"])
-    span.set_attribute("coach.thoughts_tokens", totals["thoughts_tokens"])
-    span.set_attribute("coach.output_tokens", totals["output_tokens"])
-    span.set_attribute("coach.llm_calls", totals["llm_calls"])
     return None

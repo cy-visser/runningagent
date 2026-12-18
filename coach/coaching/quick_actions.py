@@ -33,6 +33,7 @@ from ...features.trend_analysis.fetch_trend_data_tool import fetch_trend_data_to
 from ...features.workout_analysis.analyze_workout_tool import analyze_workout_tool
 from ...features.workout_creator.apply_staged_changes_tool import apply_staged_changes_tool
 from ...features.year_review.refresh_year_review_tool import refresh_year_review_tool
+from ..model_config import SKIP_SIGNATURE
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +74,6 @@ SKILL_FREE_ACTIONS = frozenset({
     PROJECT_RACE,
 })
 
-SYNTHETIC_THOUGHT_SIGNATURE = b"skip_thought_signature_validator"
-
-
 def _is_turn_start(llm_request: LlmRequest) -> bool:
     if not llm_request.contents:
         return False
@@ -107,7 +105,7 @@ def quick_action_calls(action: Any) -> list[types.Part]:
                 name=tool.name,
                 args=args,
             ),
-            thought_signature=SYNTHETIC_THOUGHT_SIGNATURE,
+            thought_signature=SKIP_SIGNATURE,
         )
     ]
 

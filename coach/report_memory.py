@@ -29,7 +29,6 @@ REPORT_LABELS = {
 }
 PLAN_APPLY = "apply_training_plan"
 PLAN_CONTEXT = "fetch_plan_context"
-LOAD_SKILL = "load_skill"
 MAX_SUMMARY_OUTPUT_TOKENS = 450
 
 REPORT_MEMORY_HEADER = (
@@ -163,7 +162,7 @@ def _is_mid_plan_apply(events: list[Event]) -> bool:
 
 
 def _prepare_events_for_summary(events: list[Event]) -> list[Event]:
-    """Strips thoughts, legacy skill loads, and raw report dumps before LLM summarization."""
+    """Strips thoughts and raw report dumps before LLM summarization."""
     out: list[Event] = []
     for event in events:
         if not event.content or not event.content.parts or (event.actions and event.actions.compaction):
@@ -178,10 +177,7 @@ def _prepare_events_for_summary(events: list[Event]) -> list[Event]:
             if part.text and part.text.lstrip().startswith(REPORT_MEMORY_HEADER):
                 changed = True
                 continue
-            call, response = part.function_call, part.function_response
-            if (call and call.name == LOAD_SKILL) or (response and response.name == LOAD_SKILL):
-                changed = True
-                continue
+            response = part.function_response
             if response and (response.name in REPORT_LABELS or response.name == PLAN_CONTEXT):
                 part = part.model_copy(
                     update={

@@ -16,8 +16,8 @@ from running_coach.coach.coaching.model_callbacks import SKILL_PROTOCOL_START
 from running_coach.coach.coaching.quick_actions import (
     QUICK_ACTION_PART_PREFIX,
     QUICK_ACTION_STATE_KEY,
-    SYNTHETIC_THOUGHT_SIGNATURE,
 )
+from running_coach.coach.model_config import SKIP_SIGNATURE
 from running_coach.features.plan_builder.stage_training_plan_tool import stage_training_plan
 from running_coach.shared.session_state import AUTH_EMAIL_STATE_KEY
 from running_coach.tests.fakes import EMAIL
@@ -102,7 +102,7 @@ def test_quick_action_dispatches_without_routing_and_preserves_exact_prefix_for_
     assert report_req.contents[:4] == chat_req.contents[:4]
     assert sum(SKILL_PROTOCOL_START in (p.text or "") for c in chat_req.contents for p in c.parts or []) == 1
     assert SKILL_PROTOCOL_START not in (chat_req.contents[-1].parts[0].text or "")
-    assert chat_req.contents[1].parts[0].thought_signature == SYNTHETIC_THOUGHT_SIGNATURE
+    assert chat_req.contents[1].parts[0].thought_signature == SKIP_SIGNATURE
     assert QUICK_ACTION_STATE_KEY not in s.state
     user_texts = [p.text or "" for e in s.events if e.author == "user" for p in e.content.parts or []]
     assert not any(QUICK_ACTION_PART_PREFIX in t for t in user_texts)
