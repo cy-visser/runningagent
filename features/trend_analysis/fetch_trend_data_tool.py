@@ -1,12 +1,11 @@
 import asyncio
 import logging
-import os
 from datetime import timedelta
 from typing import Optional
 
 from google.adk.tools import FunctionTool, ToolContext
 
-from ...integrations import firestore, package_paths
+from ...integrations import firestore
 from ...integrations.trainingpeaks import tp_calls
 from ...shared.athlete_settings import extract_hr_zones, extract_thresholds
 from ...shared.dates import get_today_date, iso_date, parse_date
@@ -86,16 +85,6 @@ def _format_dynamics_section(
             "pending running-dynamics extraction (upgraded incrementally on subsequent runs)."
         )
     return "\n\n".join(parts)
-
-
-def _load_trend_synthesis_prompt() -> str:
-    """Loads the UI-only Trend Analysis synthesis instructions co-located in PROMPT.md."""
-    path = os.path.join(package_paths.PACKAGE_DIR, "features", "trend_analysis", "PROMPT.md")
-    with open(path, encoding="utf-8") as f:
-        return f.read().strip()
-
-
-TREND_SYNTHESIS_PROMPT = _load_trend_synthesis_prompt()
 
 
 async def fetch_trend_data(tool_context: ToolContext, weeks: int = 26) -> str:
