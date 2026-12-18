@@ -26,7 +26,7 @@ RUN pip install --no-cache-dir -r requirements.txt && \
 
 COPY webapp/backend/app ./app
 RUN mkdir -p ./running_coach/shared && touch ./running_coach/__init__.py ./running_coach/shared/__init__.py
-COPY shared/dates.py shared/units.py shared/race_time.py shared/goal_distance.py shared/goal_plan.py shared/runner_identity.py shared/sports.py shared/training_times.py ./running_coach/shared/
+COPY shared/dates.py shared/units.py shared/race_time.py shared/goal_distance.py shared/goal_plan.py shared/runner_identity.py shared/session_state.py shared/sports.py shared/training_times.py ./running_coach/shared/
 COPY --from=frontend-builder /build/dist ./static
 
 RUN chown -R appuser:appuser /app

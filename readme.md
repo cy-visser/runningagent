@@ -63,6 +63,9 @@ cp .env.example .env
 Behavioural feature tests and architectural structure checks cover the agent (`tests/`), the web backend (`webapp/backend/tests/`), and the React frontend (`webapp/frontend/src/`), requiring no live network access:
 
 ```bash
+# Dev tools (import-linter enforces the import boundaries in .importlinter)
+pip install -r requirements-dev.txt
+
 # Agent behavioural + structure tests (10 tests)
 python -m pytest tests/ -q
 
