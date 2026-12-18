@@ -754,7 +754,8 @@ def test_fetch_plan_context_is_compact_and_feeds_the_plan_window(runner):
     assert "Running km/week, last 12 weeks (oldest first):" in text and "peak " in text and "streak >= 50 km" in text
     assert "Volume reference" not in text and "block target" not in text
     assert "Training times:" not in text and "Cross-training / strength" not in text
-    assert "W1 2026-11-02: Mon Run 'Easy Aerobic Run' 10 km [w" in text      # ids in overhaul mode
+    assert "W1 2026-11-02: Mon Run 'Easy Aerobic Run' 10 km · " in text      # overhaul lists sessions (no ids)
+    assert "[w1" not in text and "[workout_id]" not in text
     assert "W5–W24 (2026-11-30 → 2027-04-12): nothing planned" in text        # consecutive empty full weeks collapsed
     assert len(text) < 8000                                                   # ~1-2k tokens for 24 weeks
     assert "alex_runner" in runner.volume_history_cache
